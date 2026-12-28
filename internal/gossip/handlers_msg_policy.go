@@ -20,6 +20,7 @@ package gossip
 
 import (
 	"errors"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/counters"
@@ -166,7 +167,7 @@ func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string, floo
 	// tombstone has expired; it is neither stored nor relayed, and counted.
 	if m.msgStore.ForwardTooOld(msg.Timestamp) {
 		counters.ForwardStale.Inc()
-		m.logger.Debug("forwarded message dropped: signed before the acknowledgement window", "id", msg.MessageID)
+		m.logger.Debug("forwarded message dropped: signed before the acknowledgement window")
 		return forwardDeliveryOutcome{}
 	}
 	policy := m.messagingPolicySnapshot()
@@ -175,7 +176,7 @@ func (m *Manager) deliverForward(msg *messaging.Message, attestedBy string, floo
 	}
 	res, err := homeResolverOrDefault(policy).Resolve(msg.Recipient)
 	if err != nil {
-		m.logger.Debug("home resolution failed, treating recipient as unadvertised", "error", err)
+		m.logger.Debug("home resolution failed, treating recipient as unadvertised", "error_class", netguard.ErrorClass(err))
 		res = messaging.Resolution{State: messaging.Unadvertised}
 	}
 	if res.State == messaging.Home {
@@ -195,11 +196,11 @@ func (m *Manager) deliverLegacyForward(msg *messaging.Message, attestedBy string
 			m.logMessageQuotaDrop(err)
 			return forwardDeliveryOutcome{relay: m.allowUnstoredRelay()}
 		}
-		m.logger.Debug("forwarded message store failed", "error", err)
+		m.logger.Debug("forwarded message store failed", "error_class", netguard.ErrorClass(err))
 		return forwardDeliveryOutcome{clearSeen: true}
 	}
 	if ok {
-		m.logger.Debug("forwarded message delivered", "id", msg.MessageID, "recipient", msg.Recipient)
+		m.logger.Debug("forwarded message delivered")
 	}
 	return forwardDeliveryOutcome{relay: ok}
 }
@@ -229,11 +230,11 @@ func (m *Manager) deliverHomeForward(msg *messaging.Message, attestedBy string, 
 			m.logMessageQuotaDrop(err)
 			return forwardDeliveryOutcome{relay: hasOtherHost && m.allowUnstoredRelay()}
 		}
-		m.logger.Debug("forwarded message store failed", "error", err)
+		m.logger.Debug("forwarded message store failed", "error_class", netguard.ErrorClass(err))
 		return forwardDeliveryOutcome{clearSeen: true}
 	}
 	if ok {
-		m.logger.Debug("forwarded message delivered (home)", "id", msg.MessageID, "recipient", msg.Recipient)
+		m.logger.Debug("forwarded message delivered (home)")
 	}
 	return forwardDeliveryOutcome{relay: ok && hasOtherHost}
 }
@@ -254,11 +255,11 @@ func (m *Manager) deliverNonHomeForward(msg *messaging.Message, attestedBy strin
 			m.logMessageQuotaDrop(err)
 			return forwardDeliveryOutcome{relay: m.allowUnstoredRelay()}
 		}
-		m.logger.Debug("forwarded message store failed", "error", err)
+		m.logger.Debug("forwarded message store failed", "error_class", netguard.ErrorClass(err))
 		return forwardDeliveryOutcome{clearSeen: true}
 	}
 	if ok {
-		m.logger.Debug("forwarded message delivered (copy)", "id", msg.MessageID, "recipient", msg.Recipient)
+		m.logger.Debug("forwarded message delivered (copy)")
 	}
 	return forwardDeliveryOutcome{relay: ok}
 }

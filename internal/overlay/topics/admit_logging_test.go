@@ -3,11 +3,8 @@ package topics
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"sync"
 	"testing"
-
-	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 // captureHandler is a minimal slog.Handler that records every emitted
@@ -56,12 +53,8 @@ const (
 	msgNothing = "overlay: no outputs admitted and no previous coins consumed"
 )
 
-// TestAdmitLogging_KVStoreSignatureFailure is the reported-dev scenario:
-// a KVStore-shaped token whose signature does not verify is skipped
-// (HTTP contract unchanged — nothing admitted), and BOTH the per-output
-// Debug skip reason and the Warn no-op-admit are now logged, matching the
-// canonical KVStoreTopicManager console.debug/console.warn narration that
-// Anvil previously dropped.
+// TestAdmitLogging_KVStoreSignatureFailure checks the per-output Debug and
+// no-op Warn records when a KVStore-shaped token fails signature verification.
 func TestAdmitLogging_KVStoreSignatureFailure(t *testing.T) {
 	w, _ := kvControllerWallet(t)
 	_, otherCtrl := kvControllerWallet(t) // controller field belongs to a different identity → sig fails
@@ -88,12 +81,8 @@ func TestAdmitLogging_KVStoreSignatureFailure(t *testing.T) {
 	if attrs["output"] != "0" {
 		t.Fatalf("skip output = %q, want 0", attrs["output"])
 	}
-	// go-sdk v1.7+ ProtoWallet.VerifySignature reports a signature that
-	// fails verification as wallet.ErrInvalidSignature ("signature is not
-	// valid", as the TS reference throws) instead of {Valid: false};
-	// verifySignature wraps that error into the skip reason.
-	if !strings.Contains(attrs["reason"], wallet.ErrInvalidSignature.Error()) {
-		t.Fatalf("skip reason = %q, want it to name the signature failure", attrs["reason"])
+	if _, ok := attrs["reason"]; ok {
+		t.Fatal("skip log contains the raw signature error")
 	}
 
 	if _, ok := findRecord(*recs, slog.LevelWarn, msgNothing); !ok {
@@ -146,7 +135,7 @@ func TestAdmitLogging_NilLoggerSilentNoPanic(t *testing.T) {
 
 // TestAdmitLogging_UHRPMalformedHash exercises the shared skip path on a
 // non-signature topic: a UHRP-tagged OP_RETURN whose content-hash field
-// is the wrong length is skipped with a logged reason, while a plain
+// is the wrong length emits a fixed diagnostic, while a plain
 // non-UHRP output stays silent.
 func TestAdmitLogging_UHRPMalformedHash(t *testing.T) {
 	// OP_FALSE OP_RETURN "UHRP" <10-byte hash> — UHRP-tagged but the hash
@@ -168,7 +157,7 @@ func TestAdmitLogging_UHRPMalformedHash(t *testing.T) {
 	if attrs["topic"] != UHRPTopicName {
 		t.Fatalf("skip topic = %q, want %q", attrs["topic"], UHRPTopicName)
 	}
-	if !strings.Contains(attrs["reason"], "content-hash length") {
-		t.Fatalf("skip reason = %q, want it to name the bad hash length", attrs["reason"])
+	if _, ok := attrs["reason"]; ok {
+		t.Fatal("skip log contains the raw decoder error")
 	}
 }

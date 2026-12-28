@@ -113,6 +113,8 @@ func logLeakAdminSitePin(t *testing.T, srv *Server, s *testlog.Sentinels, varian
 	}, &dns.calls
 }
 
+var logLeakSidecarWriteFields = []string{"name"}
+
 func logLeakAdminSidecarHealth(method string) logLeakCountedProbe {
 	return func(t *testing.T, record func(int)) {
 		for _, variant := range []string{"success", "helper error"} {
@@ -130,7 +132,7 @@ func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, record 
 	id := "GT-7/" + pattern + "/" + variant
 	s := testlog.For(id)
 	capture := testlog.Start(t)
-	name := "sidecar-" + s.Form
+	name := s.Form
 	initial := sidecarStreamWorker(t, http.NotFound)
 	registry, _ := runSidecarRegistry(t, initial.URL, func(entry *sidecar.Entry) {
 		if method == http.MethodPut {
@@ -174,7 +176,7 @@ func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, record 
 	}, 3*time.Second, 5*time.Millisecond, "registry health check did not complete")
 	require.EqualValues(t, 1, visits.Load())
 	require.Equal(t, variant == "success", registry.Healthy(name))
-	checkLogLeak(t, id, logLeakAnswerFindings(t, s, capture, w, nil))
+	checkLogLeak(t, id, logLeakAnswerFindings(t, s, capture, w, logLeakSidecarWriteFields))
 	if variant == "success" {
 		record(int(visits.Load()))
 	}

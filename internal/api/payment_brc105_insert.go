@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -82,7 +83,7 @@ func (pg *PaymentGate) insertBRC105Payment(parent context.Context, txid string, 
 	case brc105PaymentRefused(err):
 		return brc105Refused
 	default:
-		pg.logger.Error("BRC-105 payment insertion did not complete; its record is kept for a retry or the next start", "error", err)
+		pg.logger.Error("BRC-105 payment insertion did not complete; its record is kept for a retry or the next start", "error_class", netguard.ErrorClass(err))
 		return brc105Uncertain
 	}
 }

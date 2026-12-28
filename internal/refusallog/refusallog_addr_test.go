@@ -13,7 +13,7 @@ func TestLog_DefaultLogsNoClientAddress(t *testing.T) {
 	logaddr.SetMode(logaddr.Off)
 	logger, recs := captureLogger()
 	l := New(time.Minute, logger)
-	l.Log(testRequest("198.51.100.9:4242", map[string]string{"X-Forwarded-For": "203.0.113.5", "X-Real-IP": "203.0.113.6"}),
+	logSubmitRefusal(l, testRequest("198.51.100.9:4242", map[string]string{"X-Forwarded-For": "203.0.113.5", "X-Real-IP": "203.0.113.6"}),
 		http.StatusServiceUnavailable, ReasonBusy)
 	attrs := attrMap((*recs)[0])
 	for _, k := range []string{"remote_addr", "x_forwarded_for", "x_real_ip"} {

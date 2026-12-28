@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/testlog"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -142,6 +144,7 @@ func TestBRC105ClientGoneDuringInsertionStillLandsOnce(t *testing.T) {
 // the prefix claim, answers 503 retry-the-same-transaction, and the retry
 // inserts once and is served.
 func TestBRC105TransientWalletErrorKeepsRecordAndRetryServes(t *testing.T) {
+	logs := testlog.Start(t)
 	serverKey, _, _ := newKeyWallet(t)
 	base := wallet.NewTestWallet(t, serverKey)
 	node := &brc105ScriptedWallet{Interface: base, settle: func(call int, _ wallet.InternalizeActionArgs) (*wallet.InternalizeActionResult, error) {
@@ -159,6 +162,11 @@ func TestBRC105TransientWalletErrorKeepsRecordAndRetryServes(t *testing.T) {
 	capture := &brc105CaptureTransport{base: http.DefaultTransport}
 	client := authhttp.New(clientWallet, authhttp.WithHttpClient(&http.Client{Transport: capture}), authhttp.WithoutLogging())
 	resp := brc105Fetch(t, client, server.URL+"/paid", nil)
+	diagnostics := logs.Finish().AnvilLog
+	if !strings.Contains(diagnostics, "BRC-105 payment insertion did not complete") ||
+		!strings.Contains(diagnostics, "error_class=other") || strings.Contains(diagnostics, "database is locked") {
+		t.Errorf("unexpected BRC-105 insertion diagnostic: %s", diagnostics)
+	}
 	var body codedError
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)

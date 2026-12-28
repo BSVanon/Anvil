@@ -55,22 +55,22 @@ func (f *TxFetcher) FetchRawTx(txid string) (string, error) {
 		if err == nil {
 			return rawHex, nil
 		}
-		f.logger.Debug("p2p tx fetch failed on existing peer, reconnecting", "error", err)
+		f.logger.Debug("p2p tx fetch failed on existing peer, reconnecting")
 		_ = f.peer.Close()
 		f.peer = nil
 	}
 
 	// Try each address
-	for _, addr := range f.addresses {
+	for index, addr := range f.addresses {
 		peer, err := Connect(addr, f.network, f.logger)
 		if err != nil {
-			f.logger.Debug("p2p connect failed", "addr", addr, "error", err)
+			f.logger.Debug("p2p connect failed", "peer_index", index)
 			continue
 		}
 
 		rawHex, err := f.fetchFromPeer(peer, hash)
 		if err != nil {
-			f.logger.Debug("p2p tx fetch failed", "addr", addr, "error", err)
+			f.logger.Debug("p2p tx fetch failed", "peer_index", index)
 			_ = peer.Close()
 			continue
 		}

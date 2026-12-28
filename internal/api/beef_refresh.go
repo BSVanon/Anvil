@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -78,14 +79,14 @@ func (s *Server) refreshCachedBEEF(txid string, cached []byte) ([]byte, string, 
 		result := beefRefreshResult{}
 		defer func() {
 			if recovered := recover(); recovered != nil {
-				s.logger.Error("cached BEEF refresh panicked", "txid", txid, "panic", recovered)
+				s.logger.Error("cached BEEF refresh panicked", "panic", recovered)
 			}
 			<-s.proofRefreshSlots
 			resultCh <- result
 		}()
 		fetched, source, err := s.proofFetcher.FetchBEEF(txid)
 		if err != nil {
-			s.logger.Debug("cached BEEF refresh failed", "txid", txid, "error", err)
+			s.logger.Debug("cached BEEF refresh failed", "error_class", netguard.ErrorClass(err))
 			return
 		}
 		// FetchBEEF is itself bounded by the fetcher's per-request 30 s HTTP timeout.
@@ -103,7 +104,7 @@ func (s *Server) refreshCachedBEEF(txid string, cached []byte) ([]byte, string, 
 		}
 		stored, err := s.cacheBEEF(fetched)
 		if err != nil {
-			s.logger.Warn("failed to cache refreshed BEEF", "txid", txid, "error", err)
+			s.logger.Warn("failed to cache refreshed BEEF", "error_class", netguard.ErrorClass(err))
 			return
 		}
 		if stored {
@@ -137,7 +138,7 @@ func (s *Server) fetchedBEEFVerified(ctx context.Context, beef []byte) ([]byte, 
 		return nil, err
 	}
 	if result.Confidence == spv.ConfidenceInvalid {
-		s.logger.Warn("fetched BEEF invalid confidence", "message", result.Message)
+		s.logger.Warn("fetched BEEF invalid confidence")
 		return nil, errBEEFInvalidConfidence
 	}
 	return result.BEEF, nil
@@ -164,7 +165,7 @@ func (s *Server) fetchedBEEFSPVVerified(ctx context.Context, beef []byte) ([]byt
 		return nil, err
 	}
 	if result.Confidence != spv.ConfidenceSPVVerified {
-		s.logger.Warn("refreshed BEEF was not SPV verified", "confidence", result.Confidence, "message", result.Message)
+		s.logger.Warn("refreshed BEEF was not SPV verified")
 		return nil, errBEEFInvalidConfidence
 	}
 	return result.BEEF, nil

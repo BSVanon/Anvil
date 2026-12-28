@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // maxSendRecipients is the most recipients one /sendMessage may name. It
@@ -149,7 +150,7 @@ func (s *Server) canonicalSend(w http.ResponseWriter, r *http.Request, caller me
 
 	if _, err := s.msgStore.CommitBatch(copies, s.identityPub); err != nil {
 		if writeMessagingError(w, err) {
-			s.logger.Error("messagebox batch send failed", "error", err)
+			s.logger.Error("messagebox batch send failed", "error_class", netguard.ErrorClass(err))
 		}
 		return
 	}

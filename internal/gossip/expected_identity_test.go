@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,6 +19,8 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/logaddr"
+	"github.com/BSVanon/Anvil/internal/testlog"
 )
 
 // TestExchangeDialWrongIdentityImmediateDataIsNotIngestedOrDispatched runs the
@@ -24,6 +28,10 @@ import (
 // exchange socket and started its receive loop, but establish has not yet
 // checked the advertised identity when the first general data frame arrives.
 func TestExchangeDialWrongIdentityImmediateDataIsNotIngestedOrDispatched(t *testing.T) {
+	before := logaddr.Current()
+	logaddr.SetMode(logaddr.Off)
+	t.Cleanup(func() { logaddr.SetMode(before) })
+	capture := testlog.Start(t)
 	localWallet, localIdentity := newIdentity(t)
 	localPK, err := pubKeyFromHex(localIdentity)
 	if err != nil {
@@ -47,6 +55,7 @@ func TestExchangeDialWrongIdentityImmediateDataIsNotIngestedOrDispatched(t *test
 	var dispatched atomic.Int32
 	m := NewManager(ManagerConfig{
 		Wallet: localWallet,
+		Logger: slog.Default(),
 		Store:  store,
 		OnEnvelope: func(*envelope.Envelope) {
 			dispatched.Add(1)
@@ -169,4 +178,9 @@ func TestExchangeDialWrongIdentityImmediateDataIsNotIngestedOrDispatched(t *test
 	case <-ctx.Done():
 		t.Fatal("remote data send did not return")
 	}
+	logs := capture.Finish().AnvilLog
+	if !strings.Contains(logs, "mesh peer identity did not match advertisement") || !strings.Contains(logs, "received=") || strings.Contains(logs, endpoint) {
+		t.Errorf("identity mismatch log missing or disclosed the learned endpoint: %s", logs)
+	}
+
 }

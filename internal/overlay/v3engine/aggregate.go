@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -64,7 +65,7 @@ func writeAggregatedAnswer(w http.ResponseWriter, answer *lookup.LookupAnswer) e
 	payload, err := aggregateOutputs(items)
 	if err != nil {
 		slog.Warn("lookup: cannot aggregate the answer, answering with each output's own BEEF",
-			"outputs", len(items), "error", err)
+			"outputs", len(items), "error_class", netguard.ErrorClass(err))
 		return writePerOutputAnswer(w, items)
 	}
 	if int64(len(payload)) > routeguard.LookupAllowance {
@@ -172,7 +173,7 @@ func usableOutputs(outputs []*lookup.OutputListItem) []answerOutput {
 		txid, err := subjectTxid(item.Beef)
 		if err != nil {
 			slog.Warn("lookup: skipping an answer output whose BEEF cannot be parsed",
-				"position", i, "outputIndex", item.OutputIndex, "error", err)
+				"position", i, "outputIndex", item.OutputIndex, "error_class", netguard.ErrorClass(err))
 			continue
 		}
 		usable = append(usable, answerOutput{item: item, txid: *txid})

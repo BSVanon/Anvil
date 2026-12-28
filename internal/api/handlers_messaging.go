@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -67,7 +68,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 		Body       string `json:"body"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		s.logger.Debug("invalid send message JSON", "error", err)
+		s.logger.Debug("invalid send message JSON", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
@@ -91,7 +92,7 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 	id, forward, stored, err := s.sendHomeAware(msg)
 	if err != nil {
 		if writeMessagingError(w, err) {
-			s.logger.Error("messagebox send failed", "error", err)
+			s.logger.Error("messagebox send failed", "error_class", netguard.ErrorClass(err))
 		}
 		return
 	}
@@ -186,7 +187,7 @@ func (s *Server) planSend(recipient string) sendPlan {
 	}
 	res, resErr := s.homeResolverOrDefault().Resolve(recipient)
 	if resErr != nil {
-		s.logger.Debug("home resolution failed, treating recipient as unadvertised", "error", resErr)
+		s.logger.Debug("home resolution failed, treating recipient as unadvertised", "error_class", netguard.ErrorClass(resErr))
 		res = messaging.Resolution{State: messaging.Unadvertised}
 	}
 	switch res.State {
@@ -256,7 +257,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 		Limit      json.RawMessage `json:"limit"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		s.logger.Debug("invalid list messages JSON", "error", err)
+		s.logger.Debug("invalid list messages JSON", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
@@ -286,7 +287,7 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	msgs, err := s.msgStore.ListN(recipient, req.MessageBox, limit)
 	if err != nil {
 		if writeMessagingError(w, err) {
-			s.logger.Error("messagebox list failed", "error", err)
+			s.logger.Error("messagebox list failed", "error_class", netguard.ErrorClass(err))
 		}
 		return
 	}
@@ -323,7 +324,7 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 		MessageIDs json.RawMessage `json:"messageIds"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
-		s.logger.Debug("invalid acknowledge message JSON", "error", err)
+		s.logger.Debug("invalid acknowledge message JSON", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
@@ -366,7 +367,7 @@ func (s *Server) handleAcknowledgeMessage(w http.ResponseWriter, r *http.Request
 	n, entries, err := s.msgStore.AcknowledgeEntries(recipient, uniqueIDs, s.identityPub)
 	if err != nil {
 		if writeMessagingError(w, err) {
-			s.logger.Error("messagebox acknowledge failed", "error", err)
+			s.logger.Error("messagebox acknowledge failed", "error_class", netguard.ErrorClass(err))
 		}
 		return
 	}

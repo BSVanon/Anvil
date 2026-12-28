@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -138,10 +139,10 @@ func logLegacyErrorDetail(status int, message string, err error) {
 		return
 	}
 	if status >= http.StatusInternalServerError {
-		slog.Warn(message, "error", err)
+		slog.Warn(message, "error_class", netguard.ErrorClass(err))
 		return
 	}
-	slog.Debug(message, "error", err)
+	slog.Debug(message, "error_class", netguard.ErrorClass(err))
 }
 
 // writeLegacyError preserves the legacy {"error": msg} envelope.

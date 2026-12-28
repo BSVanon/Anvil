@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/certgate"
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 func (s *Server) reconcilePrivateHomeAdmissions() {
@@ -15,7 +16,7 @@ func (s *Server) reconcilePrivateHomeAdmissions() {
 	defer cancel()
 	revocations, err := ReconcilePrivateHomeAdmissions(ctx, s.messagingPolicy.PrivateHomes, s.certificateGate.Gate)
 	if err != nil {
-		s.logger.Error("private home admission reconciliation failed", "error", err)
+		s.logger.Error("private home admission reconciliation failed", "error_class", netguard.ErrorClass(err))
 	}
 	if s.gossipMgr != nil {
 		for _, revocation := range revocations {

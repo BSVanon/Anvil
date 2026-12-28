@@ -16,8 +16,17 @@ type transportWarningLimiter struct {
 }
 
 func (m *Manager) warnTransportClose(peer *MeshPeer, reason string) {
-	if reason != transportCloseQueueFull && reason != transportCloseNodeQueueFull &&
-		reason != transportCloseTimeout && reason != transportCloseWriteError {
+	var code string
+	switch reason {
+	case transportCloseQueueFull:
+		code = transportCloseQueueFull
+	case transportCloseNodeQueueFull:
+		code = transportCloseNodeQueueFull
+	case transportCloseTimeout:
+		code = transportCloseTimeout
+	case transportCloseWriteError:
+		code = transportCloseWriteError
+	default:
 		return
 	}
 	key := peerIdentity(peer)
@@ -28,7 +37,7 @@ func (m *Manager) warnTransportClose(peer *MeshPeer, reason string) {
 	if !m.transports.warnings.allow(key, now) {
 		return
 	}
-	m.logger.Warn("mesh transport closed", "peer", truncate(key), "reason", reason)
+	m.logger.Warn("mesh transport closed", "inbound", peer.Direction == "inbound", "reason", code)
 }
 
 func (l *transportWarningLimiter) allow(key string, now time.Time) bool {

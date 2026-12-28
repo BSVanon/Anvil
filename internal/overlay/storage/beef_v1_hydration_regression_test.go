@@ -9,8 +9,10 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/testlog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/stretchr/testify/require"
 )
 
 // TestBeefV1RoundtripHydration uses a real 4-transaction UMP submit from a
@@ -138,6 +140,7 @@ func TestLoadAncillaryBeef_SkipsUnparseableAncillaryBlob(t *testing.T) {
 	out.AncillaryTxids = append(out.AncillaryTxids, badAncillaryTxid, honest.TxID())
 	txs := len(beef.Transactions)
 
+	capture := testlog.Start(t)
 	if err := New(db).LoadAncillaryBeef(ctxBg(), out); err != nil {
 		t.Fatalf("an unparseable ancillary BEEF failed the load: %v", err)
 	}
@@ -166,4 +169,9 @@ func TestLoadAncillaryBeef_SkipsUnparseableAncillaryBlob(t *testing.T) {
 	if target != beef {
 		t.Fatal("a blob that does not parse replaced the target BEEF")
 	}
+	log := capture.Finish().Log
+	require.Contains(t, log, "skipping an ancillary BEEF that cannot be merged")
+	require.NotContains(t, log, subjectTxid.String())
+	require.NotContains(t, log, badAncillaryTxid.String())
+	require.NotContains(t, log, " error=")
 }

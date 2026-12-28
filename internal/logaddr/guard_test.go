@@ -1,9 +1,11 @@
 package logaddr
 
 import (
+	"go/token"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -15,9 +17,14 @@ const loadMode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledG
 
 func load(t *testing.T, dir string, patterns ...string) []*packages.Package {
 	t.Helper()
+	return loadWithTags(t, dir, []string{"-tags=nobdk"}, patterns...)
+}
+
+func loadWithTags(t *testing.T, dir string, tags []string, patterns ...string) []*packages.Package {
+	t.Helper()
 	pkgs, err := packages.Load(&packages.Config{
 		Mode: loadMode, Dir: dir, Tests: false,
-		BuildFlags: []string{"-tags=nobdk"},
+		BuildFlags: tags,
 		Env:        append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod"),
 	}, patterns...)
 	if err != nil {
@@ -40,7 +47,7 @@ func TestNoClientAddressReachesALogOutsideLogaddr(t *testing.T) {
 	if len(pkgs) < 20 {
 		t.Fatalf("guard loaded only %d packages; it is not scanning the module", len(pkgs))
 	}
-	for _, f := range scanPackages(pkgs) {
+	for _, f := range scanModule(pkgs, true).findings {
 		t.Errorf("%s", f)
 	}
 }
@@ -60,8 +67,15 @@ func ErrorLog() *log.Logger       { return nil }
 // import-path suffix and the given extra files, and scans it.
 func scanFixture(t *testing.T, files map[string]string) []finding {
 	t.Helper()
+	return scanFixtureReport(t, files).findings
+}
+
+func scanFixtureReport(t *testing.T, files map[string]string) scanReport {
+	t.Helper()
 	dir := t.TempDir()
-	files["go.mod"] = fixtureGoMod
+	if _, ok := files["go.mod"]; !ok {
+		files["go.mod"] = fixtureGoMod
+	}
 	files["internal/logaddr/logaddr.go"] = fixtureLogaddr
 	for name, body := range files {
 		p := filepath.Join(dir, filepath.FromSlash(name))
@@ -72,7 +86,7 @@ func scanFixture(t *testing.T, files map[string]string) []finding {
 			t.Fatal(err)
 		}
 	}
-	return scanPackages(load(t, dir, "./..."))
+	return scanModule(load(t, dir, "./..."), false)
 }
 
 func TestGuardFailsOnPlantedLines(t *testing.T) {
@@ -121,7 +135,7 @@ func TestGuardAllowsSanctionedAndHarmlessLines(t *testing.T) {
 	src := `package p
 import ("log/slog"; "net/http"; "fixture/internal/logaddr")
 func h(r *http.Request) {
-	args := []any{"route", r.URL.Path}
+	args := []any{"route", r.Pattern}
 	args = append(args, logaddr.Args("remote_addr", r.RemoteAddr)...)
 	slog.Warn("ok", args...)
 	slog.Warn("ok", "addr", logaddr.Value(r.Header.Get("X-Forwarded-For")))
@@ -129,5 +143,122 @@ func h(r *http.Request) {
 }`
 	if got := scanFixture(t, map[string]string{"p/f.go": src}); len(got) != 0 {
 		t.Fatalf("guard flagged sanctioned lines: %v", got)
+	}
+}
+
+// TestLogPrivacyReport enforces the logging rule in the repaired packages.
+// Findings follow the package containing the log sink. Other packages still
+// report findings while their sites are repaired.
+func TestLogPrivacyReport(t *testing.T) {
+	_, current, _, _ := runtime.Caller(0)
+	root := filepath.Clean(filepath.Join(filepath.Dir(current), "..", ".."))
+	for _, tags := range [][]string{nil, {"-tags=nobdk"}} {
+		pkgs := loadWithTags(t, root, tags, "./...")
+		if len(pkgs) < 20 {
+			t.Fatalf("guard loaded only %d packages; it is not scanning the module", len(pkgs))
+		}
+		report := scanModule(pkgs, false)
+		t.Logf("build flags %v", tags)
+		for _, f := range report.unresolved {
+			t.Logf("%s", f)
+		}
+		for _, f := range report.findings {
+			if inEnforcedLogPackage(root, f) {
+				t.Errorf("%s", f)
+			} else {
+				t.Logf("%s", f)
+			}
+		}
+	}
+}
+
+func inEnforcedLogPackage(root string, f finding) bool {
+	pos := f.sink
+	if !pos.IsValid() {
+		pos = f.pos
+	}
+	file, err := filepath.Rel(root, pos.Filename)
+	if err != nil {
+		return false
+	}
+	pkg := filepath.ToSlash(filepath.Dir(file))
+	return pkg == "internal/api" || slices.ContainsFunc(enforcedLogTrees, func(tree string) bool {
+		return pkg == tree || strings.HasPrefix(pkg, tree+"/")
+	})
+}
+
+var enforcedLogTrees = []string{
+	"internal/overlay",
+	"internal/gossip",
+	"internal/p2p",
+	"internal/refusallog",
+	"internal/goodneighbour",
+	"internal/headers",
+	"internal/logaddr",
+	"internal/netguard",
+}
+
+func TestLogPrivacyNetworkPackageScope(t *testing.T) {
+	for _, pkg := range []string{"gossip", "p2p", "refusallog", "goodneighbour", "headers", "logaddr", "netguard"} {
+		t.Run(pkg, func(t *testing.T) {
+			root := t.TempDir()
+			for path, want := range map[string]bool{
+				pkg: true, pkg + "/nested": true, pkg + "extra": false,
+			} {
+				pos := token.Position{Filename: filepath.Join(root, "internal", path, "log.go"), Line: 1}
+				if got := inEnforcedLogPackage(root, finding{sink: pos}); got != want {
+					t.Errorf("enforcement for %s = %t, want %t", path, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestLogPrivacyScopeFollowsSink(t *testing.T) {
+	files := map[string]string{
+		"internal/api/api.go": `package api
+import (
+	"net/http"
+	"log/slog"
+	"fixture/internal/overlay/storage"
+	"fixture/internal/overlayextra"
+)
+func Handle(r *http.Request) {
+	value := r.PathValue("item")
+	slog.Warn("direct", "value", value)
+	storage.Log(value)
+	overlayextra.Log(value)
+}`,
+		"internal/overlay/storage/storage.go": `package storage
+import "log/slog"
+func Log(value string) { slog.Warn("nested", "value", value) }`,
+		"internal/overlayextra/outside.go": `package overlayextra
+import (
+	"net/http"
+	"log/slog"
+	"fixture/internal/overlay/storage"
+)
+func Log(value string) { slog.Warn("outside", "value", value) }
+func Handle(r *http.Request) { storage.Log(r.PathValue("item")) }`,
+	}
+	findings := scanFixture(t, files)
+	if len(findings) != 4 {
+		t.Fatalf("want four findings, got %v", findings)
+	}
+	enforced := 0
+	for _, f := range findings {
+		dir := filepath.Dir(f.pos.Filename)
+		root := filepath.Clean(filepath.Join(dir, "..", ".."))
+		if inEnforcedLogPackage(root, f) {
+			enforced++
+			if strings.HasSuffix(f.sink.Filename, "outside.go") {
+				t.Errorf("outside sink was enforced: %s", f)
+			}
+		} else if !strings.HasSuffix(f.sink.Filename, "outside.go") {
+			t.Errorf("in-scope sink was report-only: %s", f)
+		}
+	}
+	if enforced != 3 {
+		t.Errorf("enforced %d findings, want 3", enforced)
 	}
 }

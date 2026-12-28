@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // onData handles an incoming data envelope from a peer.
@@ -49,7 +50,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 		if countClass {
 			m.recordClassOffTopic(senderPK)
 		}
-		m.logger.Debug("class envelope dropped", "peer", truncate(senderPK), "topic", env.Topic)
+		m.logger.Debug("class envelope dropped", "peer", truncate(senderPK))
 		return dataOffTopic, nil
 	}
 	origin := m.originForPeer(senderPK)
@@ -57,7 +58,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 	// A future-dated envelope is refused before it is marked seen, so the same
 	// envelope is accepted once its time has come.
 	if m.store != nil && m.store.FutureDated(env.Timestamp) {
-		m.logger.Debug("envelope dated in the future dropped", "peer", truncate(senderPK), "topic", env.Topic)
+		m.logger.Debug("envelope dated in the future dropped", "peer", truncate(senderPK))
 		return dataRejected, nil
 	}
 	pubkey := strings.ToLower(env.Pubkey)
@@ -75,7 +76,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 
 	if err := env.Validate(); err != nil {
 		if !m.envelopeTopicBound(env.Topic) {
-			m.logger.Debug("envelope signature invalid", "topic", env.Topic, "error", err)
+			m.logger.Debug("envelope signature invalid", "error_class", netguard.ErrorClass(err))
 		}
 		return dataRejected, nil
 	}
@@ -100,7 +101,7 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 			// Our own storage failed, not the peer's envelope: not delivered, not
 			// forwarded, not counted against the peer, and not marked seen, so the
 			// peer's retry or the next catch-up is processed.
-			m.logger.Warn("envelope store fault, envelope not taken", "topic", env.Topic, "error", err)
+			m.logger.Warn("envelope store fault, envelope not taken", "error_class", netguard.ErrorClass(err))
 			m.seenMu.Lock()
 			delete(m.seen, hash)
 			m.seenMu.Unlock()
@@ -122,13 +123,13 @@ func (m *Manager) onDataAfterClassRate(senderPK string, raw json.RawMessage, cou
 			// dropped like any other refused envelope, so it is neither
 			// delivered nor forwarded. The topic is not logged: it is the
 			// peer's text and as long as the peer chose.
-			m.logger.Debug("envelope refused at ingest dropped", "peer", truncate(senderPK), "reason", err.Error())
+			m.logger.Debug("envelope refused at ingest dropped", "future_timestamp", errors.Is(err, envelope.ErrFutureTimestamp))
 			if presenceLocked {
 				m.presenceMu.RUnlock()
 			}
 			return dataRejected, nil
 		} else if err != nil {
-			m.logger.Warn("envelope store error", "error", err)
+			m.logger.Warn("envelope store error", "error_class", netguard.ErrorClass(err))
 		} else {
 			effectiveOrigin = m.store.OriginFor(env)
 			if env.Topic == "anvil:catalog" && env.Durable {

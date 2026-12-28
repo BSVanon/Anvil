@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // The public claim: POST /pool/{id}/claim, no login. A capability for one of
@@ -69,7 +70,7 @@ func (s *Server) writePoolClaimError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusTooManyRequests, "ERR_RATE_LIMITED", "Too many claims. Please retry later.")
 	default:
 		// The error only: never the pool, capability, item or client address.
-		s.logger.Error("pool claim failed", "error", err)
+		s.logger.Error("pool claim failed", "error_class", netguard.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The claim could not be served.")
 	}
 }

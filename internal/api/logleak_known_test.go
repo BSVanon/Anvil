@@ -6,14 +6,7 @@ func knownLogLeak(kind, detail, owner string) testlog.Known {
 	return testlog.Known{Finding: testlog.Finding{Surface: "log", Kind: kind}, Detail: detail, Owner: owner}
 }
 
-func knownAnvilReply(kind, detail string) testlog.Known {
-	return testlog.Known{Finding: testlog.Finding{Surface: "log (Anvil reply)", Kind: kind}, Detail: detail, Owner: "G2a"}
-}
-
 var logLeakKnown = map[string][]testlog.Known{
-	"GT-7//member/requestSyncResponse/helper error": {
-		knownAnvilReply("upstream", "member sync storage failure detail"),
-	},
 	"GT-7//member/requestForeignGASPNode/success": {
 		knownLogLeak("dot outpoint", "engine member node locator", "G2b"),
 		knownLogLeak("dot outpoint", "engine member node locator", "G2b"),
@@ -27,10 +20,6 @@ var logLeakKnown = map[string][]testlog.Known{
 		knownLogLeak("query", "engine member node topic on storage failure", "G2b"),
 		knownLogLeak("query", "engine member node topic on storage failure", "G2b"),
 		knownLogLeak("upstream", "engine member node storage failure detail", "G2b"),
-		knownAnvilReply("upstream", "member node lookup error detail"),
-	},
-	"GT-7/POST /member/requestSyncResponse/helper error": {
-		knownAnvilReply("upstream", "member sync storage failure detail"),
 	},
 	"GT-7/POST /member/requestForeignGASPNode/success": {
 		knownLogLeak("dot outpoint", "engine member node locator", "G2b"),
@@ -45,23 +34,12 @@ var logLeakKnown = map[string][]testlog.Known{
 		knownLogLeak("query", "engine member node topic on storage failure", "G2b"),
 		knownLogLeak("query", "engine member node topic on storage failure", "G2b"),
 		knownLogLeak("upstream", "engine member node storage failure detail", "G2b"),
-		knownAnvilReply("upstream", "member node lookup error detail"),
-	},
-	"GT-7/GET /admin/sites/{entry}/scope/helper error": {
-		knownLogLeak("upstream", "gateway scope reporter failure detail", "G2a"),
 	},
 	"GT-7/POST /broadcast/success/inner": {
 		knownLogLeak("txid", "OHTTP broadcast mempool acceptance", "G2a"),
 	},
 	"GT-7/POST /broadcast/helper error/inner": {
 		knownLogLeak("txid", "OHTTP broadcast mempool acceptance before ARC refusal", "G2a"),
-	},
-	"GT-7//lookup/helper error/inner": {
-		knownLogLeak("upstream", "OHTTP lookup helper failure detail", "G2a"),
-	},
-	"GT-7/POST /.well-known/ohttp-gateway/helper error/inner": {
-		knownLogLeak("txid", "OHTTP transaction status fetch failure", "G2a"),
-		knownLogLeak("upstream", "OHTTP transaction status fetch error", "G2a"),
 	},
 	"GT-7/GET /svc//success":         {sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath},
 	"GT-7/GET /svc//helper error":    {sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath},
@@ -85,16 +63,9 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-7/POST /broadcast/helper error": {
 		knownLogLeak("txid", "broadcast mempool acceptance before ARC refusal", "G2a"),
 	},
-	"GT-7/POST /overlay/query/helper error": {
-		knownLogLeak("upstream", "legacy lookup helper failure", "G2a"),
-	},
-	"GT-7//lookup/helper error": {
-		knownLogLeak("upstream", "lookup helper failure detail", "G2a"),
-	},
 	"GT-7//requestSyncResponse/helper error": {
 		knownLogLeak("query", "engine sync topic on storage failure", "G2b"),
 		knownLogLeak("upstream", "engine sync storage failure detail", "G2b"),
-		knownAnvilReply("upstream", "sync response error detail"),
 	},
 	"GT-7//requestForeignGASPNode/success": {
 		knownLogLeak("dot outpoint", "engine node locator", "G2b"),
@@ -109,18 +80,15 @@ var logLeakKnown = map[string][]testlog.Known{
 		knownLogLeak("query", "engine node topic on storage failure", "G2b"),
 		knownLogLeak("query", "engine node topic on storage failure", "G2b"),
 		knownLogLeak("upstream", "engine node storage failure detail", "G2b"),
-		knownAnvilReply("upstream", "node lookup error detail"),
 	},
 	"GT-7//arc-ingest/helper error": {
 		knownLogLeak("txid", "engine proof ingest transaction on storage failure", "G2b"),
 		knownLogLeak("upstream", "engine proof ingest storage failure detail", "G2b"),
-		knownAnvilReply("upstream", "proof ingest error detail"),
 	},
 	"GT-7/POST /overlay/submit/helper error": {
 		knownLogLeak("query", "engine legacy submit topic on admission failure", "G2b"),
 		knownLogLeak("txid", "engine legacy submit transaction on admission failure", "G2b"),
 		knownLogLeak("upstream", "engine legacy submit admission failure detail", "G2b"),
-		knownAnvilReply("upstream", "legacy submit error detail"),
 	},
 	"GT-1/with":     {knownLogLeak("path", "inherited request attribute", "G2b")},
 	"GT-1/group":    {knownLogLeak("path", "grouped inherited request attribute", "G2b")},
@@ -129,39 +97,16 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-4/legacy":   {knownLogLeak("panic", "legacy shim recovery value", "G2b")},
 	"GT-9/arc":      {knownLogLeak("upstream", "SDK ARC verbose response", "G2b")},
 	"GT-10/lookup":  {knownLogLeak("dot outpoint", "pinned engine lookup read failure", "G2b")},
-	"GT-4/beef":     {knownLogLeak("panic", "BEEF refresh recovery value", "G2b"), knownLogLeak("txid", "BEEF refresh recovery txid", "G2a")},
+	"GT-4/beef":     {knownLogLeak("panic", "BEEF refresh recovery value", "G2b")},
 	"GT-10/submit":  {knownLogLeak("txid", "pinned engine submit read failure", "G2b"), knownLogLeak("query", "pinned engine submit topic", "G2b")},
 	"GT-9/proof":    {knownLogLeak("txid", "proof header read failure", "G2a"), knownLogLeak("upstream", "proof header read error", "G2a")},
 	"GT-9/resolver": {knownLogLeak("upstream", "SDK resolver read error", "G2b")},
-	"GT-6/status":   {knownLogLeak("txid", "tx status lookup failure", "G2a"), knownLogLeak("upstream", "tx status lookup failure text", "G2a")},
-	"GT-7/beef":     {knownLogLeak("txid", "BEEF fetch failure", "G2a"), knownLogLeak("upstream", "BEEF fetch failure text", "G2a")},
 	"GT-9/raw":      {knownLogLeak("txid", "raw transaction hash mismatch", "G2a"), knownLogLeak("txid", "raw transaction hash mismatch", "G2a")},
 	"GT-15":         {{Finding: testlog.Finding{Surface: "body", Kind: "upstream"}, Detail: "planted opted-in public detail", Owner: "1.1"}},
 
-	"GT-7/GET /tx/{txid}/status/helper error": {
-		knownLogLeak("txid", "transaction status fetch failure", "G2a"),
-		knownLogLeak("upstream", "transaction status fetch error", "G2a"),
-	},
-	"GT-7/GET /tx/{txid}/beef/helper error": {
-		knownLogLeak("txid", "BEEF fetch failure", "G2a"),
-		knownLogLeak("upstream", "BEEF fetch error", "G2a"),
-	},
-	"GT-7/GET /tx/{txid}/beef/validation": {
-		knownLogLeak("txid", "BEEF validation failure", "G2a"),
-	},
-	"GT-7/GET /tx/{txid}/{vout}/spent/rate": {
-		{Finding: testlog.Finding{Surface: "body", Kind: "txid"}, Detail: "spent rate refusal echoes the transaction ID", Owner: "G2a"},
-	},
-	"GT-10/lookup find root": {
-		knownAnvilReply("upstream", "lookup reports root read error"),
-	},
-	"GT-10/lookup load root": {
-		knownAnvilReply("upstream", "lookup reports root ancillary error"),
-	},
 	"GT-10/lookup load child": {
 		knownLogLeak("dot outpoint", "engine child ancillary load failure", "G2b"),
 		knownLogLeak("upstream", "engine child ancillary error", "G2b"),
-		knownAnvilReply("upstream", "lookup reports child ancillary error"),
 	},
 	"GT-10/lookup missing transaction": {
 		knownLogLeak("dot outpoint", "engine history cannot find a transaction", "G2b"),
@@ -170,13 +115,9 @@ var logLeakKnown = map[string][]testlog.Known{
 		knownLogLeak("dot outpoint", "engine child history traversal failure", "G2b"),
 		knownLogLeak("dot outpoint", "engine child history traversal failure", "G2b"),
 	},
-	"GT-10/lookup serialize": {
-		knownAnvilReply("txid", "lookup reports an unencodable subject"),
-	},
 	"GT-10/lookup encode history": {
 		knownLogLeak("dot outpoint", "engine cannot serialize rebuilt history", "G2b"),
 		knownLogLeak("txid", "engine history serialization error", "G2b"),
-		knownAnvilReply("txid", "lookup reports a history serialization error"),
 	},
 	"GT-10/lookup missing child BEEF": {
 		knownLogLeak("child dot outpoint", "engine child history has no BEEF", "G2b"),
@@ -187,13 +128,11 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-10/submit verify": {
 		knownLogLeak("txid", "engine proof check failure", "G2b"),
 		knownLogLeak("upstream", "engine proof check error", "G2b"),
-		knownAnvilReply("upstream", "submit reports the proof check error"),
 	},
 	"GT-10/submit admission": {
 		knownLogLeak("query", "engine admission topic", "G2b"),
 		knownLogLeak("txid", "engine admission transaction ID", "G2b"),
 		knownLogLeak("upstream", "engine admission error", "G2b"),
-		knownAnvilReply("upstream", "submit reports the admission error"),
 	},
 	"GT-10/submit delete": {
 		knownLogLeak("dot outpoint", "engine deletion outpoint", "G2b"),
@@ -202,19 +141,16 @@ var logLeakKnown = map[string][]testlog.Known{
 		knownLogLeak("query", "engine deletion topic", "G2b"),
 		knownLogLeak("upstream", "engine deletion error", "G2b"),
 		knownLogLeak("upstream", "engine deletion error", "G2b"),
-		knownAnvilReply("upstream", "submit reports the deletion error"),
 	},
 	"GT-10/submit notify admission": {
 		knownLogLeak("dot outpoint", "engine admission notification outpoint", "G2b"),
 		knownLogLeak("query", "engine admission notification topic", "G2b"),
 		knownLogLeak("upstream", "engine admission notification error", "G2b"),
-		knownAnvilReply("upstream", "submit reports the admission notification error"),
 	},
 	"GT-10/submit update consumed by": {
 		knownLogLeak("dot outpoint", "engine consumed-by update outpoint", "G2b"),
 		knownLogLeak("query", "engine consumed-by update topic", "G2b"),
 		knownLogLeak("upstream", "engine consumed-by update error", "G2b"),
-		knownAnvilReply("upstream", "submit reports the consumed-by update error"),
 	},
 	"GT-10/engine lookup find root": {
 		knownLogLeak("dot outpoint", "engine Lookup root read failure", "G2b"),
@@ -306,8 +242,6 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-3/GET /admin/tx/{txid}/GET/inner":                                {authRequestTxID, authRequestTxID},
 	"GT-3/GET /admin/tx/{txid}/POST":                                     {authRequestTxID, authRequestTxID},
 	"GT-3/GET /admin/tx/{txid}/POST/inner":                               {authRequestTxID, authRequestTxID},
-	"GT-3/GET /app/{name}/GET":                                           {appCatalogPath},
-	"GT-3/GET /app/{name}/GET/inner":                                     {appCatalogPath},
 	"GT-3/GET /content/{origin}/GET":                                     {contentFetchTxID, authRequestOutpoint, authRequestOutpoint},
 	"GT-3/GET /content/{origin}/GET/inner":                               {contentFetchTxID, authRequestOutpoint, authRequestOutpoint},
 	"GT-3/GET /content/{origin}/{path...}/GET":                           {authRequestPath, authRequestOutpoint, authRequestOutpoint, authRequestPath},
@@ -366,5 +300,4 @@ var (
 	authRequestTxID     = knownLogLeak("txid", "SDK auth middleware request path", "G2b")
 	authRequestOutpoint = knownLogLeak("underscore outpoint", "SDK auth middleware request path", "G2b")
 	contentFetchTxID    = knownLogLeak("txid", "content handler fetch error includes request txid", "G2a")
-	appCatalogPath      = testlog.Known{Finding: testlog.Finding{Surface: "body", Kind: "path"}, Detail: "catalog miss includes requested app name", Owner: "G2a"}
 )

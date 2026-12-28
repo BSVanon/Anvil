@@ -12,6 +12,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -57,7 +58,7 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 	}
 	msg, err := Decode(payload)
 	if err != nil {
-		m.logger.Warn("invalid mesh message", "error", err)
+		m.logger.Warn("invalid mesh message", "error_class", netguard.ErrorClass(err))
 		return nil
 	}
 	if drop, err := m.gatePeerNetwork(senderPKHex, msg); drop || err != nil {
@@ -109,7 +110,7 @@ func (m *Manager) handleMessage(senderPKHex string, senderPK *ec.PublicKey, payl
 	case MsgHomeCopyAck:
 		return m.onHomeCopyAck(senderPKHex, msg.Data)
 	default:
-		m.logger.Debug("unknown mesh message type", "type", msg.Type)
+		m.logger.Debug("unknown mesh message type")
 	}
 	return nil
 }
@@ -158,7 +159,7 @@ func (m *Manager) onTopics(senderPK string, raw json.RawMessage) error {
 	m.interests[senderPK] = tp.Prefixes
 	m.mu.Unlock()
 	m.setPeerPrivacyAnnouncement(senderPK, tp.Unlisted, tp.Census)
-	m.logger.Debug("peer interests updated", "peer", truncate(senderPK), "prefixes", tp.Prefixes)
+	m.logger.Debug("peer interests updated", "peer", truncate(senderPK), "prefix_count", len(tp.Prefixes))
 	return nil
 }
 

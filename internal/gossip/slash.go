@@ -65,19 +65,13 @@ func (m *Manager) onSlashWarning(senderPK string, raw json.RawMessage) error {
 	m.evictSeenLocked()
 	m.seenMu.Unlock()
 
-	m.logger.Warn("slash warning received",
-		"target", truncate(w.Target),
-		"reason", w.Reason,
-		"reporter", truncate(w.Reporter),
-		"evidence", w.Evidence)
+	m.logger.Warn("slash warning received")
 
 	shouldDeregister := m.slashTracker.addWarning(w)
 	m.presenceMu.RUnlock()
 
 	if shouldDeregister {
 		m.logger.Warn("SLASH: peer deregistered after threshold exceeded",
-			"target", truncate(w.Target),
-			"reason", w.Reason,
 			"warnings", len(m.slashTracker.activeWarnings(w.Target)))
 
 		// Disconnect the peer if connected

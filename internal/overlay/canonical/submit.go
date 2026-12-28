@@ -5,6 +5,8 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // SubmitRequest is the parsed input to POST /submit.
@@ -127,7 +129,7 @@ func handleSubmit(w http.ResponseWriter, r *http.Request, cfg Config) {
 	if cfg.Submit != nil {
 		s, err := cfg.Submit(req)
 		if err != nil {
-			slog.Warn("canonical overlay submit failed", "error", err)
+			slog.Warn("canonical overlay submit failed", "error_class", netguard.ErrorClass(err))
 			writeSubmitError(w, http.StatusInternalServerError, "ERR_SUBMIT_FAILED", "submit failed")
 			return
 		}

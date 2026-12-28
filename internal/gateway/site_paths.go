@@ -63,7 +63,6 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
-		w.Header().Set("ETag", etag)
 		if result.fetchError == "fetch failed" {
 			txid, _, _ := splitOutpoint(latest)
 			sh.logger.Warn("gateway content fetch failed", "txid", txid)
@@ -131,8 +130,8 @@ func (sh *SiteHandler) loadSiteConfig(ctx context.Context, mapOutpoint string, b
 
 func (sh *SiteHandler) serveNonMapRoot(w http.ResponseWriter, r *http.Request, origin, outpoint string, loaded siteMapResult) {
 	etag := `"` + outpoint + `"`
-	w.Header().Set("ETag", etag)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.Header().Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -153,6 +152,7 @@ func (sh *SiteHandler) serveNonMapRoot(w http.ResponseWriter, r *http.Request, o
 	}
 	w.Header().Set(originHeader, origin)
 	w.Header().Set(outpointHeader, outpoint)
+	w.Header().Set("ETag", etag)
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", int(sh.rootMaxAge.Seconds())))
 	_, _ = w.Write(data)

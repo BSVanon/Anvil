@@ -1,12 +1,9 @@
 package topics
 
-import (
-	"fmt"
-	"log/slog"
-)
+import "log/slog"
 
 // admitLogger carries an optional structured logger used to surface
-// topic-admission skip reasons. It closes an observability gap between
+// topic-admission skips. It closes an observability gap between
 // Anvil's Go topic managers and their canonical TypeScript sources: the
 // canonical managers narrate admission, Anvil's ports did not.
 //
@@ -37,18 +34,13 @@ import (
 type admitLogger struct{ l *slog.Logger }
 
 // skip logs one output that decoded as a topic-shaped token but failed
-// validation, mirroring the canonical per-output console.debug. reason
-// is the specific cause (bad signature, malformed field, unsupported
-// version, …). Logged at Debug: it is expected admission filtering, not
-// an error, and matches the canonical debug level. Non-topic outputs are
-// never passed here — they are skipped silently, as the canonical
-// managers do for shape mismatches.
-func (a admitLogger) skip(topic string, output int, reason any) {
+// validation. The diagnostic records the topic and output position.
+func (a admitLogger) skip(topic string, output int, _ any) {
 	if a.l == nil {
 		return
 	}
 	a.l.Debug("overlay: skipped output during topic admission",
-		"topic", topic, "output", output, "reason", fmt.Sprint(reason))
+		"topic", topic, "output", output)
 }
 
 // nothingAdmitted logs a submit that admitted no outputs and consumed no

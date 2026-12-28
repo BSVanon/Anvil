@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -39,7 +40,7 @@ func (pg *PaymentGate) runBRC121Sweep(b *brc121Gate) {
 
 // sweepBRC121 tries each journal entry at least brc121SweepMinAge old, oldest
 // first and one at a time: an entry past brc121JournalTTL is dropped and
-// counted, with only its txid logged; otherwise it is sent to ARC again,
+// counted; otherwise it is sent to ARC again,
 // through the sweep's reserved submit slot. Accepted or mined, it is recorded in the node
 // wallet, which takes a transaction it already holds as a merge, and the
 // entry is deleted. Refused outright (arcRefusedOutright), the entry is
@@ -82,7 +83,7 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, txid string, now time.Tim
 	}
 	e, kept, err := b.journal.lookup(txid)
 	if err != nil {
-		b.logger.Error("BRC-121 journal read failed", "txid", txid, "error", err)
+		b.logger.Error("BRC-121 journal read failed", "code", "sweep_journal_read_failed", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	if !kept {
@@ -92,7 +93,7 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, txid string, now time.Tim
 	if expired {
 		if age > brc121JournalTTL && b.dropSynced(txid) == nil {
 			b.counts.add(&b.counts.dropped)
-			b.logger.Warn("BRC-121 journal entry expired unclaimed", "txid", txid)
+			b.logger.Warn("BRC-121 journal entry expired unclaimed", "code", "sweep_expired")
 		}
 		return false
 	}
@@ -108,7 +109,7 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, txid string, now time.Tim
 	if err != nil {
 		b.drop(e.TxID)
 		b.counts.add(&b.counts.dropped)
-		b.logger.Error("BRC-121 journal entry unreadable, dropped", "txid", e.TxID, "error", err)
+		b.logger.Error("BRC-121 journal entry unreadable, dropped", "code", "sweep_entry_unreadable", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	final, err := pg.brc121NetworkSubmit(ctx, p, true, true)
@@ -119,7 +120,7 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, txid string, now time.Tim
 		if final {
 			b.drop(e.TxID)
 			b.counts.add(&b.counts.dropped)
-			b.logger.Info("BRC-121 kept payment refused by the network, dropped", "txid", e.TxID)
+			b.logger.Info("BRC-121 kept payment refused by the network, dropped", "code", "sweep_network_refused", "error_class", netguard.ErrorClass(err))
 		}
 		return false
 	}
@@ -131,7 +132,7 @@ func (pg *PaymentGate) sweepEntry(ctx context.Context, txid string, now time.Tim
 	alreadyHeld, holdErr := b.walletHolds(rctx, e.TxID)
 	alreadyHeld = alreadyHeld || holdErr != nil
 	if err := b.record(rctx, p); err != nil {
-		b.logger.Warn("BRC-121 kept payment not yet recorded", "txid", e.TxID, "error", err)
+		b.logger.Warn("BRC-121 kept payment not yet recorded", "code", "sweep_record_failed", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	if !alreadyHeld {

@@ -377,14 +377,12 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 		if merge == nil {
 			var merr error
 			if merge, merr = newAncillaryMerge(&out.Beef); merr != nil {
-				slog.Warn("storage: skipping every ancillary BEEF; its subject could not be copied before merging them in",
-					"txid", out.Outpoint.Txid.String(), "vout", out.Outpoint.Index, "error", merr)
+				slog.Warn("storage: skipping every ancillary BEEF; its subject could not be copied before merging them in")
 				return nil
 			}
 		}
 		if err := merge.merge(blob, h); err != nil {
-			slog.Warn("storage: skipping an ancillary BEEF that cannot be merged",
-				"txid", out.Outpoint.Txid.String(), "vout", out.Outpoint.Index, "ancillary", h.String(), "error", err)
+			slog.Warn("storage: skipping an ancillary BEEF that cannot be merged")
 		}
 	}
 	return nil

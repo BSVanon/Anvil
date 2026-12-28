@@ -12,6 +12,7 @@ package refusallog
 import (
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -224,7 +225,10 @@ func (l *Logger) Log(r *http.Request, status int, reason Reason) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	route := r.URL.Path
+	route := "unrouted"
+	if pathStart := strings.IndexByte(r.Pattern, '/'); pathStart >= 0 {
+		route = r.Pattern[pathStart:]
+	}
 	if !clientkey.HasClientAddress(r) {
 		route = "ohttp_inner"
 	}

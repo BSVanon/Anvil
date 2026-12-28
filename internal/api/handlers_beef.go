@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/spv"
 )
@@ -37,7 +38,7 @@ func (s *Server) handleGetBEEF(w http.ResponseWriter, r *http.Request) {
 		// data from passthrough from an external indexer.
 		fetched, fetchedSource, fetchErr := s.proofFetcher.FetchBEEF(txid)
 		if fetchErr != nil {
-			s.logger.Debug("BEEF fetch failed", "txid", txid, "error", fetchErr)
+			s.logger.Debug("BEEF fetch failed", "error_class", netguard.ErrorClass(fetchErr))
 			writeError(w, http.StatusNotFound, "no BEEF available")
 			return
 		}
@@ -50,14 +51,14 @@ func (s *Server) handleGetBEEF(w http.ResponseWriter, r *http.Request) {
 		// and served is the BEEF validated, normalized.
 		fetched, validationErr := s.fetchedBEEFVerified(r.Context(), fetched)
 		if validationErr != nil {
-			s.logger.Debug("fetched BEEF validation failed", "txid", txid, "error", validationErr)
+			s.logger.Debug("fetched BEEF validation failed", "error_class", netguard.ErrorClass(validationErr))
 			writeError(w, http.StatusNotFound, publicerr.Message(validationErr, beefValidationErrorMessage(validationErr)))
 			return
 		}
 
 		// 4. Cache for future requests
 		if _, storeErr := s.cacheBEEF(fetched); storeErr != nil {
-			s.logger.Warn("failed to cache fetched BEEF", "txid", txid, "error", storeErr)
+			s.logger.Warn("failed to cache fetched BEEF", "error_class", netguard.ErrorClass(storeErr))
 			// Non-fatal — still serve the response
 		}
 

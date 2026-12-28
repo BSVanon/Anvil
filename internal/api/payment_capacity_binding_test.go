@@ -25,12 +25,8 @@ func TestBRC121FullReplaySetKeepsBindingRefusal(t *testing.T) {
 	if w := f.serve(brc121Path, addr, f.payment(t, 100, brc121Pay{})); w.Code != http.StatusOK {
 		t.Fatalf("filling payment = %d %s", w.Code, w.Body.String())
 	}
-	p := &brc121Payment{}
-	if err := p.readBRC121BEEF(headers[headerBRC121Beef], 100); err != nil {
-		t.Fatal(err)
-	}
 	assertCapacityResponse(t, f.serve("/stats", addr, headers), 402, "ERR_BRC121_REPLAYED",
-		"BRC-121 payment refused: payment "+p.txid.String()+" was already used: one transaction pays for one request",
+		"BRC-121 payment refused: payment was already used: one transaction pays for one request",
 		http.Header{
 			"Content-Type": {"application/json"}, http.CanonicalHeaderKey(headerBRC121Sats): {"100"},
 			http.CanonicalHeaderKey(headerBRC121Server): {f.pg.brc121.server},

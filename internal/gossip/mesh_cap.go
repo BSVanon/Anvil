@@ -106,6 +106,6 @@ func (m *Manager) PeerCapStatus() PeerCapStatus {
 func (m *Manager) refuseMeshFull(target *MeshPeer) {
 	m.incrCapRefusal()
 	m.logger.Warn("mesh peer refused: at max_peers cap",
-		"peer", truncate(peerIdentity(target)), "max_peers", m.maxPeers)
+		"inbound", target.Direction == "inbound", "max_peers", m.maxPeers)
 	m.removeMeshPeerWithReason(target, reasonMeshFull)
 }

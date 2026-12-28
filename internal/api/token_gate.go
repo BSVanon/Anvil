@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
@@ -90,7 +91,7 @@ func (tg *TokenGate) Middleware(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		if err := tg.verifyToken(tokenHeader, topic, mon.AuthPubkey); err != nil {
-			tg.logger.Debug("invalid app token", "error", err)
+			tg.logger.Debug("invalid app token", "error_class", netguard.ErrorClass(err))
 			writeError(w, http.StatusForbidden, "invalid token")
 			return
 		}

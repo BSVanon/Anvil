@@ -74,10 +74,17 @@ func (b *internalLogs) assertLogged(t *testing.T, status int, reason refusallog.
 func TestWriteLegacyGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/overlay/submit", nil)
 	r.RemoteAddr = "127.0.0.1:9"
+	write := func(w http.ResponseWriter, err error) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /overlay/submit", func(w http.ResponseWriter, r *http.Request) {
+			writeLegacyGuardError(w, r, err)
+		})
+		mux.ServeHTTP(w, r)
+	}
 
 	logs := watchRefusalsInternal(t)
 	w := httptest.NewRecorder()
-	writeLegacyGuardError(w, r, engine.ErrInvalidTransaction)
+	write(w, engine.ErrInvalidTransaction)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("ErrInvalidTransaction: status = %d, want 422 (statusForSubmitError, unchanged by the reason classification)", w.Code)
 	}
@@ -85,7 +92,7 @@ func TestWriteLegacyGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 
 	logs = watchRefusalsInternal(t)
 	w = httptest.NewRecorder()
-	writeLegacyGuardError(w, r, engine.ErrInvalidBeef)
+	write(w, engine.ErrInvalidBeef)
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("ErrInvalidBeef: status = %d, want 422", w.Code)
 	}
@@ -93,7 +100,7 @@ func TestWriteLegacyGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 
 	logs = watchRefusalsInternal(t)
 	w = httptest.NewRecorder()
-	writeLegacyGuardError(w, r, errors.New("some other guard failure"))
+	write(w, errors.New("some other guard failure"))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("other error: status = %d, want 400 (reclassified as an invalid transaction, not statusForSubmitError's generic 500)", w.Code)
 	}
@@ -101,7 +108,7 @@ func TestWriteLegacyGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 
 	logs = watchRefusalsInternal(t)
 	w = httptest.NewRecorder()
-	writeLegacyGuardError(w, r, engine.ErrUnknownTopic)
+	write(w, engine.ErrUnknownTopic)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("ErrUnknownTopic: status = %d, want 400 (statusForSubmitError's own named case, not the reclassification)", w.Code)
 	}

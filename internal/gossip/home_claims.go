@@ -11,6 +11,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/auth"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -152,7 +153,7 @@ func (m *Manager) announcePrivateHomesToTargetContext(ctx context.Context, targe
 		return nil
 	})
 	if err != nil {
-		m.logger.Debug("private home sync interrupted", "peer", truncate(target.identity), "error", err)
+		m.logger.Debug("private home sync interrupted", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	err = registry.ForEachRevocationPage(maxHomeRecords, func(revocations []messaging.PrivateHomeRevocation) error {

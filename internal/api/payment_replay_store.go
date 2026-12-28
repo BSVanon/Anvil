@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 )
 
@@ -131,7 +132,7 @@ func (pg *PaymentGate) finishDirectReplay(txid chainhash.Hash, accepted bool) {
 	}
 	store := pg.currentPaymentReplayStore()
 	if store == nil {
-		pg.logReplayWriteFailure(txid, acceptedAt, errDirectPaymentReplayStoreUnavailable)
+		pg.logReplayWriteFailure(acceptedAt, errDirectPaymentReplayStoreUnavailable)
 		pg.markPaymentReplayUnavailable()
 		return
 	}
@@ -152,12 +153,12 @@ func (pg *PaymentGate) finishDirectReplay(txid chainhash.Hash, accepted bool) {
 		err = errors.New("direct-payment replay append timed out")
 	}
 	if err != nil {
-		pg.logReplayWriteFailure(txid, acceptedAt, err)
+		pg.logReplayWriteFailure(acceptedAt, err)
 		pg.markPaymentReplayUnavailable()
 	}
 }
 
-func (pg *PaymentGate) logReplayWriteFailure(txid chainhash.Hash, now time.Time, err error) {
+func (pg *PaymentGate) logReplayWriteFailure(now time.Time, err error) {
 	pg.replayCounts.mu.Lock()
 	pg.replayCounts.writeFailures++
 	due := now.Sub(pg.replayCounts.writeFailureLogged) >= time.Minute
@@ -167,7 +168,7 @@ func (pg *PaymentGate) logReplayWriteFailure(txid chainhash.Hash, now time.Time,
 	failures := pg.replayCounts.writeFailures
 	pg.replayCounts.mu.Unlock()
 	if due {
-		pg.logger.Warn("direct-payment replay record write failed", "txid", txid.String(), "failures_so_far", failures, "error", err)
+		pg.logger.Warn("direct-payment replay record write failed", "failures_so_far", failures, "error_class", netguard.ErrorClass(err))
 	}
 }
 

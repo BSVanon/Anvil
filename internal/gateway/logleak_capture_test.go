@@ -123,10 +123,6 @@ func logLeakGatewayCase(t *testing.T, name string) {
 	case "tracked root":
 		f.v.versions[f.origin] = []string{f.origin, outpoint}
 		want, status = "fetch failed\n", http.StatusBadGateway
-		known = append(known, testlog.Known{
-			Finding: testlog.Finding{Surface: "header Etag", Kind: "underscore outpoint"},
-			Detail:  "tracked outpoint in the failed response ETag", Owner: "G2a",
-		})
 	case "directory":
 		host, path, want, status = "api.example.org", "/content/"+outpoint+"/", "content not found\n", http.StatusNotFound
 	}
@@ -183,6 +179,9 @@ func logLeakGatewayCase(t *testing.T, name string) {
 		res.Header.Del(outpointHeader)
 	case "mapped path":
 		require.Positive(t, f.g.calls[f.about])
+	case "tracked root":
+		require.Positive(t, g.failed.Load())
+		require.Empty(t, res.Header.Values("ETag"))
 	case "directory":
 		require.Positive(t, upstream.Load())
 		require.Equal(t, "text/plain; charset=utf-8", res.Header.Get("Content-Type"))

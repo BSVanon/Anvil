@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -61,7 +60,7 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 		return nil, err
 	}
 	if err := verifyDirectPaymentInputs(p.tx); err != nil {
-		return nil, brc121Refuse(codeBRC121Unverifiable, "the payment inputs could not be verified", err)
+		return nil, brc121Refuse(codeBRC121Unverifiable, err)
 	}
 	if err := b.verifyProofs(ctx, p.atomic); err != nil {
 		return nil, err
@@ -70,20 +69,20 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	// (payment_replay.go); the claim is kept only for a recorded payment.
 	switch pg.replays.claim(p.txid) {
 	case replayAccepted:
-		return nil, brc121ReplayRefusal(p.txid.String())
+		return nil, brc121ReplayRefusal()
 	case replayInFlight:
-		return nil, errBRC121Kept(p.txid.String(), "another request is still checking it")
+		return nil, errBRC121Kept()
 	case replayFull:
 		kept, found, err := b.journal.lookup(txid)
 		if err != nil {
-			return nil, errBRC121Kept(txid, "the payment journal could not read its record", err)
+			return nil, errBRC121Kept(err)
 		}
 		if found && !kept.recoversRequest(binding) {
-			return nil, brc121ReplayRefusal(txid)
+			return nil, brc121ReplayRefusal()
 		}
 		return nil, &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
-			msg: "payment replay protection is full; retry the same transaction after capacity expires", retryAfter: errPaymentReplayFull.retryAfter,
-			cause: errPaymentReplayFull}
+			retryAfter: errPaymentReplayFull.retryAfter,
+			cause:      errPaymentReplayFull}
 	}
 	recorded := false
 	defer func() { pg.replays.end(p.txid, recorded) }()
@@ -92,10 +91,10 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	}
 	kept, wasKept, journalErr := b.journal.lookup(txid)
 	if journalErr != nil {
-		return nil, errBRC121Kept(txid, "the payment journal could not read its record", journalErr)
+		return nil, errBRC121Kept(journalErr)
 	}
 	if wasKept && !kept.recoversRequest(binding) {
-		return nil, brc121ReplayRefusal(txid)
+		return nil, brc121ReplayRefusal()
 	}
 	if current := brc121RecoveryPrice(kept, binding, price); current != checkedPrice {
 		if err := p.checkBRC121Price(current); err != nil {
@@ -104,19 +103,19 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 	}
 	if err := b.keep(ctx, p); err != nil {
 		if errors.Is(err, errBRC121BindingMismatch) {
-			return nil, brc121ReplayRefusal(p.txid.String())
+			return nil, brc121ReplayRefusal()
 		}
-		return nil, errBRC121Unrecorded(p.txid.String(), "the payment journal could not reserve it", err)
+		return nil, errBRC121Unrecorded(err)
 	}
 	held, err := b.walletHolds(ctx, p.txid.String())
 	if err != nil {
-		return nil, errBRC121Kept(p.txid.String(), "the node wallet could not read its records", err)
+		return nil, errBRC121Kept(err)
 	}
 	if held {
 		if wasKept && kept.Recording && kept.Binding != "" && kept.Binding == binding {
 			// The payment is used before its service: the entry goes first.
 			if err := b.dropSynced(p.txid.String()); err != nil {
-				return nil, errBRC121Kept(p.txid.String(), "the payment journal could not mark it used", err)
+				return nil, errBRC121Kept(err)
 			}
 			recorded = true
 			// The recorded payment was not counted when its delete failed
@@ -126,42 +125,42 @@ func (pg *PaymentGate) acceptBRC121(ctx context.Context, h http.Header, price in
 			return brc121Receipt(p, b.now()), nil
 		}
 		b.drop(p.txid.String())
-		return nil, brc121Refuse(codeBRC121Replayed, fmt.Sprintf("payment %s is already in the node wallet", p.txid))
+		return nil, brc121ReplayRefusal()
 	}
 
 	final, err := pg.brc121Network(ctx, p, wasKept)
 	if err != nil {
 		if errors.Is(err, errPaymentDuplicateWithoutRecovery) {
 			b.drop(p.txid.String())
-			return nil, brc121ReplayRefusal(p.txid.String())
+			return nil, brc121ReplayRefusal()
 		}
 		if final {
 			b.drop(p.txid.String())
-			return nil, brc121Refuse(codeBRC121NotAccepted, "the network refused payment "+p.txid.String(), err)
+			return nil, brc121Refuse(codeBRC121NotAccepted, err)
 		}
-		return nil, errBRC121Kept(p.txid.String(), "the network outcome is not final", err)
+		return nil, errBRC121Kept(err)
 	}
 	if b.recordAccepted != nil {
 		b.recordAccepted(p.txid.String())
 	}
 	if b.beforeRecord != nil {
 		if err := b.beforeRecord(); err != nil {
-			return nil, errBRC121Kept(p.txid.String(), "the payment could not yet be recorded", err)
+			return nil, errBRC121Kept(err)
 		}
 	}
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), brc121RecordTimeout)
 	defer cancel()
 	if err := b.journal.markRecording(txid); err != nil {
-		return nil, errBRC121Kept(txid, "the payment could not yet be recorded", err)
+		return nil, errBRC121Kept(err)
 	}
 	if err := b.record(rctx, p); err != nil {
-		return nil, errBRC121Kept(p.txid.String(), "the node wallet did not record it", err)
+		return nil, errBRC121Kept(err)
 	}
 	// The payment is used before its service: the synced delete comes before
 	// the paid handler runs. A failed delete leaves the entry, so the retry
 	// recovers the recorded payment once; it does not claim the txid.
 	if err := b.dropSynced(p.txid.String()); err != nil {
-		return nil, errBRC121Kept(p.txid.String(), "the payment journal could not mark it used", err)
+		return nil, errBRC121Kept(err)
 	}
 	recorded = true
 	countBRC121Payment(p)
@@ -189,8 +188,8 @@ func brc121Receipt(p *brc121Payment, now time.Time) *X402Receipt {
 	}
 }
 
-func brc121ReplayRefusal(txid string) error {
-	return brc121Refuse(codeBRC121Replayed, "payment "+txid+" was already used: one transaction pays for one request")
+func brc121ReplayRefusal() error {
+	return brc121Refuse(codeBRC121Replayed)
 }
 
 // verifyProofs refuses a BEEF whose proofs do not verify against this node's
@@ -204,14 +203,7 @@ func brc121ReplayRefusal(txid string) error {
 func (b *brc121Gate) verifyProofs(ctx context.Context, atomic []byte) error {
 	res, err := b.validator.ValidateBEEF(ctx, atomic)
 	if err != nil || res == nil || !res.Valid || res.Confidence == spv.ConfidenceInvalid || res.Confidence == spv.ConfidenceUnconfirmed {
-		detail := "no result"
-		if err != nil {
-			detail = err.Error()
-		} else if res != nil {
-			detail = res.Message
-		}
-		return &brc121Refusal{status: http.StatusPaymentRequired, code: codeBRC121Unverifiable,
-			msg: "the payment's BEEF does not verify against this node's headers", cause: err, detail: detail}
+		return brc121Refuse(codeBRC121Unverifiable, err)
 	}
 	return nil
 }

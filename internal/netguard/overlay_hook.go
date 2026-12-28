@@ -115,7 +115,7 @@ func beginOverlayRequest(req *http.Request) (*http.Request, error) {
 		_ = req.Body.Close()
 	}
 	if firstBlocked {
-		slog.Warn("good neighbour blocked overlay send at per-host limit", "host", host)
+		slog.Warn("good neighbour blocked overlay send at per-host limit")
 	}
 	return req, ErrOverlaySendLimit
 }

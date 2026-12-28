@@ -24,7 +24,7 @@ func TestBRC121BindingMismatchKeepsWrongKeyPrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	retried := f.serve("/status", "10.0.0.2:1", withHeader(headers, headerBRC121Sender, other.PubKey().ToDERHex()))
-	description := "BRC-121 payment refused: output 0 does not pay the key this node derives for x-bsv-sender, x-bsv-nonce and x-bsv-time"
+	description := "BRC-121 payment refused: the payment output does not pay the key derived by this node"
 	wantBody := `{"status":"error","code":"ERR_BRC121_WRONG_KEY","description":"` + description + `","error":"` + description + `"}` + "\n"
 	if retried.Code != http.StatusPaymentRequired || retried.Body.String() != wantBody || retried.Header().Get("Retry-After") != "" {
 		t.Fatalf("wrong-key retry = %d %q Retry-After=%q", retried.Code, retried.Body.String(), retried.Header().Get("Retry-After"))
@@ -89,7 +89,7 @@ func TestBRC121ReleasedJournalWalletHeldRefusesAfterReopen(t *testing.T) {
 	holdBRC121WalletTx(f, entry.TxID)
 
 	w, calls := serveBRC121WithCalls(f, "/stats", headers)
-	assertBRC121WalletReplay(t, w, entry.TxID, calls, f.pg.brc121.journal.has(entry.TxID))
+	assertBRC121WalletReplay(t, w, calls, f.pg.brc121.journal.has(entry.TxID))
 }
 
 func TestBRC121ReleasedJournalWalletHeldDifferentBindingRefusesAfterReopen(t *testing.T) {
@@ -103,7 +103,7 @@ func TestBRC121ReleasedJournalWalletHeldDifferentBindingRefusesAfterReopen(t *te
 	holdBRC121WalletTx(f, entry.TxID)
 
 	w, calls := serveBRC121WithCalls(f, "/status", headers)
-	assertBRC121WalletReplay(t, w, entry.TxID, calls, f.pg.brc121.journal.has(entry.TxID))
+	assertBRC121WalletReplay(t, w, calls, f.pg.brc121.journal.has(entry.TxID))
 }
 
 func TestBRC121JournalMarkedRecordingRecoversOnceAfterReopen(t *testing.T) {
@@ -144,7 +144,7 @@ func TestBRC121OldBoundJournalWalletHeldRefusesAfterReopen(t *testing.T) {
 	holdBRC121WalletTx(f, entry.TxID)
 
 	w, calls := serveBRC121WithCalls(f, "/stats", headers)
-	assertBRC121WalletReplay(t, w, entry.TxID, calls, f.pg.brc121.journal.has(entry.TxID))
+	assertBRC121WalletReplay(t, w, calls, f.pg.brc121.journal.has(entry.TxID))
 }
 
 func holdBRC121WalletTx(f *brc121Fix, txid string) {
@@ -168,9 +168,9 @@ func serveBRC121WithCalls(f *brc121Fix, path string, headers map[string]string) 
 	return w, calls
 }
 
-func assertBRC121WalletReplay(t *testing.T, w *httptest.ResponseRecorder, txid string, calls int, kept bool) {
+func assertBRC121WalletReplay(t *testing.T, w *httptest.ResponseRecorder, calls int, kept bool) {
 	t.Helper()
-	description := "BRC-121 payment refused: payment " + txid + " is already in the node wallet"
+	description := "BRC-121 payment refused: payment was already used: one transaction pays for one request"
 	want := `{"status":"error","code":"ERR_BRC121_REPLAYED","description":"` + description + `","error":"` + description + `"}` + "\n"
 	if w.Code != http.StatusPaymentRequired || w.Body.String() != want || calls != 0 || kept {
 		t.Fatalf("wallet-held retry = %d %q; calls=%d; still kept=%v", w.Code, w.Body.String(), calls, kept)

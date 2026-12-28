@@ -6,6 +6,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -103,7 +104,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 	if result.Confidence == spv.ConfidenceSPVVerified || result.Confidence == spv.ConfidencePartiallyVerified {
 		// A skipped write still means a copy is cached: an existing proven one is kept.
 		if _, err := s.cacheBEEF(beefBytes); err != nil {
-			s.logger.Error("failed to store BEEF", "txid", result.TxID, "error", err)
+			s.logger.Error("failed to store BEEF", "error_class", netguard.ErrorClass(err))
 		} else {
 			resp.Stored = true
 		}
@@ -111,7 +112,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 
 	if s.broadcaster != nil {
 		if _, err := s.broadcaster.BroadcastBEEF(beefBytes); err != nil {
-			s.logger.Error("mempool add failed", "txid", result.TxID, "error", err)
+			s.logger.Error("mempool add failed", "error_class", netguard.ErrorClass(err))
 		} else {
 			resp.Mempool = true
 		}
@@ -124,7 +125,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 			// 0-conf parent). The BEEF validated above, so this parse is safe.
 			tx, perr := safeParseBEEF(beefBytes)
 			if perr != nil {
-				s.logger.Debug("parse broadcast BEEF for ARC failed", "error", perr)
+				s.logger.Debug("parse broadcast BEEF for ARC failed", "error_class", netguard.ErrorClass(perr))
 				arcStatus.Error = "transaction could not be submitted to ARC"
 			} else {
 				arcResult, aerr := s.broadcaster.BroadcastToARCTxContextWithOptions(r.Context(), tx, txrelay.SubmitOptions{
@@ -141,7 +142,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 					// deriveBroadcastStatus lands on "validated-only" (wallet should
 					// retry via a different upstream).
 					arcStatus.Submitted = false
-					s.logger.Debug("ARC broadcast returned an error", "message", arcResult.Message)
+					s.logger.Debug("ARC broadcast returned an error")
 					arcStatus.Error = "transaction could not be submitted to ARC"
 				} else {
 					arcStatus.Submitted = true

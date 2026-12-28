@@ -114,10 +114,6 @@ func constructorMessage(pkg string, call *ast.CallExpr) (ast.Expr, bool) {
 	messageArg, known := map[string]int{
 		"errPaymentMalformed":       0,
 		"directPaymentUnverifiable": 0,
-		"brc121Refuse":              1,
-		"errBRC121Wallet":           0,
-		"errBRC121Kept":             1,
-		"errBRC121Unrecorded":       1,
 	}[name]
 	if !known || len(call.Args) <= messageArg {
 		return nil, false
@@ -125,12 +121,26 @@ func constructorMessage(pkg string, call *ast.CallExpr) (ast.Expr, bool) {
 	return call.Args[messageArg], true
 }
 
+// BRC-121 wording now lives at the code-to-description boundary. The
+// constructors accept private causes, while both results here must be fixed.
+func isBRC121Wording(pkg string, fn *ast.FuncDecl) bool {
+	if pkg != "api" || fn.Name.Name != "wording" || fn.Recv == nil || len(fn.Recv.List) != 1 {
+		return false
+	}
+	ptr, ok := fn.Recv.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	recv, ok := ptr.X.(*ast.Ident)
+	return ok && recv.Name == "brc121Refusal"
+}
+
 func refusalLiteralMessage(pkg string, literal *ast.CompositeLit) (ast.Expr, bool) {
 	if pkg != "api" {
 		return nil, false
 	}
 	typeName, ok := literal.Type.(*ast.Ident)
-	if !ok || (typeName.Name != "paymentRefusal" && typeName.Name != "brc121Refusal") {
+	if !ok || (typeName.Name != "paymentRefusal") {
 		return nil, false
 	}
 	for _, elt := range literal.Elts {

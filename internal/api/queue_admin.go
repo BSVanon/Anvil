@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // Operator suspend for capability boxes: GET /admin/boxes, POST
@@ -50,7 +51,7 @@ func (s *Server) writeAdminPool(w http.ResponseWriter, store *capbox.Store, id s
 	case errors.Is(err, capbox.ErrPoolNotFound):
 		writeCodedError(w, http.StatusNotFound, "ERR_POOL_NOT_FOUND", "No pool with that ID exists on this node.")
 	default:
-		s.logger.Error("admin pool read failed", "error", err)
+		s.logger.Error("admin pool read failed", "error_class", netguard.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The pool could not be read.")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
 
@@ -174,7 +175,7 @@ func (pg *PaymentGate) verifyDirectPaymentEarningBound(ctx context.Context, paym
 		err := pg.recordDirectEarning(recordCtx, tx, earning)
 		cancel()
 		if err != nil && !errors.Is(err, errDirectEarningNeedsScan) {
-			pg.logger.Error("accepted direct payment could not be inserted into earnings", "error", err)
+			pg.logger.Error("accepted direct payment could not be inserted into earnings", "error_class", netguard.ErrorClass(err))
 			return nil, paymentOutcomeUncertain("the accepted payment could not be inserted into the earnings basket")
 		}
 	}

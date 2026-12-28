@@ -11,10 +11,10 @@ import (
 	"sync"
 	"time"
 
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
+	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
 type messageQuotaDropState struct {
@@ -166,7 +166,7 @@ func (m *Manager) ForwardMessage(msg *messaging.Message) int {
 	fwd := m.signedForwardPayload(msg)
 	payload, err := Encode(MsgForward, fwd)
 	if err != nil {
-		m.logger.Warn("failed to encode message forward", "error", err)
+		m.logger.Warn("failed to encode message forward", "error_class", netguard.ErrorClass(err))
 		return 0
 	}
 	var homes []string
@@ -200,7 +200,7 @@ func (m *Manager) signedForwardPayload(msg *messaging.Message) MsgForwardPayload
 		digest := messageForwardDigest(msg, originNode)
 		sig, err := m.identityKey.Sign(digest[:])
 		if err != nil {
-			m.logger.Warn("failed to sign message for forwarding", "error", err)
+			m.logger.Warn("failed to sign message for forwarding", "error_class", netguard.ErrorClass(err))
 		} else {
 			sigHex = hex.EncodeToString(sig.Serialize())
 		}
@@ -238,7 +238,7 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 
 	msg := &fwd.Message
 	if err := messaging.ValidateForwardMessage(msg); err != nil {
-		m.logger.Debug("forwarded message rejected: invalid shape", "error", err)
+		m.logger.Debug("forwarded message rejected: invalid shape", "error_class", netguard.ErrorClass(err))
 		return nil
 	}
 	if fwd.OriginNode != "" && !isCompressedKeyHex(fwd.OriginNode) {
@@ -266,12 +266,11 @@ func (m *Manager) onMsgForward(senderPKHex string, raw json.RawMessage) error {
 		return nil
 	}
 	if !verifyForwardSignature(&fwd) {
-		m.logger.Warn("forwarded message signature invalid",
-			"sender", msg.Sender, "recipient", msg.Recipient)
+		m.logger.Warn("forwarded message signature invalid")
 		return nil
 	}
 	if !fwd.ClientID && messaging.IsV2MessageID(msg.MessageID) && !messaging.VerifyMessageID(msg, fwd.OriginNode) {
-		m.logger.Warn("forwarded message ID binding invalid", "id", msg.MessageID)
+		m.logger.Warn("forwarded message ID binding invalid")
 		return nil
 	}
 

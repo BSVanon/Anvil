@@ -261,7 +261,7 @@ func (s *Syncer) SyncFromHTTPPeer(baseURL string) (uint32, error) {
 
 	tip := s.store.Tip()
 	s.recordSuccess(label, tip)
-	s.logger.Info("mesh header sync complete", "peer", baseURL, "tip", tip)
+	s.logger.Info("mesh header sync complete", "tip", tip)
 	return tip, nil
 }
 
@@ -297,15 +297,15 @@ func (s *Syncer) findCommonAncestorHTTP(src *HTTPHeaderSource, ourTip uint32) (a
 // (non-terminal), so a stale first peer never blocks a healthy later one.
 // Returns the resulting tip and whether any peer advanced us this call.
 func (s *Syncer) SyncFromHTTPPeers(peers []string) (uint32, bool) {
-	for _, p := range peers {
+	for index, p := range peers {
 		pre := s.store.Tip()
 		tip, err := s.SyncFromHTTPPeer(p)
 		if err != nil {
-			s.logger.Warn("header fallback peer failed", "peer", p, "error", err)
+			s.logger.Warn("header fallback peer failed", "peer_index", index)
 			continue
 		}
 		if tip > pre {
-			s.logger.Info("header fallback sync", "peer", p, "from", pre, "to", tip)
+			s.logger.Info("header fallback sync", "peer_index", index, "from", pre, "to", tip)
 			return tip, true
 		}
 	}

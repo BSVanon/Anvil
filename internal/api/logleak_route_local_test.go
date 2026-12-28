@@ -68,6 +68,7 @@ func logLeakRangeEchoes(t *testing.T, body []byte, from, count int) ([]byte, []t
 	require.Equal(t, json.Delim('{'), open)
 	fields := make(map[string]json.RawMessage)
 	var echoes []testlog.Finding
+	tipHeightSeen := false
 	for d.More() {
 		key, err := d.Token()
 		require.NoError(t, err)
@@ -82,11 +83,14 @@ func logLeakRangeEchoes(t *testing.T, body []byte, from, count int) ([]byte, []t
 			require.Equal(t, fmt.Sprint(count), string(value))
 			echoes = append(echoes, testlog.Finding{Surface: "body", Kind: name})
 		case "tipHeight":
+			require.False(t, tipHeightSeen, "duplicate tipHeight")
+			tipHeightSeen = true
 			require.Equal(t, "0", string(value)) // The store holds only genesis.
 		default:
 			fields[name] = value
 		}
 	}
+	require.True(t, tipHeightSeen, "missing tipHeight")
 	result, err := json.Marshal(fields)
 	require.NoError(t, err)
 	return result, echoes

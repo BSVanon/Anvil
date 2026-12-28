@@ -52,12 +52,7 @@ func (d *Discoverer) ProcessSHIPScript(script []byte, txid string, outputIndex i
 		return err
 	}
 
-	d.logger.Info("discovered SHIP peer",
-		"identity", token.IdentityPub[:16],
-		"domain", token.Domain,
-		"topic", token.Topic,
-		"txid", txid,
-	)
+	d.logger.Info("discovered SHIP peer")
 	return nil
 }
 

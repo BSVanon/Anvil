@@ -288,13 +288,13 @@ func closeAfter(w http.ResponseWriter) {
 func BodyStatus(err error, prefix string) (int, string) {
 	switch {
 	case errors.Is(err, ErrBusy):
-		slog.Warn("request body admission failed", "error", err)
+		slog.Warn("request body admission failed")
 		return http.StatusServiceUnavailable, publicerr.Message(err, "node busy")
 	case errors.Is(err, ErrReadTimeout):
-		slog.Debug("request body read timed out", "error", err)
+		slog.Debug("request body read timed out")
 		return http.StatusRequestTimeout, publicerr.Message(err, "request body not received in time")
 	default:
-		slog.Debug("request body read failed", "error", err)
+		slog.Debug("request body read failed")
 		return http.StatusBadRequest, prefix + "request body could not be read"
 	}
 }

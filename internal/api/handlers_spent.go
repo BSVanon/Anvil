@@ -57,9 +57,10 @@ func (s *Server) handleSpent(w http.ResponseWriter, r *http.Request) {
 	if s.spentLimiter != nil {
 		if retry, ok := s.spentLimiter.allow(r); !ok {
 			w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(retry.Seconds())), 10))
-			writeJSON(w, http.StatusTooManyRequests, newSpentResponse(txid, vout, spendwatch.DetailedResult{
-				Status: spendwatch.StatusUnknown, Reason: spendwatch.ReasonRateLimited, CheckedAt: time.Now().UTC(),
-			}))
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{
+				"status": spendwatch.StatusUnknown,
+				"reason": spendwatch.ReasonRateLimited,
+			})
 			return
 		}
 	}

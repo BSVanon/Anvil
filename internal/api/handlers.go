@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay"
 )
 
@@ -61,7 +62,7 @@ func (s *Server) handleNodePublish(w http.ResponseWriter, r *http.Request) {
 	// Catalog dedup
 	if env.Topic == "anvil:catalog" && env.Durable {
 		if n := s.envelopeStore.DeduplicateDurable(env); n > 0 {
-			s.logger.Info("catalog dedup: removed older entries", "pubkey", env.Pubkey[:16], "removed", n)
+			s.logger.Info("catalog dedup: removed older entries", "removed", n)
 		}
 	}
 
@@ -143,7 +144,7 @@ func (s *Server) handleQueryData(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		s.logger.Debug("envelope query failed", "error", err)
+		s.logger.Debug("envelope query failed", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusInternalServerError, "envelope query failed")
 		return
 	}
@@ -231,7 +232,7 @@ func (s *Server) handleOverlayLookup(w http.ResponseWriter, r *http.Request) {
 
 	peers, err := s.publicSHIPPeers(topic)
 	if err != nil {
-		s.logger.Debug("overlay lookup failed", "error", err)
+		s.logger.Debug("overlay lookup failed", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusInternalServerError, "overlay lookup failed")
 		return
 	}

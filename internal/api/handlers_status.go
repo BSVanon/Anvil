@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -258,13 +259,11 @@ func (s *Server) handleHeadersRange(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
 			"error":     "range exceeds local tip",
 			"tipHeight": tip,
-			"from":      from,
-			"count":     count,
 		})
 		return
 	}
 	if err != nil {
-		s.logger.Debug("header range read failed", "error", err)
+		s.logger.Debug("header range read failed", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusInternalServerError, "header read failed")
 		return
 	}
@@ -333,7 +332,7 @@ func (s *Server) handleTxStatus(w http.ResponseWriter, r *http.Request) {
 		status, err = s.proofFetcher.TxStatus(txid)
 	}
 	if err != nil {
-		s.logger.Debug("tx status lookup failed", "txid", txid, "error", err)
+		s.logger.Debug("tx status lookup failed", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusBadGateway, "tx status lookup unavailable")
 		return
 	}

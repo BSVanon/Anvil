@@ -31,7 +31,6 @@ var errorBodyAllowlist = map[string]string{
 	"wallet/send_response.go:writeActionError":                                             "wallet action errors are written only by operator-authenticated wallet handlers; no public route calls this helper",
 	"wallet/reconcile_persist_runtime.go:readPersistenceGeneration":                        "the generation read error stays in the reconciler's internal read result, which only decides restore or invalidation and is logged; no route or snapshot serializes it",
 	"api/brc121.go:startBRC121":                                                            "setup detail is shown only in the operator-authenticated BRC-121 stats view; no public route serializes it",
-	"api/brc121_verify.go:verifyProofs":                                                    "cause and detail stay on the refusal for logs; public responses use its fixed PublicMessage",
 	"api/private_home_reconcile.go:ReconcilePrivateHomeAdmissions":                         "startup reconciliation errors are returned to the daemon logger; no public route serializes them",
 	"headers/health.go:groupViolations":                                                    "the full violation text is log-only; public header health serializes the separately mapped fixed text",
 	"headers/window.go:loadRuleWindow":                                                     "the internal storeDamage error is mapped by recordDamage before public status serialization",
@@ -179,4 +178,25 @@ func parseInternalSources(fset *token.FileSet) ([]scannedSource, error) {
 		return nil
 	})
 	return sources, err
+}
+
+func TestBRC121WordingRequiresFixedResults(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "refusal.go", `package api
+const code = "PAYMENT_KEPT"
+func (r *brc121Refusal) wording() (string, string) {
+	if r.cause != nil {
+		return code, r.cause.Error()
+	}
+	return code, "fixed"
+}
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := buildScanCatalog([]scannedSource{{pkg: "api", file: file}})
+	sites := unsafePublicMessageSites("api", file.Decls[1].(*ast.FuncDecl), catalog)
+	if len(sites) != 1 || fset.Position(sites[0].Pos()).Line != 5 {
+		t.Fatalf("expected the error-derived wording to be the only finding: %v", sites)
+	}
 }

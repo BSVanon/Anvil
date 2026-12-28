@@ -65,6 +65,4 @@ Go's `net/http` writes client addresses into its own error log ("TLS handshake e
 
 All client-address logging goes through `internal/logaddr` (`Args` and `Value`). A guard test, `TestNoClientAddressReachesALogOutsideLogaddr`, scans the non-test Go code of the whole module. It fails when a value from `RemoteAddr`, `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, or the `internal/clientkey` address helpers reaches a `log`, `log/slog` or logger-wrapper call without passing through `logaddr`. It also fails when messaging-family code imports `logaddr`. A fixture test plants offending lines and checks the guard rejects them.
 
-The guard is best-effort. It is a static check inside single functions, not a proof that no address can reach a log.
-
-The scan is intra-procedural: it follows values within one function. An address returned from one function and logged in another is not seen, so a helper must not hand a raw address on to a caller that logs it; log it through `logaddr` where it is read.
+Use fixed messages, reason codes, registered route patterns and error classes. At every level, including Debug, keep request paths, queries, forms, Referer values, decoded bodies and upstream response text out of log records. Gateway logs omit transaction IDs and outpoints from every source. The source guard scans non-test Go code under the default and `nobdk` tags, following assignments and calls it can resolve by type. The address setting applies only to addresses formatted by `logaddr`.

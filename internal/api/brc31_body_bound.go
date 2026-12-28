@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
@@ -381,6 +382,6 @@ func (s *Server) writeBRC31BodyError(w http.ResponseWriter, err error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	logger.Warn("BRC-31 request body refused", "status", status, "error", err)
+	logger.Warn("BRC-31 request body refused", "status", status, "error_class", netguard.ErrorClass(err))
 	writeError(w, status, message)
 }

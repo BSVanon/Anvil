@@ -75,6 +75,10 @@ func TestDirectPaymentReplayAppendFailureRecoversAndSurvivesReopen(t *testing.T)
 	if failures != 1 || strings.Count(logs.String(), "direct-payment replay record write failed") != 1 {
 		t.Fatalf("write failures=%d logs=%q, want one count and warning", failures, logs.String())
 	}
+	if got := logs.String(); !strings.Contains(got, "error_class=other") ||
+		strings.Contains(got, "txid=") || strings.Contains(got, "forced append failure") {
+		t.Errorf("unexpected replay write diagnostic: %s", got)
+	}
 	if err := pg.replayStore.lockAppend(); err != nil {
 		t.Fatal(err)
 	}

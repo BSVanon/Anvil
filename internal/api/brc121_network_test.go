@@ -42,6 +42,7 @@ func TestBRC121ARCRefusalNotJournaled(t *testing.T) {
 		if w.Code != http.StatusPaymentRequired || codeOf(t, w) != a.want {
 			t.Fatalf("%+v: want 402 %s, got %d %s", a, a.want, w.Code, w.Body.String())
 		}
+		assertBRC121FixedRefusal(t, w, a.want, "payment was not accepted")
 		if internalizes, _ := f.wallet.recorded(); internalizes != 0 || f.journaled() != 0 {
 			t.Fatalf("%+v: a refused payment was recorded (%d) or kept (%d)", a, internalizes, f.journaled())
 		}

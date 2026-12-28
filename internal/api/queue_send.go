@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // The public queue send: POST /q/{id}, no login. The secret travels in a
@@ -156,7 +157,7 @@ func (s *Server) writeQueueSendError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusPaymentRequired, "ERR_TOLL_PAYMENT_REQUIRED", "The transaction does not pay the quoted toll script in full.")
 	default:
 		// The error only: never the queue, secret, body or client address.
-		s.logger.Error("queue send failed", "error", err)
+		s.logger.Error("queue send failed", "error_class", netguard.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The message could not be stored.")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/libsv/go-p2p/wire"
 )
 
@@ -71,7 +72,7 @@ func newServerPaymentGateWithIssueLimiter(cfg ServerConfig, resolver *TopicMonet
 		// BRC-121 needs the node wallet, ARC, the SPV validator and the
 		// data directory for its journal (brc121.go).
 		if err := pg.enableBRC121(cfg.Wallet, cfg.Validator, cfg.DataDir, cfg.Logger); err != nil && cfg.Logger != nil {
-			cfg.Logger.Warn("BRC-121 payments are off", "error", err)
+			cfg.Logger.Warn("BRC-121 payments are off", "error_class", netguard.ErrorClass(err))
 		}
 	}
 	return pg

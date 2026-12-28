@@ -5,6 +5,9 @@ import (
 	"errors"
 	"math"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const maxRefusalBackoff = 10 * time.Minute
@@ -55,7 +58,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 		if err != nil {
 			switch {
 			case errors.Is(err, errSelfConnection):
-				m.logger.Warn("[mesh] seeds entry is this node itself; not dialing it again", "endpoint", endpoint)
+				m.logger.Warn("[mesh] seeds entry is this node itself; not dialing it again", "endpoint", logaddr.Value(endpoint))
 				return
 			case errors.Is(err, errDuplicateConnection):
 				if !waitSeedInterval(ctx, interval) {
@@ -69,7 +72,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 					delay = maxRefusalBackoff
 				}
 				m.logger.Warn("seed peer refused by allowed_peers, backing off",
-					"endpoint", endpoint, "peer", truncate(identity), "retry_in", delay)
+					"endpoint", logaddr.Value(endpoint), "peer", truncate(identity), "retry_in", delay)
 				if !waitSeedInterval(ctx, delay) {
 					return
 				}
@@ -80,8 +83,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 				if delay > 5*time.Minute {
 					delay = 5 * time.Minute
 				}
-				m.logger.Warn("seed peer connect failed, retrying", "endpoint", endpoint,
-					"error", err, "retry_in", delay, "consecutive_fails", consecutiveFails)
+				m.logger.Warn("seed peer connect failed, retrying", "error_class", netguard.ErrorClass(err), "retry_in", delay, "consecutive_fails", consecutiveFails)
 				if !waitSeedInterval(ctx, delay) {
 					return
 				}
@@ -91,7 +93,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 
 		consecutiveFails = 0
 		consecutiveRefusals = 0
-		m.logger.Info("seed peer connected", "endpoint", endpoint, "peer", truncate(identity))
+		m.logger.Info("seed peer connected", "endpoint", logaddr.Value(endpoint), "peer", truncate(identity))
 		select {
 		case <-transport.Done():
 			reason := transport.CloseReason()
@@ -100,7 +102,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 			}
 			m.removeMeshPeerWithReason(mp, reason)
 			forceEndpointRedial = m.needsCompatibilityRedial(mp, knownIdentity)
-			m.logger.Warn("seed peer disconnected, reconnecting", "endpoint", endpoint, "reason", reason, "retry_in", interval)
+			m.logger.Warn("seed peer disconnected, reconnecting", "endpoint", logaddr.Value(endpoint), "retry_in", interval)
 		case <-ctx.Done():
 			m.removeMeshPeerWithReason(mp, "context_cancelled")
 			return
@@ -127,7 +129,7 @@ func (m *Manager) ConnectClassPeerWithReconnect(ctx context.Context, identity, e
 		})
 		if err != nil {
 			if errors.Is(err, errSelfConnection) || errors.Is(err, errIdentityMismatch) {
-				m.logger.Warn("class peer configuration refused", "endpoint", endpoint, "peer", truncate(identity), "error", err)
+				m.logger.Warn("class peer configuration refused", "self_connection", errors.Is(err, errSelfConnection))
 				return
 			}
 			if !waitSeedInterval(ctx, interval) {

@@ -7,6 +7,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // onDataResponse handles catch-up response. Stores locally without re-gossiping
@@ -64,7 +65,7 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 		}
 		if m.store != nil && m.store.FutureDated(env.Timestamp) {
 			// Dropped like any refused envelope; it still advances the cursor.
-			m.logger.Debug("catch-up envelope dated in the future dropped", "peer", truncate(senderPKHex), "topic", env.Topic)
+			m.logger.Debug("catch-up envelope dated in the future dropped", "peer", truncate(senderPKHex))
 			lastValid = env
 			continue
 		}
@@ -86,7 +87,7 @@ func (m *Manager) onDataResponseAfterClassRate(senderPKHex string, senderPK *ec.
 			if errors.Is(err, envelope.ErrStoreFault) {
 				// Our own fault: this envelope is not taken and the cursor does not
 				// move past it. The next scheduled catch-up asks for it again.
-				m.logger.Warn("catch-up envelope store fault, page stopped", "topic", env.Topic, "error", err)
+				m.logger.Warn("catch-up envelope store fault, page stopped", "error_class", netguard.ErrorClass(err))
 				if presenceLocked {
 					m.presenceMu.RUnlock()
 				}

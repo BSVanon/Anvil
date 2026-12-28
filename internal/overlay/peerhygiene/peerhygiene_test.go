@@ -1,8 +1,13 @@
 package peerhygiene
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"strings"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"sync"
 	"testing"
 	"time"
@@ -112,9 +117,14 @@ func TestFacilitator_RetriesAfterBackoffExpires(t *testing.T) {
 
 // TestFacilitator_SuccessClearsBackoff: a recovered host is no longer skipped.
 func TestFacilitator_SuccessClearsBackoff(t *testing.T) {
+	before := logaddr.Current()
+	logaddr.SetMode(logaddr.Off)
+	t.Cleanup(func() { logaddr.SetMode(before) })
+	var capture bytes.Buffer
+	const testHost = "https://127.0.0.1:8033/peer-private-path"
 	clk := &fakeClock{t: time.Unix(1700000000, 0)}
 	inner := &fakeFacilitator{err: errors.New("dead")}
-	f := newTestFacilitator(inner, clk)
+	f := newFacilitatorWithClock(inner, slog.New(slog.NewTextHandler(&capture, nil)), clk.Now)
 
 	f.Lookup(context.Background(), testHost, nil)
 	f.Lookup(context.Background(), testHost, nil) // backed off
@@ -130,6 +140,11 @@ func TestFacilitator_SuccessClearsBackoff(t *testing.T) {
 	}
 	if inner.callCount() != callsBefore+1 {
 		t.Fatalf("recovered host must hit inner again; calls=%d", inner.callCount())
+	}
+	logs := capture.String()
+	if !strings.Contains(logs, "overlay peer recovered, backoff cleared") ||
+		strings.Contains(logs, "127.0.0.1") || strings.Contains(logs, "peer-private-path") {
+		t.Errorf("recovery log missing or disclosed the resolved URL: %s", logs)
 	}
 }
 

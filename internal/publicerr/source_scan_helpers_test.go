@@ -261,6 +261,14 @@ func unsafePublicMessageSites(pkg string, fn *ast.FuncDecl, catalog *scanCatalog
 	}
 	ast.Inspect(fn.Body, func(node ast.Node) bool {
 		switch n := node.(type) {
+		case *ast.ReturnStmt:
+			if isBRC121Wording(pkg, fn) {
+				for _, result := range n.Results {
+					if !constantStringExpr(result, pkg, localConstants, catalog) {
+						add(result)
+					}
+				}
+			}
 		case *ast.AssignStmt:
 			for _, value := range storedAssignmentValues(n.Lhs, n.Rhs, tainted, catalog) {
 				add(value)

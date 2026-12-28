@@ -47,6 +47,8 @@ func TestBRC121InFlightDuplicateKeptWithoutOffer(t *testing.T) {
 	if code := <-first; code != http.StatusOK {
 		t.Fatalf("first request got %d", code)
 	}
+	assertBRC121FixedRefusal(t, w, codeBRC121PaymentKept,
+		"the node retained the payment for recovery; do not pay again; retry the same request shortly")
 }
 
 func TestBRC121JournalPrecedesAcceptedNetworkResult(t *testing.T) {
@@ -119,6 +121,8 @@ func TestBRC121JournalWriteFailureUnrecorded(t *testing.T) {
 	if f.arc.calls.Load() != 0 {
 		t.Fatalf("journal write failure reached ARC %d times", f.arc.calls.Load())
 	}
+	assertBRC121FixedRefusal(t, w, codeBRC121PaymentUnrecorded,
+		"the node could not reserve the payment; do not pay again; retry the same request shortly")
 }
 
 func TestBRC121SetupReportsActualError(t *testing.T) {

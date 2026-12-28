@@ -60,13 +60,21 @@ func testRequest(remoteAddr string, headers map[string]string) *http.Request {
 	return r
 }
 
+func logSubmitRefusal(l *Logger, r *http.Request, status int, reason Reason) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /submit", func(_ http.ResponseWriter, r *http.Request) {
+		l.Log(r, status, reason)
+	})
+	mux.ServeHTTP(httptest.NewRecorder(), r)
+}
+
 // TestLog_FirstRefusalLogsImmediately: the very first refusal of a Reason
 // logs at once, with nothing suppressed before it — an operator sees the
 // first occurrence without waiting out an interval.
 func TestLog_FirstRefusalLogsImmediately(t *testing.T) {
 	logger, recs := captureLogger()
 	l := New(time.Minute, logger)
-	l.Log(testRequest("203.0.113.1:5555", nil), http.StatusServiceUnavailable, ReasonBusy)
+	logSubmitRefusal(l, testRequest("203.0.113.1:5555", nil), http.StatusServiceUnavailable, ReasonBusy)
 
 	if len(*recs) != 1 {
 		t.Fatalf("got %d records, want 1: %+v", len(*recs), *recs)
@@ -83,6 +91,33 @@ func TestLog_FirstRefusalLogsImmediately(t *testing.T) {
 	}
 	if attrs["route"] != "/submit" {
 		t.Errorf("route = %q, want %q", attrs["route"], "/submit")
+	}
+}
+
+func TestLog_UsesRegisteredPathWithoutRequestValues(t *testing.T) {
+	for _, pattern := range []string{"POST /items/{id}", "POST example.com/items/{id}", "example.com/items/{id}", ""} {
+		t.Run(pattern, func(t *testing.T) {
+			logger, recs := captureLogger()
+			l := New(time.Minute, logger)
+			r := httptest.NewRequest(http.MethodPost, "http://example.com/items/private-id?token=private-query", nil)
+			want := "/items/{id}"
+			if pattern == "" {
+				l.Log(r, http.StatusBadRequest, ReasonBusy)
+				want = "unrouted"
+			} else {
+				mux := http.NewServeMux()
+				mux.HandleFunc(pattern, func(_ http.ResponseWriter, r *http.Request) {
+					l.Log(r, http.StatusBadRequest, ReasonBusy)
+				})
+				mux.ServeHTTP(httptest.NewRecorder(), r)
+			}
+			if len(*recs) != 1 {
+				t.Fatalf("got %d log records, want 1", len(*recs))
+			}
+			if got := attrMap((*recs)[0])["route"]; got != want {
+				t.Errorf("route = %q, want %q", got, want)
+			}
+		})
 	}
 }
 

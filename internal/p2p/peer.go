@@ -126,10 +126,10 @@ func (p *Peer) handshake() error {
 			break
 		}
 		// Ignore sendheaders, sendcmpct, feefilter, etc.
-		p.logger.Debug("handshake: ignoring", "cmd", msg.Command())
+		p.logger.Debug("handshake: ignoring")
 	}
 
-	p.logger.Info("connected", "peer", p.addr)
+	p.logger.Info("connected", "transport", "p2p")
 	return nil
 }
 
@@ -165,7 +165,7 @@ func (p *Peer) ReadHeaders() ([]*wire.BlockHeader, error) {
 			_ = p.writeMsg(pong)
 		default:
 			// Ignore inv, addr, sendheaders, etc.
-			p.logger.Debug("sync: ignoring", "cmd", msg.Command())
+			p.logger.Debug("header sync: ignoring non-header message")
 		}
 	}
 }
@@ -195,14 +195,14 @@ func (p *Peer) ReadTransaction(targetHash *chainhash.Hash) (*wire.MsgTx, error) 
 			if gotHash.IsEqual(targetHash) {
 				return m, nil
 			}
-			p.logger.Debug("tx: ignoring unexpected", "got", gotHash.String(), "want", targetHash.String())
+			p.logger.Debug("tx: ignoring unexpected")
 		case *wire.MsgPing:
 			pong := wire.NewMsgPong(m.Nonce)
 			_ = p.writeMsg(pong)
 		case *wire.MsgNotFound:
 			return nil, fmt.Errorf("transaction not found by peer")
 		default:
-			p.logger.Debug("tx: ignoring", "cmd", msg.Command())
+			p.logger.Debug("tx: ignoring")
 		}
 	}
 }

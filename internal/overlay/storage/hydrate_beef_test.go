@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/testlog"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/stretchr/testify/require"
 )
 
 // malformedBEEFBumpIndex builds a BEEF_V1 blob with ZERO BUMPs but a single
@@ -87,6 +89,7 @@ func TestHydrate_CorruptBEEF_SkipsGracefully(t *testing.T) {
 
 	op := &transaction.Outpoint{Txid: *txid, Index: 0}
 	topic := topicA
+	capture := testlog.Start(t)
 	out, err := s.FindOutput(ctxBg(), op, &topic, nil, true) // includeBEEF=true
 	if err != nil {
 		t.Fatalf("FindOutput must not fail on a corrupt BEEF; got: %v", err)
@@ -97,4 +100,8 @@ func TestHydrate_CorruptBEEF_SkipsGracefully(t *testing.T) {
 	if out.Beef != nil {
 		t.Fatal("expected nil Beef for a corrupt blob (skipped, not hydrated)")
 	}
+	log := capture.Finish().Log
+	require.Contains(t, log, "skipping from hydration")
+	require.NotContains(t, log, txid.String())
+	require.NotContains(t, log, " error=")
 }

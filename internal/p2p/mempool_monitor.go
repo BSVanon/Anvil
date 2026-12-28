@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/netguard/dialhook"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
@@ -115,7 +116,7 @@ func (m *MempoolMonitor) StartWithReconnect(ctx context.Context, retryInterval t
 	for {
 		if err := m.Start(ctx); err != nil {
 			m.logger.Warn("mempool monitor connect failed, retrying",
-				"peer", m.addr, "error", err, "retry_in", retryInterval)
+				"peer", logaddr.Value(m.addr), "error_class", "connect", "retry_in", retryInterval)
 		} else {
 			// Start succeeded — block until readLoop exits (disconnect/error)
 			<-m.done
@@ -123,7 +124,7 @@ func (m *MempoolMonitor) StartWithReconnect(ctx context.Context, retryInterval t
 				return
 			}
 			m.logger.Warn("mempool monitor disconnected, reconnecting",
-				"peer", m.addr, "retry_in", retryInterval)
+				"peer", logaddr.Value(m.addr), "retry_in", retryInterval)
 		}
 		// Reset done channel for next cycle
 		m.done = make(chan struct{})
@@ -196,7 +197,7 @@ func (m *MempoolMonitor) handshake() error {
 		}
 	}
 
-	m.logger.Info("mempool monitor connected", "peer", m.addr)
+	m.logger.Info("mempool monitor connected", "peer", logaddr.Value(m.addr))
 	return nil
 }
 
@@ -217,7 +218,7 @@ func (m *MempoolMonitor) readLoop(ctx context.Context) {
 			if ctx.Err() != nil {
 				return // shutdown
 			}
-			m.logger.Warn("mempool monitor read error", "error", err)
+			m.logger.Warn("mempool monitor read error", "error_class", "read")
 			return
 		}
 

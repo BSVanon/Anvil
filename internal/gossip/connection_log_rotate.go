@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"os"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // rotate moves the live file aside as <path>.1, replacing any older one, and
@@ -42,7 +44,7 @@ func (l *ConnectionLog) warnRotation(err error) {
 		return
 	}
 	l.rotateWarned = true
-	log.Printf("mesh connection log: rotation failed, events are not written to the file until it succeeds, or the old bytes are dropped: %v", err)
+	log.Printf("mesh connection log: rotation failed, events are not written to the file until it succeeds, or the old bytes are dropped: %s", netguard.ErrorClass(err))
 }
 
 // cutToTail copies the last maxFileBytes of the live file, from the first line

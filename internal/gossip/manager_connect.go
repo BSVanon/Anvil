@@ -11,7 +11,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
-	"github.com/BSVanon/Anvil/internal/logaddr"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 type connectPeerOptions struct {
@@ -117,11 +117,11 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 			// Known limit: the locks are not touched here. A panic while a
 			// handler holds presenceMu or m.mu can still stall the node, so a
 			// crash becomes a stall, never a silent continue.
-			m.logger.With(logaddr.Args("endpoint", mp.Endpoint)...).Warn("mesh peer frame handler panicked; frame dropped and peer closed")
+			m.logger.With(peerEndpointLogArgs(mp)...).Warn("mesh peer frame handler panicked; frame dropped and peer closed")
 			func() {
 				defer func() {
 					if recover() != nil {
-						m.logger.With(logaddr.Args("endpoint", mp.Endpoint)...).Warn("mesh peer detach after handler panic also panicked")
+						m.logger.With(peerEndpointLogArgs(mp)...).Warn("mesh peer detach after handler panic also panicked")
 					}
 				}()
 				m.removeMeshPeerWithReason(mp, "handler_panic")
@@ -136,10 +136,9 @@ func (m *Manager) handlePeerMessageFrame(ctx context.Context, mp *MeshPeer, tran
 	identity := fmt.Sprintf("%x", senderPK.Compressed())
 	mp.admissionMu.Lock()
 	if mp.expectedIdentity != "" && identity != mp.expectedIdentity {
-		// Only outbound peers carry expectedIdentity (connectPeer sets it;
-		// AcceptPeer never does), but the helper keeps this safe if that changes.
+		// Only outbound peers carry expectedIdentity (connectPeer sets it).
 		m.logger.Debug("mesh peer identity did not match advertisement",
-			append([]any{"expected", truncate(mp.expectedIdentity), "received", truncate(identity)}, peerEndpointLogArgs(mp)...)...)
+			"direction", "outbound")
 		m.removeMeshPeerWithReason(mp, "identity_mismatch")
 		mp.admissionMu.Unlock()
 		return errIdentityMismatch
@@ -152,7 +151,7 @@ func (m *Manager) handlePeerMessageFrame(ctx context.Context, mp *MeshPeer, tran
 		mp.admissionMu.Unlock()
 		return errDuplicateConnection
 	}
-	if needsAdmission && !m.allowPeerExact(mp, identity, mp.Direction, mp.Endpoint) {
+	if needsAdmission && !m.allowPeerExact(mp, identity, mp.Direction) {
 		mp.admissionMu.Unlock()
 		return errPeerRefused
 	}
@@ -161,7 +160,7 @@ func (m *Manager) handlePeerMessageFrame(ctx context.Context, mp *MeshPeer, tran
 		var verifyErr error
 		balance, verifyErr = m.bondChecker.VerifyBond(senderPK)
 		if verifyErr != nil {
-			m.logger.With(peerEndpointLogArgs(mp)...).Warn("peer rejected: insufficient bond", "peer", truncate(identity), "error", verifyErr)
+			m.logger.Warn("peer rejected: insufficient bond", "inbound", mp.Direction == "inbound", "error_class", netguard.ErrorClass(verifyErr))
 			m.removeMeshPeerWithReason(mp, "bond_rejected")
 			mp.admissionMu.Unlock()
 			return fmt.Errorf("bond required: %w", verifyErr)
@@ -187,7 +186,7 @@ func (m *Manager) handlePeerMessageFrame(ctx context.Context, mp *MeshPeer, tran
 	if newlyAdmitted && mp.Direction == "inbound" {
 		transport.MarkAuthorized()
 		if announceErr := m.announceInterestsFor(mp.Peer, identity); announceErr != nil {
-			m.logger.Warn("inbound peer interest announce failed", "peer", truncate(identity), "error", announceErr)
+			m.logger.Warn("inbound peer interest announce failed", "error_class", netguard.ErrorClass(announceErr))
 		}
 		if !m.holdConnectSends(mp, mp.Peer, identity) {
 			m.announceSHIP(mp.Peer, identity)
@@ -197,13 +196,13 @@ func (m *Manager) handlePeerMessageFrame(ctx context.Context, mp *MeshPeer, tran
 	return m.handleMessage(identity, senderPK, payload)
 }
 
-func (m *Manager) allowPeerExact(mp *MeshPeer, identity, direction, endpoint string) bool {
+func (m *Manager) allowPeerExact(mp *MeshPeer, identity, direction string) bool {
 	if m.allowlist == nil || m.allowlist.allows(identity) {
 		return true
 	}
 	if m.allowlist.shouldLog(identity, time.Now()) {
 		m.logger.Warn("peer identity refused: not in [mesh] allowed_peers",
-			"peer", truncate(identity), "direction", direction, "endpoint", endpoint)
+			"inbound", direction == "inbound")
 	}
 	m.removeMeshPeerWithReason(mp, "not_allowed")
 	return false

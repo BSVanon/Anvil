@@ -116,6 +116,8 @@ func successLeaks(s testlog.Sentinels, body []byte, allowed []string) []testlog.
 		switch path[len(path)-1] {
 		case "txid", "hash", "block":
 			want = s.TxID
+		case "name":
+			want = s.Form
 		case "topic":
 			want = s.Query
 		case "domain", "entry":

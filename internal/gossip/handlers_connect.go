@@ -56,7 +56,7 @@ func (m *Manager) requestCatchUp(peer *auth.Peer, identity string) {
 		}
 	}
 	if len(topics) > 0 {
-		m.logger.Debug("catch-up requested", "topics", topics)
+		m.logger.Debug("catch-up requested", "topic_count", len(topics))
 	}
 }
 

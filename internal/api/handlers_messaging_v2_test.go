@@ -244,11 +244,16 @@ func TestMessageHTTPStoreFailuresAreGenericInternalErrors(t *testing.T) {
 	}
 	logged := logs.String()
 	for _, want := range []string{
-		"messagebox send failed", "messagebox list failed", "messagebox acknowledge failed", "leveldb: closed",
+		`msg="messagebox send failed" error_class=other`,
+		`msg="messagebox list failed" error_class=other`,
+		`msg="messagebox acknowledge failed" error_class=other`,
 	} {
 		if !strings.Contains(logged, want) {
 			t.Fatalf("store error log missing %q: %q", want, logged)
 		}
+	}
+	if strings.Contains(logged, "leveldb: closed") {
+		t.Fatalf("log exposed raw store error: %q", logged)
 	}
 }
 

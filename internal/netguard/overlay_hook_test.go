@@ -123,6 +123,9 @@ func TestOverlayTrafficHookBlocksBeforeDialAndLogsFirstBlock(t *testing.T) {
 	if got := strings.Count(logs.String(), "good neighbour blocked overlay send"); got != 1 {
 		t.Fatalf("block logs = %d, want 1: %s", got, logs.String())
 	}
+	if strings.Contains(logs.String(), "peer.example") {
+		t.Fatalf("overlay rate-limit diagnostic exposed the destination: %s", logs.String())
+	}
 }
 
 func TestOverlayTransportSharesHookWithDefaultGuard(t *testing.T) {

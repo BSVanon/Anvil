@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -112,12 +113,12 @@ func (f *BlockTxFetcher) FetchTxFromBlock(txid string, blockHashHex string) (str
 func (f *BlockTxFetcher) LookupCachedTx(txid string) (string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for blockHash, block := range f.blockCache {
+	for _, block := range f.blockCache {
 		if raw, ok := block.txs[txid]; ok {
 			return hex.EncodeToString(raw), true
 		}
 		if raw, ok := block.txs[reverseHex(txid)]; ok {
-			f.logger.Debug("found tx with reversed hash", "txid", shortHash(reverseHex(txid)), "block", shortHash(blockHash))
+			f.logger.Debug("found tx with reversed hash")
 			return hex.EncodeToString(raw), true
 		}
 	}
@@ -245,10 +246,10 @@ func reverseHashHex(h string) string {
 
 func (f *BlockTxFetcher) downloadBlock(blockHash *chainhash.Hash) ([]*wire.MsgTx, error) {
 	for _, addr := range f.addresses {
-		f.logger.Info("fetching block", "block", shortHash(blockHash.String()), "peer", addr)
+		f.logger.Info("fetching block", "peer", logaddr.Value(addr))
 		peer, err := Connect(addr, f.network, f.logger)
 		if err != nil {
-			f.logger.Debug("block fetch connect failed", "addr", addr, "error", err)
+			f.logger.Debug("block fetch connect failed", "addr", logaddr.Value(addr), "error_class", "connect")
 			continue
 		}
 		txs, err := f.fetchBlock(peer, blockHash)
@@ -256,7 +257,7 @@ func (f *BlockTxFetcher) downloadBlock(blockHash *chainhash.Hash) ([]*wire.MsgTx
 		if err == nil {
 			return txs, nil
 		}
-		f.logger.Debug("block fetch failed", "addr", addr, "error", err)
+		f.logger.Debug("block fetch failed", "addr", logaddr.Value(addr), "error_class", "fetch")
 	}
 	return nil, fmt.Errorf("all peers failed to serve block %s", shortHash(blockHash.String()))
 }
@@ -287,7 +288,7 @@ func (f *BlockTxFetcher) fetchBlock(peer *Peer, blockHash *chainhash.Hash) ([]*w
 		case *wire.MsgNotFound:
 			return nil, fmt.Errorf("block not found by peer")
 		default:
-			f.logger.Debug("block fetch: ignoring", "cmd", wireMsg.Command())
+			f.logger.Debug("block fetch: ignoring non-block message")
 		}
 	}
 }

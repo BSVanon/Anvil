@@ -115,7 +115,7 @@ func (s *Server) handleAdminStorageBlock(w http.ResponseWriter, r *http.Request)
 			if err := state.store.TakedownObject(r.Context(), state.advertiser, obj.ID); err != nil {
 				failed++
 				if s.logger != nil {
-					s.logger.Warn("storage request failed", "operation", "blocklist takedown", "error", err)
+					s.logger.Warn("storage request failed", "operation", "blocklist takedown", "error_class", netguard.ErrorClass(err))
 				}
 				continue
 			}

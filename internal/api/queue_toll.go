@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // paidQueueSend decides a send's path by the queue's mode, which never
@@ -101,7 +102,7 @@ func (s *Server) writeQueueQuoteError(w http.ResponseWriter, err error) {
 	case errors.Is(err, capbox.ErrTollScriptInvalid):
 		writeCodedError(w, http.StatusConflict, "ERR_TOLL_SCRIPT_INVALID", "The toll pool holds an item that is not a usable key ID.")
 	default:
-		s.logger.Error("queue quote failed", "error", err)
+		s.logger.Error("queue quote failed", "error_class", netguard.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The toll quote could not be created.")
 	}
 }

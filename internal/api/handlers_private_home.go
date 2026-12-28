@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
 
@@ -126,7 +127,7 @@ func (s *Server) handlePrivateHome(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_CLAIM", "Invalid private home claim.")
 		return
 	case err != nil:
-		s.logger.Error("private home claim store failed", "error", err)
+		s.logger.Error("private home claim store failed", "error_class", netguard.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_CLAIM_STORE", "The private home claim could not be stored.")
 		return
 	}

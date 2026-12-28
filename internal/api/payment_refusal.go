@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 )
@@ -115,9 +116,9 @@ func (pg *PaymentGate) writePaymentRejection(w http.ResponseWriter, r *http.Requ
 	var refusal *paymentRefusal
 	isRefusal := errors.As(err, &refusal)
 	if isRefusal {
-		logger.Debug("direct payment rejected", "error", err, "cause", refusal.cause, "detail", refusal.detail)
+		logger.Debug("direct payment rejected", "code", refusal.code, "error_class", netguard.ErrorClass(err))
 	} else {
-		logger.Debug("direct payment rejected", "error", err)
+		logger.Debug("direct payment rejected", "error_class", netguard.ErrorClass(err))
 	}
 	if status == http.StatusPaymentRequired && isRefusal {
 		message := "direct payment rejected: " + publicerr.Message(err, "payment refused")

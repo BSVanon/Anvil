@@ -136,7 +136,7 @@ func (a *Advertiser) revokeAdvertisements(ctx context.Context, ads []*oa.Adverti
 		}
 		if len(ad.Beef) == 0 {
 			skipped++
-			slog.Debug("federation: advertiser: skipping advertisement with no BEEF", "protocol", ad.Protocol, "name", ad.TopicOrService, "output_index", ad.OutputIndex)
+			slog.Debug("federation: advertiser: skipping advertisement with no BEEF", "output_index", ad.OutputIndex)
 			continue
 		}
 		spendable = append(spendable, ad)

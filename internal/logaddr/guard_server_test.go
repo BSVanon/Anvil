@@ -36,18 +36,15 @@ func checkHTTPServers(pkg *packages.Package, file *ast.File, out *[]finding) {
 						if isLogaddrErrorLogCall(pkg, kv.Value) {
 							return true
 						}
-						*out = append(*out, finding{pkg.Fset.Position(kv.Pos()),
-							"http.Server ErrorLog must be logaddr.ErrorLog(); nil falls back to net/http's own logger"})
+						*out = append(*out, finding{pos: pkg.Fset.Position(kv.Pos()), msg: "http.Server ErrorLog must be logaddr.ErrorLog(); nil falls back to net/http's own logger"})
 						return true
 					}
 				}
 			}
-			*out = append(*out, finding{pkg.Fset.Position(n.Pos()),
-				"http.Server literal without ErrorLog: set ErrorLog: logaddr.ErrorLog()"})
+			*out = append(*out, finding{pos: pkg.Fset.Position(n.Pos()), msg: "http.Server literal without ErrorLog: set ErrorLog: logaddr.ErrorLog()"})
 		case *ast.CallExpr:
 			if id, ok := n.Fun.(*ast.Ident); ok && id.Name == "new" && len(n.Args) == 1 && isServer(n.Args[0]) {
-				*out = append(*out, finding{pkg.Fset.Position(n.Pos()),
-					"new(http.Server) cannot set ErrorLog in the literal: use a literal with ErrorLog: logaddr.ErrorLog()"})
+				*out = append(*out, finding{pos: pkg.Fset.Position(n.Pos()), msg: "new(http.Server) cannot set ErrorLog in the literal: use a literal with ErrorLog: logaddr.ErrorLog()"})
 			}
 		}
 		return true

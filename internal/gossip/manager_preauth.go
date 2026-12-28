@@ -6,6 +6,8 @@ import (
 	"sync"
 
 	"golang.org/x/net/websocket"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // This file groups the mesh's pre-authentication defenses with the
@@ -89,7 +91,7 @@ func (m *Manager) MeshHandler() http.Handler {
 			peerKey, err := m.AcceptPeer(transport)
 			if err != nil {
 				release()
-				m.logger.Warn("inbound peer accept failed", "error", err)
+				m.logger.Warn("inbound peer accept failed", "error_class", netguard.ErrorClass(err))
 				return
 			}
 			select {

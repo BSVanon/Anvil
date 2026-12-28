@@ -10,9 +10,9 @@ import (
 const originAgentClusterHeader = "Origin-Agent-Cluster"
 
 func (s *Server) scopeIsolatedLabelHost(w http.ResponseWriter, r *http.Request, hostOrigin string) bool {
-	foreign, locator, result := s.isolatedContentOrigin(r.URL.Path)
+	foreign, _, result := s.isolatedContentOrigin(r.URL.Path)
 	if result == content.RecordedOriginUnknown {
-		s.logger.Warn("isolated content origin is unknown", "locator", locator)
+		s.logger.Warn("isolated content origin is unknown")
 		w.Header().Set("Content-Security-Policy", "sandbox")
 		return false
 	}

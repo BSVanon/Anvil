@@ -106,6 +106,7 @@ func TestConnectionLogNewFileIsPrivateExistingModeKept(t *testing.T) {
 
 // A rotation that cannot rename must not block Record or the in-memory tail.
 func TestConnectionLogRotationFailureKeepsRecording(t *testing.T) {
+	logs := captureLog(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "connections.jsonl")
 	log, err := NewConnectionLog(path, 5, WithMaxFileBytes(512))
@@ -129,6 +130,10 @@ func TestConnectionLogRotationFailureKeepsRecording(t *testing.T) {
 	}
 	if !log.rotateWarned {
 		t.Fatal("the failure was not noted")
+	}
+	output := logs.String()
+	if strings.Count(output, "rotation failed") != 1 || strings.Contains(output, path) {
+		t.Fatalf("expected one rotation warning without the path, got %q", output)
 	}
 }
 

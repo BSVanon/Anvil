@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/logaddr"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/auth"
 )
 
@@ -132,7 +134,7 @@ func (m *Manager) checkAllowedPeer(pkHex, direction, endpoint string) bool {
 		m.logger.Warn("peer identity refused: not in [mesh] allowed_peers",
 			"peer", truncate(pkHex),
 			"direction", direction,
-			"endpoint", endpoint)
+			"endpoint", logaddr.Value(endpoint))
 	}
 	m.removePeerWithReason(pkHex, "not_allowed")
 	return false
@@ -174,7 +176,7 @@ func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer
 	pkHex = fmt.Sprintf("%x", senderPK.Compressed())
 	if mp.expectedIdentity != "" && pkHex != mp.expectedIdentity {
 		m.logger.Debug("mesh peer identity did not match advertisement",
-			"endpoint", endpoint, "expected", truncate(mp.expectedIdentity), "received", truncate(pkHex))
+			"endpoint", logaddr.Value(endpoint), "received", truncate(pkHex))
 		m.removeMeshPeerWithReason(mp, "identity_mismatch")
 		return pkHex, errIdentityMismatch
 	}
@@ -185,14 +187,14 @@ func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer
 
 	mp.admissionMu.Lock()
 	defer mp.admissionMu.Unlock()
-	if !m.allowPeerExact(mp, pkHex, "outbound", endpoint) {
+	if !m.allowPeerExact(mp, pkHex, "outbound") {
 		return pkHex, errPeerRefused
 	}
 	balance := 0
 	if m.bondChecker != nil && m.bondChecker.Required() {
 		balance, err = m.bondChecker.VerifyBond(senderPK)
 		if err != nil {
-			m.logger.Warn("peer rejected: insufficient bond", "peer", truncate(pkHex), "endpoint", endpoint, "error", err)
+			m.logger.Warn("peer rejected: insufficient bond", "direction", "outbound", "error_class", netguard.ErrorClass(err))
 			m.removeMeshPeerWithReason(mp, "bond_rejected")
 			return pkHex, fmt.Errorf("%w: %v", errBondRejected, err)
 		}

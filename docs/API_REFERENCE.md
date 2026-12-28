@@ -1146,7 +1146,7 @@ material.
 |----------|--------|------|-------------|
 | `/tx/{txid}/beef` | GET | No | BEEF proof for a transaction. `Accept: application/octet-stream` returns raw bytes. |
 | `/headers/tip` | GET | No | Current BSV header-chain tip: `{height, hash}` |
-| `/headers/range` | GET | No | N consecutive raw 80-byte block headers. Query: `from`, `count` (1..50). JSON default; `Accept: application/octet-stream` returns `count × 80` raw bytes. Used by SPV proof-builders. |
+| `/headers/range` | GET | No | N consecutive raw 80-byte block headers. Query: `from`, `count` (1..50). JSON default; `Accept: application/octet-stream` returns `count × 80` raw bytes. Used by SPV proof-builders. An out-of-tip range returns 400 with `range exceeds local tip` and `tipHeight`. |
 | `/getPresentHeight` | GET | No | Chaintracks-compatible current header height |
 | `/findHeaderHexForHeight?height=N` | GET | No | Chaintracks-compatible parsed header lookup by height |
 | `/findHeaderHexForBlockHash?hash=H` | GET | No | Chaintracks-compatible parsed header lookup by display-order block hash |
@@ -2669,7 +2669,9 @@ for the reserved explorer catalog name. If the publisher has no listing, the
 pin is empty, or the catalog query fails, it redirects to `api.explorer_origin`
 when set and returns 404 otherwise. Looking up the reserved name through
 `/app/{name}` uses the same pin and requires a matching catalog listing.
-A catalog query failure on `/app/{name}` returns 500 with `catalog query failed`.
+A catalog miss on `/app/{name}` returns 404 with
+`app not found in catalog or has no content_origin`. A catalog query failure
+returns 500 with `catalog query failed`.
 
 When the listing's content origin is a valid ORDFS site map with an
 `index.html` entry, `/app/{name}` redirects to `/content/{locator}:-1/`, so it
@@ -2778,7 +2780,9 @@ finish and populate the cache after the current response has returned.
 transaction ID, its matching input index, and whether that spend was reported
 confirmed. An unknown answer contains only one stable reason:
 `rate_limited`, `timeout`, `source_not_found`, `not_enough_providers`, or
-`providers_disagree`; upstream errors are never returned.
+`providers_disagree`; upstream errors are never returned. A rate refusal
+returns HTTP 429 with `Retry-After` and the JSON fields `status: "unknown"`
+and `reason: "rate_limited"`.
 
 A `spent` answer means Anvil fetched and hash-checked the spending transaction,
 found the input naming this output, and verified that input's unlocking script
@@ -3132,10 +3136,21 @@ configured value on upgrade.
 
 See [Authentication and payment](PAYMENTS.md) for bearer authentication, x402, BRC-121, direct payments, limits, and refusal handling.
 
-A BRC-121 payment the node recorded but could not mark used in its payment
-journal answers `503`; retry the same payment promptly. After about a minute
-the node may treat that payment as used and answer `402`: one payment buys one
-attempt, and a fee is never refunded.
+BRC-121 refusals use the coded error body. The `description` and `error`
+fields contain the same fixed text, prefixed with `BRC-121 payment refused: `.
+
+| HTTP status | Code | Text after the prefix |
+|---|---|---|
+| 503 | `PAYMENT_KEPT` | the node retained the payment for recovery; do not pay again; retry the same request shortly |
+| 503 | `PAYMENT_UNRECORDED` | the node could not reserve the payment; do not pay again; retry the same request shortly |
+| 402 | `ERR_BRC121_REPLAYED` | payment was already used: one transaction pays for one request |
+| 402 | `ERR_BRC121_NOT_ACCEPTED` | payment was not accepted |
+
+The two 503 replies carry `Retry-After: 1`. Retry the same payment promptly.
+If the node recorded the payment and could not mark it used in the journal,
+it may treat the payment as used after about a minute and answer 402. One
+payment buys one attempt, and a fee is never refunded. BRC-121 §§2 and 5
+specify the offer headers and the 402 replay refusal.
 
 **Direct payment scripts.** On a node with a wallet, each 402 that offers
 `X-Bsv-Payment` gives the node's share a fresh P2PKH

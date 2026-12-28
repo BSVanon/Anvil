@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
@@ -27,7 +28,7 @@ func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
 
 	env, err := envelope.UnmarshalEnvelope(body)
 	if err != nil {
-		s.logger.Debug("invalid envelope JSON", "error", err)
+		s.logger.Debug("invalid envelope JSON", "error_class", netguard.ErrorClass(err))
 		writeError(w, http.StatusBadRequest, "invalid envelope JSON")
 		return
 	}
@@ -36,7 +37,7 @@ func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.envelopeStore.Ingest(env); err != nil {
-		s.logger.Debug("envelope rejected", "error", err)
+		s.logger.Debug("envelope rejected", "error_class", netguard.ErrorClass(err))
 		if writeIngestFault(w, err) {
 			return
 		}
@@ -47,7 +48,7 @@ func (s *Server) handlePostData(w http.ResponseWriter, r *http.Request) {
 	// Catalog dedup: one entry per publisher per topic. Latest wins.
 	if env.Topic == "anvil:catalog" && env.Durable {
 		if n := s.envelopeStore.DeduplicateDurable(env); n > 0 {
-			s.logger.Info("catalog dedup: removed older entries", "pubkey", env.Pubkey[:16], "removed", n)
+			s.logger.Info("catalog dedup: removed older entries", "removed", n)
 		}
 	}
 

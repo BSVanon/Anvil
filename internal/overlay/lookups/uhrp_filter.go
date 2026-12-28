@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -219,7 +220,7 @@ func (s *UHRPLookupService) itemsByHashContext(ctx context.Context, hashHex stri
 				// One corrupt record must not
 				// fail the whole hash scan.
 				slog.Warn("uhrp lookup: skipping corrupt record in hash scan",
-					"txid", op.Txid.String(), "vout", op.Index, "error", err)
+					"error_class", netguard.ErrorClass(err))
 				continue
 			}
 			return nil, err
@@ -277,7 +278,7 @@ func (s *UHRPLookupService) allItemRecords(ctx context.Context) ([]uhrpItemRecor
 			// itemsByHash's errUHRPCorruptRecord path above — never fail
 			// the whole list scan over one bad entry.
 			slog.Warn("uhrp lookup: skipping corrupt record in list scan",
-				"key", string(iter.Key()), "error", err)
+				"error_class", netguard.ErrorClass(err))
 			continue
 		}
 		take, stop := pager.Take()

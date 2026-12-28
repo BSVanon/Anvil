@@ -84,22 +84,24 @@ func TestPaymentScriptFailuresKeepUncodedPublicShape(t *testing.T) {
 
 func TestBRC121RefusalBodiesPreservePublicMessages(t *testing.T) {
 	cases := []struct {
-		name string
-		err  error
+		name    string
+		err     error
+		message string
 	}{
-		{"mixed methods", errBRC121MixedMethods},
-		{"malformed", brc121Refuse(codeBRC121Malformed, "malformed payment")},
-		{"stale", brc121Refuse(codeBRC121Stale, "stale payment")},
-		{"bad BEEF", brc121Refuse(codeBRC121BadBEEF, "invalid BEEF")},
-		{"underpaid", brc121Refuse(codeBRC121Underpaid, "underpaid")},
-		{"wrong key", brc121Refuse(codeBRC121WrongKey, "wrong payment key")},
-		{"unverifiable", brc121Refuse(codeBRC121Unverifiable, "unverifiable payment")},
-		{"replayed", brc121Refuse(codeBRC121Replayed, "replayed payment")},
-		{"not accepted", brc121Refuse(codeBRC121NotAccepted, "payment not accepted")},
-		{"busy", errBRC121ClientBusy},
-		{"wallet unavailable", errBRC121Wallet("wallet unavailable", errors.New("private wallet detail"))},
-		{"kept", errBRC121Kept("payment-id", "recording is pending")},
-		{"unrecorded", errBRC121Unrecorded("payment-id", "journal unavailable")},
+		{"mixed methods", errBRC121MixedMethods, "pay a request by one method: x-bsv-beef cannot be sent with X-Bsv-Payment or X402-Proof"},
+		{"malformed", brc121Refuse(codeBRC121Malformed), "payment headers are missing or malformed"},
+		{"stale", brc121Refuse(codeBRC121Stale), "x-bsv-time is outside the payment freshness window"},
+		{"bad BEEF", brc121Refuse(codeBRC121BadBEEF), "x-bsv-beef must contain a supported Atomic BEEF"},
+		{"underpaid", brc121Refuse(codeBRC121Underpaid), "the payment output is missing or underpaid"},
+		{"wrong key", brc121Refuse(codeBRC121WrongKey), "the payment output does not pay the key derived by this node"},
+		{"unverifiable", brc121Refuse(codeBRC121Unverifiable), "the payment inputs or proofs could not be verified"},
+		{"replayed", brc121Refuse(codeBRC121Replayed), "payment was already used: one transaction pays for one request"},
+		{"not accepted", brc121Refuse(codeBRC121NotAccepted), "payment was not accepted"},
+		{"client busy", errBRC121ClientBusy, "the node cannot process the payment now; retry the same payment shortly"},
+		{"submit slots busy", errBRC121SubmitsBusy, "the node cannot process the payment now; retry the same payment shortly"},
+		{"wallet unavailable", errBRC121Wallet(errors.New("private wallet detail")), "the node wallet could not derive the payment locking script"},
+		{"kept", errBRC121Kept(), "the node retained the payment for recovery; do not pay again; retry the same request shortly"},
+		{"unrecorded", errBRC121Unrecorded(), "the node could not reserve the payment; do not pay again; retry the same request shortly"},
 	}
 	gate := &brc121Gate{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	for _, tc := range cases {
@@ -115,8 +117,8 @@ func TestBRC121RefusalBodiesPreservePublicMessages(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 				t.Fatalf("decode body: %v", err)
 			}
-			want := "BRC-121 payment refused: " + refusal.msg
-			if body.Code != refusal.code || body.Description != want {
+			want := "BRC-121 payment refused: " + tc.message
+			if body.Code != refusal.code || body.Description != want || body.Error != want {
 				t.Fatalf("body = %+v, want code %q and description %q", body, refusal.code, want)
 			}
 		})

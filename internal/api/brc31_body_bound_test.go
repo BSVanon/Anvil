@@ -282,8 +282,13 @@ func TestBRC31BodyBoundRefusalsUseFixedWording(t *testing.T) {
 			if got := response.Header().Get("Retry-After"); (got != "") != test.retryAfter {
 				t.Fatalf("Retry-After = %q, expected presence %v", got, test.retryAfter)
 			}
-			if !strings.Contains(logs.String(), test.err.Error()) {
-				t.Fatalf("log omitted refusal detail: %q", logs.String())
+			logged := logs.String()
+			wantLog := fmt.Sprintf(`msg="BRC-31 request body refused" status=%d error_class=other`, test.status)
+			if !strings.Contains(logged, wantLog) {
+				t.Fatalf("missing refusal diagnostic %q in %q", wantLog, logged)
+			}
+			if strings.Contains(logged, test.err.Error()) {
+				t.Fatalf("log exposed raw refusal detail: %q", logged)
 			}
 		})
 	}

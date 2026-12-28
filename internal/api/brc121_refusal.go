@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 )
@@ -64,18 +65,19 @@ const (
 type brc121Refusal struct {
 	status     int
 	code       string
-	msg        string
 	retryAfter time.Duration
 	cause      error
-	detail     string
 }
 
-func (e *brc121Refusal) Error() string         { return e.msg }
-func (e *brc121Refusal) Unwrap() error         { return e.cause }
-func (e *brc121Refusal) PublicMessage() string { return e.msg }
+func (e *brc121Refusal) Error() string { return e.PublicMessage() }
+func (e *brc121Refusal) Unwrap() error { return e.cause }
+func (e *brc121Refusal) PublicMessage() string {
+	_, message := e.wording()
+	return message
+}
 
-func brc121Refuse(code, msg string, cause ...error) error {
-	refusal := &brc121Refusal{status: http.StatusPaymentRequired, code: code, msg: msg}
+func brc121Refuse(code string, cause ...error) error {
+	refusal := &brc121Refusal{status: http.StatusPaymentRequired, code: code}
 	if len(cause) > 0 {
 		refusal.cause = cause[0]
 	}
@@ -83,21 +85,19 @@ func brc121Refuse(code, msg string, cause ...error) error {
 }
 
 var (
-	errBRC121MixedMethods = &brc121Refusal{status: http.StatusBadRequest, code: codeBRC121MixedMethods,
-		msg: "pay a request by one method: x-bsv-beef cannot be sent with X-Bsv-Payment or X402-Proof"}
-	errBRC121ClientBusy = &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
-		msg: "this client already has 36 BRC-121 payments in progress; retry the same payment shortly", retryAfter: time.Second}
+	errBRC121MixedMethods = &brc121Refusal{status: http.StatusBadRequest, code: codeBRC121MixedMethods}
+	errBRC121ClientBusy   = &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
+		retryAfter: time.Second}
 	errBRC121SubmitsBusy = &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121Busy,
-		msg: "every payment submit slot is in use; retry the same payment shortly", retryAfter: directPaymentBusyRetry}
+		retryAfter: directPaymentBusyRetry}
 )
 
-func errBRC121Wallet(msg string, cause error) error {
-	return &brc121Refusal{status: http.StatusInternalServerError, code: codeBRC121WalletUnavailable, msg: msg, cause: cause}
+func errBRC121Wallet(cause error) error {
+	return &brc121Refusal{status: http.StatusInternalServerError, code: codeBRC121WalletUnavailable, cause: cause}
 }
 
-func errBRC121Kept(txid, reason string, cause ...error) error {
+func errBRC121Kept(cause ...error) error {
 	refusal := &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121PaymentKept,
-		msg:        "the node durably kept payment " + txid + "; " + reason + "; do not pay again; retry the same request shortly",
 		retryAfter: time.Second}
 	if len(cause) > 0 {
 		refusal.cause = cause[0]
@@ -105,14 +105,47 @@ func errBRC121Kept(txid, reason string, cause ...error) error {
 	return refusal
 }
 
-func errBRC121Unrecorded(txid, reason string, cause ...error) error {
+func errBRC121Unrecorded(cause ...error) error {
 	refusal := &brc121Refusal{status: http.StatusServiceUnavailable, code: codeBRC121PaymentUnrecorded,
-		msg:        "the node could not keep payment " + txid + "; " + reason + "; do not pay again; retry the same request shortly",
 		retryAfter: time.Second}
 	if len(cause) > 0 {
 		refusal.cause = cause[0]
 	}
 	return refusal
+}
+
+// wording assigns one public message and a fixed log code to each refusal.
+func (e *brc121Refusal) wording() (string, string) {
+	switch e.code {
+	case codeBRC121MixedMethods:
+		return codeBRC121MixedMethods, "pay a request by one method: x-bsv-beef cannot be sent with X-Bsv-Payment or X402-Proof"
+	case codeBRC121Malformed:
+		return codeBRC121Malformed, "payment headers are missing or malformed"
+	case codeBRC121Stale:
+		return codeBRC121Stale, "x-bsv-time is outside the payment freshness window"
+	case codeBRC121BadBEEF:
+		return codeBRC121BadBEEF, "x-bsv-beef must contain a supported Atomic BEEF"
+	case codeBRC121Underpaid:
+		return codeBRC121Underpaid, "the payment output is missing or underpaid"
+	case codeBRC121WrongKey:
+		return codeBRC121WrongKey, "the payment output does not pay the key derived by this node"
+	case codeBRC121Unverifiable:
+		return codeBRC121Unverifiable, "the payment inputs or proofs could not be verified"
+	case codeBRC121Replayed:
+		return codeBRC121Replayed, "payment was already used: one transaction pays for one request"
+	case codeBRC121NotAccepted:
+		return codeBRC121NotAccepted, "payment was not accepted"
+	case codeBRC121Busy:
+		return codeBRC121Busy, "the node cannot process the payment now; retry the same payment shortly"
+	case codeBRC121WalletUnavailable:
+		return codeBRC121WalletUnavailable, "the node wallet could not derive the payment locking script"
+	case codeBRC121PaymentKept:
+		return codeBRC121PaymentKept, "the node retained the payment for recovery; do not pay again; retry the same request shortly"
+	case codeBRC121PaymentUnrecorded:
+		return codeBRC121PaymentUnrecorded, "the node could not reserve the payment; do not pay again; retry the same request shortly"
+	default:
+		return "other", "payment was not accepted"
+	}
 }
 
 // writeBRC121Refusal answers a refused BRC-121 payment. Only a 402 repeats
@@ -120,18 +153,19 @@ func errBRC121Unrecorded(txid, reason string, cause ...error) error {
 func (b *brc121Gate) writeBRC121Refusal(w http.ResponseWriter, r *http.Request, offerSats int, err error) {
 	var ref *brc121Refusal
 	if !errors.As(err, &ref) {
-		ref = &brc121Refusal{status: http.StatusPaymentRequired, code: codeBRC121NotAccepted, msg: "payment was not accepted", cause: err}
+		ref = &brc121Refusal{status: http.StatusPaymentRequired, code: codeBRC121NotAccepted, cause: err}
 	}
 	logger := b.logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	logger.Debug("BRC-121 payment refused", "code", ref.code, "error", err, "cause", ref.cause, "detail", ref.detail)
+	code, _ := ref.wording()
+	logger.Debug("BRC-121 payment refused", "code", code, "error_class", netguard.ErrorClass(err))
 	b.counts.refused(ref.code)
 	if offerSats > 0 && ref.status == http.StatusPaymentRequired {
 		b.setOffer(w, offerSats)
 	}
-	msg := "BRC-121 payment refused: " + publicerr.Message(err, "payment was not accepted")
+	msg := "BRC-121 payment refused: " + publicerr.Message(ref, "payment was not accepted")
 	if ref.retryAfter > 0 {
 		refusallog.Log(r, http.StatusServiceUnavailable, refusallog.ReasonBusy)
 		writeCodedUnavailable(w, ref.retryAfter, ref.code, msg)

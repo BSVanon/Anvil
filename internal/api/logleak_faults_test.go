@@ -74,6 +74,16 @@ func TestLogLeakGT5GR4SanctionedSuccess(t *testing.T) {
 		successLeaks(s, []byte(`{"txid":"`+s.TxID+`","debug":"`+s.TxID+`","debug":""}`), fields))
 }
 
+func TestLogLeakGT5SidecarNameField(t *testing.T) {
+	s := testlog.For(t.Name())
+	fields := logLeakRoutes["POST /admin/sidecars"].successFields
+	require.Empty(t, successLeaks(s, []byte(fmt.Sprintf(`{"name":%q}`, s.Form)), fields))
+	require.Equal(t, []testlog.Finding{{Surface: "body", Kind: "form"}},
+		successLeaks(s, []byte(fmt.Sprintf(`{"name":%q,"debug":%q}`, s.Form, s.Form)), fields))
+	require.Equal(t, []testlog.Finding{{Surface: "body", Kind: "form"}},
+		successLeaks(s, []byte(fmt.Sprintf(`{"name":%q,"name":""}`, s.Form)), fields))
+}
+
 func TestLogLeakGT6GR3FixedErrorShapes(t *testing.T) {
 	tests := []struct {
 		name, path, message string

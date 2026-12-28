@@ -95,10 +95,17 @@ func TestSubmit_LogsARefusedBEEF(t *testing.T) {
 func TestWriteGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/submit", nil)
 	r.RemoteAddr = "127.0.0.1:9"
+	write := func(w http.ResponseWriter, err error, prefix string) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("POST /submit", func(w http.ResponseWriter, r *http.Request) {
+			writeGuardError(w, r, err, prefix)
+		})
+		mux.ServeHTTP(w, r)
+	}
 
 	logs := watchRefusals(t)
 	w := httptest.NewRecorder()
-	writeGuardError(w, r, engine.ErrInvalidTransaction, "submit failed: ")
+	write(w, engine.ErrInvalidTransaction, "submit failed: ")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("ErrInvalidTransaction: status = %d, want 400 (unchanged by the reason classification)", w.Code)
 	}
@@ -106,7 +113,7 @@ func TestWriteGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 
 	logs = watchRefusals(t)
 	w = httptest.NewRecorder()
-	writeGuardError(w, r, engine.ErrInvalidBeef, "submit failed: ")
+	write(w, engine.ErrInvalidBeef, "submit failed: ")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("ErrInvalidBeef: status = %d, want 400", w.Code)
 	}
@@ -114,7 +121,7 @@ func TestWriteGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 
 	logs = watchRefusals(t)
 	w = httptest.NewRecorder()
-	writeGuardError(w, r, errors.New("some other guard failure"), "")
+	write(w, errors.New("some other guard failure"), "")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("other error: status = %d, want 400", w.Code)
 	}
@@ -122,7 +129,7 @@ func TestWriteGuardError_ClassifiesInvalidTransaction(t *testing.T) {
 
 	logs = watchRefusals(t)
 	w = httptest.NewRecorder()
-	writeGuardError(w, r, engine.ErrUnknownTopic, "submit failed: ")
+	write(w, engine.ErrUnknownTopic, "submit failed: ")
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("ErrUnknownTopic: status = %d, want 400", w.Code)
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -141,7 +140,7 @@ func (s *Server) handleAppRedirect(w http.ResponseWriter, r *http.Request) {
 	matches := catalogPublishers(envs, appName, publisher, maxCatalogPublishers)
 	switch len(matches) {
 	case 0:
-		writeError(w, http.StatusNotFound, fmt.Sprintf("app %q not found in catalog or has no content_origin", appName))
+		writeError(w, http.StatusNotFound, "app not found in catalog or has no content_origin")
 	case 1:
 		http.Redirect(w, r, s.appRedirectTarget(r.Context(), matches[0].ContentOrigin), http.StatusFound)
 	default:

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -233,7 +234,7 @@ func (s *UHRPLookupService) lookupByOutpoint(raw string) (*lookup.LookupAnswer, 
 			// while the same corruption is already silently skipped by a
 			// content_hash, uhrpUrl, or list=all query over the same data.
 			slog.Warn("uhrp lookup: skipping corrupt record in outpoint lookup",
-				"txid", op.Txid.String(), "vout", op.Index, "error", err)
+				"error_class", netguard.ErrorClass(err))
 			return &lookup.LookupAnswer{Type: lookup.AnswerTypeFormula, Formulas: []lookup.LookupFormula{}}, nil
 		}
 		return nil, err

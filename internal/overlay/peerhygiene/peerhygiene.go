@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 )
 
@@ -172,13 +173,13 @@ func (f *Facilitator) Lookup(ctx context.Context, url string, question *lookup.L
 		}
 		if deadline := f.tracker.recordFailure(url); !deadline.IsZero() {
 			f.logger.Warn("overlay peer backed off after repeated lookup failures",
-				"host", url, "backoff_until", deadline, "error", err)
+				"backoff_until", deadline)
 		}
 		return nil, err
 	}
 
 	if f.tracker.recordSuccess(url) {
-		f.logger.Info("overlay peer recovered, backoff cleared", "host", url)
+		f.logger.Info("overlay peer recovered, backoff cleared", "host", logaddr.Value(url))
 	}
 	return answer, nil
 }

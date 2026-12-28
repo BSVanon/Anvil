@@ -16,6 +16,8 @@ import (
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // The journal keeps each BRC-121 payment the node verified but did not
@@ -305,7 +307,7 @@ func (b *brc121Gate) keep(ctx context.Context, p *brc121Payment) error {
 		b.counts.add(&b.counts.full)
 		b.logFullOnce()
 	default:
-		b.logger.Error("BRC-121 journal write failed", "txid", p.txid.String(), "error", err)
+		b.logger.Error("BRC-121 journal write failed", "error_class", netguard.ErrorClass(err))
 	}
 	return err
 }
@@ -331,8 +333,7 @@ func (b *brc121Gate) dropSynced(txid string) error {
 }
 
 // logDeleteFailureOnce counts every failed synced deletion and warns at most
-// once a minute. It logs only the txid and the storage error, never payment
-// headers or transaction bytes.
+// once a minute. The diagnostic carries a failure count and error class.
 func (b *brc121Gate) logDeleteFailureOnce(txid string, err error) {
 	b.counts.mu.Lock()
 	b.counts.deleteFailures++
@@ -344,7 +345,7 @@ func (b *brc121Gate) logDeleteFailureOnce(txid string, err error) {
 	failures := b.counts.deleteFailures
 	b.counts.mu.Unlock()
 	if due {
-		b.logger.Warn("BRC-121 journal delete failed", "txid", txid, "failures_so_far", failures, "error", err)
+		b.logger.Warn("BRC-121 journal delete failed", "failures_so_far", failures, "error_class", netguard.ErrorClass(err))
 	}
 }
 

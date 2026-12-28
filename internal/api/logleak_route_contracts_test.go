@@ -3,7 +3,6 @@ package api
 import (
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/testlog"
@@ -38,7 +37,7 @@ func logLeakMethodNotAllowed(allow string) logLeakResponseContract {
 	return result
 }
 
-func (c logLeakResponseContract) check(t *testing.T, status int, header http.Header, body string, s testlog.Sentinels) {
+func (c logLeakResponseContract) check(t *testing.T, status int, header http.Header, body string, _ testlog.Sentinels) {
 	t.Helper()
 	require.Equal(t, c.status, status)
 	testlog.RequireResponseJSON(t, status, header, []byte(body))
@@ -52,13 +51,10 @@ func (c logLeakResponseContract) check(t *testing.T, status int, header http.Hea
 			require.Equal(t, []string{expected}, header.Values(name), name)
 		}
 	}
-	// The app catalog miss currently echoes the path. Its separate known-hit
-	// check still reports the disclosure, including under the legacy mux.
-	want := strings.ReplaceAll(c.body, "{path}", s.Path)
 	if c.contentType == "application/json" {
-		requireLogLeakJSONEq(t, want, body)
+		requireLogLeakJSONEq(t, c.body, body)
 	} else {
-		require.Equal(t, want, body)
+		require.Equal(t, c.body, body)
 	}
 }
 
@@ -120,7 +116,7 @@ var (
 	admitWritesDisabled        = logLeakPublicError(403, "no auth token configured — write endpoints disabled")
 	admitMissingAuthToken      = logLeakPublicError(403, "no auth token configured")
 	admitHeaderMissing         = logLeakPublicError(404, "Header not found")
-	admitAppMissing            = logLeakPublicError(404, "app \"{path}\" not found in catalog or has no content_origin")
+	admitAppMissing            = logLeakPublicError(404, "app not found in catalog or has no content_origin")
 	admitExplorerDisabled      = logLeakPublicError(404, "explorer not configured")
 	admitBeefMissing           = logLeakPublicError(404, "no BEEF envelope found for this txid")
 	admitTopicMissing          = logLeakPublicError(404, "topic not found")

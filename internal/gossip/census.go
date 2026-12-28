@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/wallet"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -78,7 +80,7 @@ func (m *Manager) currentCensusTag() string {
 	defer cancel()
 	tag, err := createCensusTag(ctx, m.wallet, m.census.now())
 	if err != nil {
-		m.logger.Warn("private census tag unavailable", "error", err)
+		m.logger.Warn("private census tag unavailable", "error_class", netguard.ErrorClass(err))
 		return ""
 	}
 	return tag

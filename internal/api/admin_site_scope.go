@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
@@ -69,7 +70,7 @@ func (s *Server) handleAdminSiteScope(w http.ResponseWriter, r *http.Request) {
 		writeCodedError(w, http.StatusServiceUnavailable, "scope_scanning", "Scope scan is still running.")
 		return
 	case err != nil:
-		s.logger.Warn("gateway site scope report failed", "error", err)
+		s.logger.Warn("gateway site scope report failed", "error_class", netguard.ErrorClass(err))
 		writeCodedError(w, http.StatusBadGateway, "site_unavailable", "Site scope is unavailable.")
 		return
 	}

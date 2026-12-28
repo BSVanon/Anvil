@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/storage"
 )
 
@@ -104,7 +105,7 @@ func (s *Server) answerStorageQuote(w http.ResponseWriter, state *storageState, 
 // operator only and never reach the response.
 func (s *Server) storageInternalError(w http.ResponseWriter, code, operation string, err error) {
 	if s.logger != nil {
-		s.logger.Warn("storage request failed", "operation", operation, "error", err)
+		s.logger.Warn("storage request failed", "operation", operation, "error_class", netguard.ErrorClass(err))
 	}
 	writeCodedError(w, http.StatusInternalServerError, code, "An internal error has occurred.")
 }

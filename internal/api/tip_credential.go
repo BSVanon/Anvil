@@ -12,6 +12,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -176,7 +177,7 @@ func (s *Server) verifyTipUpdate(r *http.Request, h *trackingHooks, body []byte)
 	}
 	complete, err := h.cred.VerifyTipUpdate(r.Context(), n, origin, tip)
 	if err != nil {
-		s.logger.Debug("broadcast not taken as a tip update", "origin", origin, "error", err)
+		s.logger.Debug("broadcast not taken as a tip update", "error_class", netguard.ErrorClass(err))
 		return nil, false
 	}
 	return &tipUpdate{txid: n.Subject.String(), beef: verified, complete: complete}, true

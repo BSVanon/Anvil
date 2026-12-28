@@ -114,12 +114,9 @@ func logLeakTxSpentPath(t *testing.T, srv *Server, s *testlog.Sentinels, variant
 		first := logLeakDirect(t, srv.Handler(), http.MethodGet, tc.target, "", *s)
 		require.Equal(t, 200, first.Code)
 		tc.status = 429
+		tc.wantJSON = `{"status":"unknown","reason":"rate_limited"}`
 		tc.check = func(t *testing.T, w *httptest.ResponseRecorder) {
-			var result spentResponse
-			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 			require.Equal(t, "60", w.Result().Header.Get("Retry-After"))
-			require.Equal(t, spendwatch.StatusUnknown, result.Status)
-			require.Equal(t, spendwatch.ReasonRateLimited, result.Reason)
 		}
 	}
 	return tc, &calls

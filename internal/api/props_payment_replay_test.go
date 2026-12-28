@@ -180,11 +180,11 @@ func assertReplayPropertyRefusal(t *testing.T, w *httptest.ResponseRecorder, kin
 	message := "direct payment rejected: payment transaction " + txid + " was already used: one transaction pays for one request"
 	if kind == "brc121" {
 		code = codeBRC121Replayed
-		message = "BRC-121 payment refused: payment " + txid + " was already used: one transaction pays for one request"
+		message = "BRC-121 payment refused: payment was already used: one transaction pays for one request"
 	}
 	if kind == "brc121-wallet" {
 		code = codeBRC121Replayed
-		message = "BRC-121 payment refused: payment " + txid + " is already in the node wallet"
+		message = "BRC-121 payment refused: payment was already used: one transaction pays for one request"
 	}
 	if full {
 		status, retry = http.StatusServiceUnavailable, "60"
@@ -192,7 +192,7 @@ func assertReplayPropertyRefusal(t *testing.T, w *httptest.ResponseRecorder, kin
 		message = "direct payment rejected: " + errPaymentReplayFull.msg
 		if kind == "brc121" {
 			code = codeBRC121Busy
-			message = "BRC-121 payment refused: " + errPaymentReplayFull.msg
+			message = "BRC-121 payment refused: the node cannot process the payment now; retry the same payment shortly"
 		}
 	}
 	want := codedError{Status: "error", Code: code, Description: message, Error: message}
