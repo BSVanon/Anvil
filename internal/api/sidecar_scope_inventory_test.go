@@ -134,11 +134,11 @@ func TestSidecarGatewayDispatchInventory(t *testing.T) {
 			"if !sh.limiter.Allow(key)",
 			`case r.URL.Path == "/" && r.URL.Query().Has("seq")`,
 			`case r.URL.Path == "/"`,
-			"sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))",
+			"sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), entry)",
 			`case strings.HasPrefix(r.URL.Path, "/content/")`,
 			"sh.serveContentPath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), limits)",
 			"default",
-			"sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))",
+			"sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), entry)",
 		}, sidecarGatewayBranches(t, "../gateway/site.go"))
 	})
 }
