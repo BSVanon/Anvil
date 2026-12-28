@@ -19,6 +19,7 @@ const (
 	siteMapContentType = "ord-fs/json"
 	siteMapMaxEntries  = 16_384
 	siteMapMaxBody     = 4 * 1024 * 1024
+	siteMapMaxPath     = 512
 	siteMapCacheMaps   = 64
 	siteMapCacheBytes  = 64 * 1024 * 1024
 
@@ -42,6 +43,34 @@ type SiteMapStatus struct {
 type siteMapEntry struct {
 	path     string
 	outpoint string
+}
+
+// SiteMapEntry is one path and its normalized outpoint.
+type SiteMapEntry struct {
+	Path     string
+	Outpoint string
+}
+
+// SiteMapView exposes a map verdict, ordered entries, and exact path lookups.
+type SiteMapView struct {
+	Present bool
+	Valid   bool
+	Reason  string
+	Entries []SiteMapEntry
+	ByPath  map[string]string
+}
+
+// ParseSiteMap applies the same map parser used by the gateway.
+func ParseSiteMap(contentType string, data []byte) SiteMapView {
+	parsed := parseSiteMap(contentType, data)
+	view := SiteMapView{Present: parsed.Present, Valid: parsed.Valid, Reason: parsed.Error, ByPath: parsed.byPath}
+	if len(parsed.ordered) > 0 {
+		view.Entries = make([]SiteMapEntry, 0, len(parsed.ordered))
+		for _, entry := range parsed.ordered {
+			view.Entries = append(view.Entries, SiteMapEntry{Path: entry.path, Outpoint: entry.outpoint})
+		}
+	}
+	return view
 }
 
 type siteMapResult struct {
@@ -153,7 +182,7 @@ func validateSiteMapPath(path string) string {
 	if path == "" || strings.HasPrefix(path, "/") {
 		return "leading slash"
 	}
-	if len(path) > 512 {
+	if len(path) > siteMapMaxPath {
 		return "path too long"
 	}
 	if strings.HasPrefix(path, "content/") {
