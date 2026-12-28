@@ -9,6 +9,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/store"
 	"github.com/BSVanon/Anvil/pkg/brc"
 	"github.com/syndtr/goleveldb/leveldb"
+	levelstorage "github.com/syndtr/goleveldb/leveldb/storage"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -56,8 +57,25 @@ type Directory struct {
 	shipLookupHook func()
 }
 
+// DirectoryOpener supplies a caller-owned backing store for the overlay database.
+type DirectoryOpener func(string) (levelstorage.Storage, error)
+
 // NewDirectory opens or creates an overlay directory.
-func NewDirectory(path string) (*Directory, error) {
+func NewDirectory(path string, open ...DirectoryOpener) (*Directory, error) {
+	if len(open) > 0 {
+		if len(open) != 1 || open[0] == nil {
+			return nil, fmt.Errorf("open overlay directory: expected one backing store")
+		}
+		backing, err := open[0](path)
+		if err != nil {
+			return nil, fmt.Errorf("open overlay directory: %w", err)
+		}
+		db, err := leveldb.Open(backing, nil)
+		if err != nil {
+			return nil, fmt.Errorf("open overlay directory: %w", err)
+		}
+		return &Directory{db: db, ttl: DefaultSHIPTTL}, nil
+	}
 	return NewDirectoryWithTTL(path, DefaultSHIPTTL)
 }
 

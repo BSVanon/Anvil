@@ -30,7 +30,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-func (rt *nodeRuntime) wireOverlay() {
+func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 	cfg, logger, migrationStarted, headerStore, broadcaster := rt.cfg, rt.logger, rt.migrationStarted, rt.headerStore, rt.broadcaster
 
 	// Anvil's overlay subsystem. The legacy in-process engine (legacy
@@ -65,7 +65,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			fatalf("inspect overlay directory: %v", overlayStatErr)
 		}
 		var err error
-		overlayDir, err = anviloverlay.NewDirectory(ovDir)
+		overlayDir, err = anviloverlay.NewDirectory(ovDir, open...)
 		if err != nil {
 			fatalf("overlay directory: %v", err)
 		}
