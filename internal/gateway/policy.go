@@ -57,17 +57,28 @@ func (p *Policy) AllowedWithPin(ctx context.Context, host string) (origin string
 	return origin, pin, ok
 }
 
+// AllowedEntry returns the sites-file entry whose policy owns the host.
+func (p *Policy) AllowedEntry(ctx context.Context, host string) (sitesfile.Entry, bool) {
+	_, _, entry, ok := p.allowedSite(ctx, host)
+	return entry, ok
+}
+
 // AllowedWithLimits returns the exact site's effective scope limits. A domain
 // entry owns its override even though DNS supplies the origin it resolves to.
 func (p *Policy) AllowedWithLimits(ctx context.Context, host string, base ScopeLimits) (origin string, pin sitesfile.Pin, limits ScopeLimits, ok bool) {
+	origin, pin, limits, _, ok = p.allowedSiteWithLimits(ctx, host, base)
+	return origin, pin, limits, ok
+}
+
+func (p *Policy) allowedSiteWithLimits(ctx context.Context, host string, base ScopeLimits) (string, sitesfile.Pin, ScopeLimits, sitesfile.Entry, bool) {
 	origin, pin, entry, ok := p.allowedSite(ctx, host)
 	if !ok {
-		return "", sitesfile.Pin{}, ScopeLimits{}, false
+		return "", sitesfile.Pin{}, ScopeLimits{}, sitesfile.Entry{}, false
 	}
 	p.limitsMu.RLock()
 	override := p.limits[siteLimitKey(entry)]
 	p.limitsMu.RUnlock()
-	return origin, pin, override.effective(normalizeScopeLimits(base)), true
+	return origin, pin, override.effective(normalizeScopeLimits(base)), entry, true
 }
 
 func (p *Policy) allowedSite(ctx context.Context, host string) (origin string, pin sitesfile.Pin, entry sitesfile.Entry, ok bool) {

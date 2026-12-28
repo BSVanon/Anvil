@@ -10,6 +10,10 @@
 // ScopeIndex (scope_index.go), the same content scope a site is served by,
 // for its API's /content routes.
 //
+// One daemon owns each data directory. cmd/anvil's lockAdvertDataDir takes
+// the exclusive nodepost.LockDataDir lock for identity-enabled daemons.
+// Enforcement without an identity is UNCERTAIN.
+//
 // The package separates version tracking, policy, and routing:
 //
 //   - Versions (versions.go) — BRC-159 tip tracking constructs its

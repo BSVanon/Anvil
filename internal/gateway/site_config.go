@@ -64,6 +64,8 @@ func (c *EffectiveSiteConfig) addIssue(code string) {
 type siteConfigParser struct {
 	decoder   *json.Decoder
 	tokens    int
+	maxTokens int
+	maxDepth  int
 	issue     string
 	duplicate bool
 }
@@ -72,10 +74,14 @@ func parseSiteConfig(raw []byte) (map[string]any, string) {
 	if len(raw) > siteConfigMaxBytes {
 		return nil, "too_large"
 	}
+	return parseStrictJSONObject(raw, siteConfigMaxDepth, siteConfigMaxTokens)
+}
+
+func parseStrictJSONObject(raw []byte, maxDepth, maxTokens int) (map[string]any, string) {
 	if !utf8.Valid(raw) || bytes.HasPrefix(raw, []byte("\xef\xbb\xbf")) || !validSiteConfigSurrogates(raw) {
 		return nil, "invalid_json"
 	}
-	p := siteConfigParser{decoder: json.NewDecoder(bytes.NewReader(raw))}
+	p := siteConfigParser{decoder: json.NewDecoder(bytes.NewReader(raw)), maxDepth: maxDepth, maxTokens: maxTokens}
 	p.decoder.UseNumber()
 	if p.nextToken() != json.Delim('{') {
 		return nil, "invalid_json"
@@ -131,7 +137,7 @@ func validSiteConfigSurrogates(raw []byte) bool {
 
 func (p *siteConfigParser) nextToken() json.Token {
 	p.tokens++
-	if p.tokens <= siteConfigMaxTokens {
+	if p.tokens <= p.maxTokens {
 		if token, err := p.decoder.Token(); err == nil {
 			return token
 		}
@@ -144,7 +150,7 @@ func (p *siteConfigParser) value(depth int) any {
 	token := p.nextToken()
 	switch token {
 	case json.Delim('{'), json.Delim('['):
-		if depth > siteConfigMaxDepth {
+		if depth > p.maxDepth {
 			p.issue = "invalid_json"
 			return nil
 		}

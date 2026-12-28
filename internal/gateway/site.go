@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,14 +45,16 @@ type SiteHandlerConfig struct {
 	ScopeRetryTTL    time.Duration
 	ScopeLimits      ScopeLimits
 	RootExpander     RootExpander
+
+	SiteConfig          bool
+	SiteConfigInventory *Inventory
+	SiteConfigEnabled   []string
 }
 
-// SiteHandler serves a publisher's own domain: "/" (the
-// latest version) and "/content/<txid>_<vout>" (an exact, immutable
-// outpoint), subject to Policy and the content scope, with per-client rate
-// limiting and no per-request logging except a fetch-failed txid. It returns
-// a plain 404 for any Host that Policy
-// refuses — Router delegates every non-API-host request here unconditionally.
+// SiteHandler serves the latest version, site map paths (with site config when
+// enabled), and "/content/<txid>_<vout>" on a publisher's domain. It enforces
+// Policy, content scope and per-client rate limits, and returns a plain 404
+// for a host that Policy refuses.
 type SiteHandler struct {
 	policy     *Policy
 	content    contentFetcher
@@ -66,6 +69,10 @@ type SiteHandler struct {
 	trustHops  int
 	limits     ScopeLimits
 	siteMaps   *siteMapCache
+
+	siteConfigs         *siteConfigCache
+	siteConfigInventory *Inventory
+	siteConfigEnabled   []string
 }
 
 // NewSiteHandler builds a SiteHandler from cfg.
@@ -108,6 +115,11 @@ func NewSiteHandler(cfg SiteHandlerConfig) *SiteHandler {
 		limits:     scope.limits,
 		siteMaps:   newSiteMapCache(cfg.Content),
 	}
+	if cfg.SiteConfig {
+		sh.siteConfigs = newSiteConfigCache(cfg.Content)
+		sh.siteConfigInventory = cfg.SiteConfigInventory
+		sh.siteConfigEnabled = slices.Clone(cfg.SiteConfigEnabled)
+	}
 	sh.setVersionHistory(versions)
 	return sh
 }
@@ -125,7 +137,7 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	sh.counters.Requests.Add(1)
 
 	host := normalizeHost(r.Host)
-	origin, pin, limits, ok := sh.policy.AllowedWithLimits(r.Context(), host, sh.limits)
+	origin, pin, limits, entry, ok := sh.policy.allowedSiteWithLimits(r.Context(), host, sh.limits)
 	if !ok {
 		sh.counters.NotFound.Add(1)
 		http.NotFound(w, r)
@@ -152,12 +164,12 @@ func (sh *SiteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	case r.URL.Path == "/":
 		setSiteCORS(w.Header(), false)
-		sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
+		sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), entry)
 	case strings.HasPrefix(r.URL.Path, "/content/"):
 		setSiteCORS(w.Header(), false)
 		sh.serveContentPath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), limits)
 	default:
-		sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin))
+		sh.serveSitePath(w, r, origin, NewPinnedVersions(sh.versions, origin, pin), entry)
 	}
 }
 

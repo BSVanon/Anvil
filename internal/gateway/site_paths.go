@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 const siteMapHeader = "X-Site-Map"
@@ -36,7 +37,7 @@ func (sh *SiteHandler) decorateSiteMapResponse(w http.ResponseWriter, r *http.Re
 	}
 }
 
-func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, origin string, versions Versions) {
+func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, origin string, versions Versions, entry sitesfile.Entry) {
 	latest, err := versions.Latest(origin)
 	if err != nil {
 		if errors.Is(err, ErrPinnedUnavailable) {
@@ -83,12 +84,44 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 		http.Error(w, "invalid site map", http.StatusBadGateway)
 		return
 	}
-	sh.routeSiteMap(w, r, result, siteMapRoute{
+	route := siteMapRoute{
 		path:         strings.TrimPrefix(r.URL.Path, "/"),
 		basePath:     "/",
 		origin:       origin,
 		cacheControl: fmt.Sprintf("public, max-age=%d", int(sh.rootMaxAge.Seconds())),
-	})
+	}
+	config, err := sh.loadSiteConfig(r.Context(), latest, result.byPath, entry)
+	if err != nil {
+		if errors.Is(err, siteConfigFetchError) {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, siteConfigFetchMessage, http.StatusBadGateway)
+		}
+		return
+	}
+	if config.Applied {
+		route.config = &config
+		headers := config.HeadersFor(r.TLS != nil)
+		route.prepare = func(header http.Header) {
+			for _, value := range headers {
+				header.Set(value.Name, value.Value)
+			}
+		}
+	}
+	sh.routeSiteMap(w, r, result, route)
+}
+
+// loadSiteConfig evaluates configs for eligible sites. Existing sites without
+// enablement get a diagnostic from the map alone.
+func (sh *SiteHandler) loadSiteConfig(ctx context.Context, mapOutpoint string, byPath map[string]string, entry sitesfile.Entry) (EffectiveSiteConfig, error) {
+	if sh.siteConfigs == nil || byPath[siteConfigMapKey] == "" {
+		return EffectiveSiteConfig{}, nil
+	}
+	if !sh.siteConfigInventory.Applies(entry, sh.siteConfigEnabled) {
+		config := EffectiveSiteConfig{Listed: true}
+		config.addIssue("existing_not_enabled")
+		return config, nil
+	}
+	return sh.siteConfigs.load(ctx, mapOutpoint, byPath)
 }
 
 func (sh *SiteHandler) serveNonMapRoot(w http.ResponseWriter, r *http.Request, origin, outpoint string, loaded siteMapResult) {
@@ -127,6 +160,7 @@ type siteMapRoute struct {
 	cacheControl string
 	gate         func(http.ResponseWriter, string) (string, bool)
 	prepare      func(http.Header)
+	config       *EffectiveSiteConfig
 	refuseFetch  func(http.ResponseWriter) bool
 	apiErrors    bool
 }
@@ -163,6 +197,12 @@ func (sh *SiteHandler) serveMapPathOr404(w http.ResponseWriter, r *http.Request,
 	if outpoint, ok := siteMap.byPath[key]; ok {
 		sh.serveMapEntry(w, r, outpoint, http.StatusOK, route)
 		return
+	}
+	if route.config != nil {
+		if file, ok := route.config.MatchFallback(r.URL.Path); ok {
+			sh.serveMapEntry(w, r, siteMap.byPath[file], http.StatusOK, route)
+			return
+		}
 	}
 	sh.counters.NotFound.Add(1)
 	if outpoint, ok := siteMap.byPath["404.html"]; ok {
