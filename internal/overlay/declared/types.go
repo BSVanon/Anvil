@@ -6,6 +6,7 @@ import "encoding/json"
 type Declaration struct {
 	AnvilTopic    int         `json:"anvil_topic"`
 	MemberMatch   MemberMatch `json:"member_match,omitempty"`
+	Mode          Mode        `json:"mode,omitempty"`
 	Manager       string      `json:"manager"`
 	Service       string      `json:"service"`
 	Version       string      `json:"version"`

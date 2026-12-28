@@ -98,8 +98,11 @@ func baseDoctorInputs(cfg *config.Config) doctor.Inputs {
 func doctorConfigResults(cfg *config.Config) []doctor.Result {
 	results := []doctor.Result{doctorOHTTPKeyResult(cfg)}
 	state := operations.List(filepath.Join(cfg.Node.DataDir, "topics"), v3engine.ReservedTopicNames())
-	if len(state.Refused) == 0 {
+	if len(state.Loaded) == 0 && len(state.Refused) == 0 {
 		return append(results, doctor.Result{ID: "config.declared_topic", Status: doctor.StatusOK, Summary: "declared topics are valid"})
+	}
+	for _, item := range state.Loaded {
+		results = append(results, doctorDeclaredTopicResult(item))
 	}
 	for _, refused := range state.Refused {
 		results = append(results, doctor.Result{

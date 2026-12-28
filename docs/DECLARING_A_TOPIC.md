@@ -30,7 +30,9 @@ The operator API has the same surface. `PUT /admin/topics/{manager}` takes the
 raw JSON declaration, validates it before writing it, and returns
 `fingerprint` and `restart_required`. `DELETE /admin/topics/{manager}` removes
 the file and returns `restart_required`. `GET /admin/topics` reports the active
-set, the on-disk set, boot refusals, and whether they differ.
+set, the on-disk set, boot refusals, and whether they differ. The admin
+listing, `anvil topic list`, and doctor show the author-set `mode` when present
+and `ship_advertisable` for the manager.
 
 A validation refusal is HTTP 400 or a non-zero CLI exit. `code` is stable.
 `message` is fixed text for the refusal category. The check operation preserves
@@ -125,7 +127,8 @@ are strict: a listed member is the complete set of accepted members.
 |---|---|---|---|
 | top-level `anvil_topic` | integer | required; `1` | Declaration-language version. |
 | `member_match` | `exact` or `case_fold` | optional; `exact` | JSON member matching for query members, typed records and paths. |
-| `manager`, `service` | string | required | BRC-87 `tm_` / `ls_` names, 50 bytes or fewer. |
+| `manager`, `service` | string | required | BRC-87 `tm_` / `ls_` names with lowercase letters, digits and single separating underscores. Anvil limits both to 235 bytes to fit the declaration's atomic-write filename. |
+| `mode` | `strict` or `federated` | optional | The author's term from BRC-183, Using the Terms. Anvil defines the JSON member and leaves conformance to the author. Other values, including an empty string and `null`, are refused with `bad_mode`. |
 | `version`, `documentation` | string | required | Non-empty; documentation is at most 16 KiB. |
 | `metadata` | object | required | `name` and `shortDescription` are required strings of at most 256 bytes. Optional `version` is a non-empty string; optional `iconURL` and `informationURL` are absolute HTTPS URLs of at most 2,048 bytes. URLs are never fetched. |
 | `admission` | object | required | Has `scan`, `rules`, and `spent_inputs`; `admit_on` and `max_tx_beef_bytes` are optional. |
@@ -134,6 +137,16 @@ are strict: a listed member is the complete set of accepted members.
 | `admission.max_tx_beef_bytes` | integer 1,024–67,108,864 | optional; no cap | Refuse a matching transaction when the stored V2 BEEF bytes charged to the topic exceed this value. Equality is admitted. |
 | `admission.spent_inputs` | `remove` or `retain` | required | Whether an admitted spent input removes or retains its record. |
 | `admission.rules` | array | required; 1–8 | Rules are tried in order. A rule name is `[a-z0-9_]{1,32}` and is unique. |
+
+SHIP and SLAP admission in `go-overlay-discovery-services` v0.3.4
+(`pkg/shared/admittance.go`, `pkg/utils/validation.go`) accepts names of at
+most 50 bytes with lowercase letters and single separating underscores after
+the prefix. Anvil skips ads outside that grammar and refuses those names in
+`overlay.publish_topics`. A topic with such a manager name syncs only in
+`[overlay] named_peers` mode, where Anvil pulls each hosted topic from each
+named peer. In SHIP discovery and mesh scope the node finds peers through
+SHIP records. No SHIP records can exist for this name, so the node gets no
+sync peers for it and serves only outputs submitted directly to it.
 
 Admission runs in this order after rule evaluation finds at least one match:
 `single_match`, `max_tx_beef_bytes`, the node's existing declared-topic quota,
@@ -291,6 +304,15 @@ hosting and advertisement after restart, but keeps its stored outputs. Use
 topic's data; if prune is interrupted, run it again before adding that topic.
 
 Each accepted file has a lowercase SHA-256 fingerprint of its exact bytes.
+Adding or changing `mode` changes that fingerprint. At the next boot the
+node opens a new index generation. If stored outputs need to be indexed
+there, the node reports `reindex_suggested`. Stop the daemon and run
+`sudo anvil topic reindex MANAGER` to rebuild the index from stored outputs.
+Version 3.10.x refuses a declaration containing `mode` as an unknown member
+and names outside its grammar with `bad_name`. Wait until all nodes hosting
+the topic run v3.11.0 before adding `mode` or using the expanded name grammar.
+Remove `mode` before downgrading.
+
 Operators can compare it with `sudo anvil topic list --json` or `GET /admin/topics`
 before an application relies on a rule. Editing a declaration in place can make
 nodes with the same manager apply different admission and lookup rules. Give a

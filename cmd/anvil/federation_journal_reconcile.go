@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
@@ -39,7 +40,7 @@ func syncJournalAdvertisements(ctx context.Context, eng *engine.Engine, actions 
 		return err
 	}
 	retention := advertRetentionFor(eng.Advertiser)
-	policy := retention.snapshot()
+	policy := sync.OnceValue(retention.snapshot)
 	plan := publicationPlan{
 		ship: slices.Sorted(maps.Keys(eng.ListTopicManagers())),
 		slap: slices.Sorted(maps.Keys(eng.ListLookupServiceProviders())),
@@ -64,7 +65,7 @@ func syncJournalAdvertisements(ctx context.Context, eng *engine.Engine, actions 
 			wanted = plan.slap
 		}
 		for _, name := range wanted {
-			if !covered[name] && !present[name] && !policy.removed(protocol, name) {
+			if mintAdvertisableName(eng.Advertiser, protocol, name) && !covered[name] && !present[name] && !policy().removed(protocol, name) {
 				mint = append(mint, &advertiser.AdvertisementData{Protocol: protocol, TopicOrServiceName: name})
 			}
 		}
@@ -72,6 +73,9 @@ func syncJournalAdvertisements(ctx context.Context, eng *engine.Engine, actions 
 	var mintErr, withdrawErr error
 	if len(mint) != 0 {
 		_, mintErr = eng.Advertiser.CreateAdvertisements(mint)
+		if errors.Is(mintErr, errAdvertNotAdvertisable) {
+			mintErr = nil
+		}
 	}
 	if len(withdraw) != 0 {
 		_, withdrawErr = eng.Advertiser.RevokeAdvertisements(withdraw)

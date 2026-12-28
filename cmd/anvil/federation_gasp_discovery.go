@@ -9,6 +9,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
+	"github.com/BSVanon/Anvil/internal/overlay/publication"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -37,6 +38,9 @@ func withGASPDiscoveryPolicy(ctx context.Context, policy gaspDiscoveryPolicy) co
 // discoverSHIPSyncPeers reads local SHIP records in mesh scope. In ship scope
 // it queries ls_ship as in overlay-services Engine.ts:838-866 (480d77ad).
 func discoverSHIPSyncPeers(ctx context.Context, eng *engine.Engine, topic string) ([]string, error) {
+	if !publication.AdvertisableName(overlay.ProtocolSHIP, topic) {
+		return nil, nil
+	}
 	policy, configured := ctx.Value(gaspDiscoveryPolicyKey{}).(gaspDiscoveryPolicy)
 	if configured && policy.scope != config.GASPPeersSHIP {
 		return discoverMeshSHIPSyncPeers(ctx, eng.HostingURL, topic, policy)

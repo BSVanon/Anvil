@@ -9,22 +9,30 @@ import (
 )
 
 var (
-	managerNameRE = regexp.MustCompile(`^tm_[a-z]+(?:_[a-z]+)*$`)
-	serviceNameRE = regexp.MustCompile(`^ls_[a-z]+(?:_[a-z]+)*$`)
+	managerNameRE = regexp.MustCompile(`^tm_[a-z0-9]+(?:_[a-z0-9]+)*$`)
+	serviceNameRE = regexp.MustCompile(`^ls_[a-z0-9]+(?:_[a-z0-9]+)*$`)
 	ruleNameRE    = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 	captureNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,31}$`)
 )
 
+// Leave 20 bytes of Linux NAME_MAX for the atomic writer's .json.<digits>.tmp suffix.
+const maxDeclarationNameBytes = 235
+
+// NameExceedsFileLimit reports whether name is too long for a declaration filename.
+func NameExceedsFileLimit(name string) bool {
+	return len(name) > maxDeclarationNameBytes
+}
+
 // IsManagerName reports whether name follows the declaration grammar's
 // manager-name rule, including its byte limit.
 func IsManagerName(name string) bool {
-	return managerNameRE.MatchString(name) && len(name) <= 50
+	return !NameExceedsFileLimit(name) && managerNameRE.MatchString(name)
 }
 
 // IsServiceName reports whether name follows the declaration grammar's
 // lookup-service-name rule, including its byte limit.
 func IsServiceName(name string) bool {
-	return serviceNameRE.MatchString(name) && len(name) <= 50
+	return !NameExceedsFileLimit(name) && serviceNameRE.MatchString(name)
 }
 
 type lengthRange struct {
@@ -56,10 +64,10 @@ func validateDeclaration(ctx validationContext, d *Declaration) error {
 		return ctx.at("member_match").fail(CodeInvalid, "member_match must be exact or case_fold")
 	}
 	if !IsManagerName(d.Manager) {
-		return ctx.at("manager").fail(CodeBadName, "manager value does not follow BRC-87")
+		return ctx.at("manager").wrap(InvalidNameError())
 	}
-	if !serviceNameRE.MatchString(d.Service) || len(d.Service) > 50 {
-		return ctx.at("service").fail(CodeBadName, "service value does not follow BRC-87")
+	if !IsServiceName(d.Service) {
+		return ctx.at("service").wrap(InvalidNameError())
 	}
 	if d.Version == "" || len(d.Version) > maxMetadataString {
 		return ctx.at("version").fail(CodeInvalid, "version must be 1..value bytes")

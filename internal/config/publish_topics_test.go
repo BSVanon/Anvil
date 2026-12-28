@@ -34,6 +34,39 @@ func TestPublishTopicsValidation(t *testing.T) {
 	}
 }
 
+func TestPublishTopicsRejectsNamesOutsideDiscoveryGrammar(t *testing.T) {
+	for _, tc := range []struct {
+		name, errorText string
+	}{
+		{"tm_example", ""},
+		{"ls_example", ""},
+		{"tm_x1", "valid for BRC-87 but outside the canonical discovery grammar, so it cannot be advertised"},
+		{"tm_1abc", "outside the canonical discovery grammar"},
+		{"tm_color_" + strings.Repeat("ab", 32) + "_0", "outside the canonical discovery grammar"},
+		{"ls_color_" + strings.Repeat("ab", 32) + "_0", "outside the canonical discovery grammar"},
+		{"tm_" + strings.Repeat("a", 232), "outside the canonical discovery grammar"},
+		{"ls_" + strings.Repeat("a", 232), "outside the canonical discovery grammar"},
+		{"tm_a__b", "not a valid tm_* or ls_* name"},
+		{"tm_a_", "not a valid tm_* or ls_* name"},
+		{"tm_", "not a valid tm_* or ls_* name"},
+		{"TM_a", "not a valid tm_* or ls_* name"},
+		{"tm_a-b", "not a valid tm_* or ls_* name"},
+		{"tm_" + strings.Repeat("a", 233), "bad_name: name must follow BRC-87 and fit the 235-byte declaration file-name limit"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf("[node]\npublic_url = \"https://node.example\"\n[overlay]\npublish_topics = [%q]\n", tc.name)
+			_, err := Parse([]byte(raw))
+			if tc.errorText == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.errorText) {
+				t.Fatalf("Parse = %v, want %q", err, tc.errorText)
+			}
+		})
+	}
+}
+
 func TestLoadBytesWarnsWhenPublicationDeliveryIsOld(t *testing.T) {
 	dir := t.TempDir()
 	firstSeen := time.Now().Add(-2 * time.Hour)

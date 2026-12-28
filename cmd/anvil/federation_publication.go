@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -126,9 +127,7 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 	if len(gates) > 0 {
 		gate = gates[0]
 	}
-	// One cycle: the mint gate judges it once, so SHIP and SLAP both go ahead.
-	gate.mintGate().StartCycle()
-	defer gate.mintGate().EndCycle()
+	cycleStarted := false
 	transactions := make([]chosenPublicationTransaction, 0, 4)
 	var buildErrors []error
 	for _, protocol := range []overlay.Protocol{overlay.ProtocolSHIP, overlay.ProtocolSLAP} {
@@ -137,12 +136,19 @@ func chosenAdvertisementTransactions(adv advertiser.Advertiser, plan publication
 			buildErrors = append(buildErrors, err)
 			continue
 		}
-		if len(toCreate) > 0 && !federationAdvertiserURLInvalid(adv) && !gate.blocked() {
+		canCreate := len(toCreate) > 0 && !federationAdvertiserURLInvalid(adv)
+		if canCreate && !cycleStarted {
+			// Both protocols share the first mint gate decision in this cycle.
+			gate.mintGate().StartCycle()
+			defer gate.mintGate().EndCycle()
+			cycleStarted = true
+		}
+		if canCreate && !gate.blocked() {
 			tagged, err := adv.CreateAdvertisements(toCreate)
 			if errors.Is(err, federation.ErrHostingURLNotAdvertisable) {
 				continue
-			} else if errors.Is(err, errAdvertRemoved) {
-				// A removal after selection cancels these mints.
+			} else if errors.Is(err, errAdvertRemoved) || errors.Is(err, errAdvertNotAdvertisable) {
+				// No selected advertisements remain eligible for minting.
 			} else if err != nil {
 				buildErrors = append(buildErrors, fmt.Errorf("create %s advertisements: %w", protocol, err))
 			} else {
@@ -175,7 +181,7 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 		return nil, nil, fmt.Errorf("find %s advertisements: %w", protocol, err)
 	}
 	retention := advertRetentionFor(adv)
-	s := retention.snapshot()
+	retentionPolicy := sync.OnceValue(retention.snapshot)
 	covered, err := coveredAdverts(automaticAdvertActions(adv))
 	if err != nil {
 		return nil, nil, err
@@ -183,7 +189,7 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 	present := make(map[string]struct{}, len(current))
 	toRevoke := make([]*advertiser.Advertisement, 0, len(current))
 	for _, ad := range current {
-		if plan.wants(protocol, ad.TopicOrService) && !s.removed(protocol, ad.TopicOrService) {
+		if plan.wants(protocol, ad.TopicOrService) && !retentionPolicy().removed(protocol, ad.TopicOrService) {
 			present[ad.TopicOrService] = struct{}{}
 		} else if !covered[ad.TopicOrService] {
 			toRevoke = append(toRevoke, ad)
@@ -208,7 +214,7 @@ func chosenAdvertisementChanges(adv advertiser.Advertiser, protocol overlay.Prot
 	}
 	toCreate := make([]*advertiser.AdvertisementData, 0, len(wanted))
 	for _, name := range wanted {
-		if _, exists := present[name]; !exists && !covered[name] && !s.removed(protocol, name) {
+		if _, exists := present[name]; mintAdvertisableName(adv, protocol, name) && !exists && !covered[name] && !retentionPolicy().removed(protocol, name) {
 			toCreate = append(toCreate, &advertiser.AdvertisementData{Protocol: protocol, TopicOrServiceName: name})
 		}
 	}

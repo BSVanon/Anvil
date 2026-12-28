@@ -2,11 +2,38 @@ package declared
 
 import (
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared/differential"
 )
+
+func TestDeclarationNamesAndModeDocParity(t *testing.T) {
+	nameLimit := regexp.MustCompile(`(?:^| )235 bytes\b`)
+	for _, doc := range []struct{ path, discovery string }{
+		{"doc_names.go", ""},
+		{"../../../docs/DECLARING_A_TOPIC.md", "A topic with such a manager name syncs only in `[overlay] named_peers` mode, where Anvil pulls each hosted topic from each named peer."},
+		{"../../../docs/API_REFERENCE.md", "A topic with a manager name outside the canonical SHIP/SLAP discovery grammar syncs only in `[overlay] named_peers` mode, which pulls each hosted topic from each named peer."},
+	} {
+		raw, err := os.ReadFile(doc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, term := range []string{"strict", "federated", "BRC-183"} {
+			if !strings.Contains(string(raw), term) {
+				t.Errorf("%s omits %q", doc.path, term)
+			}
+		}
+		text := strings.Join(strings.Fields(string(raw)), " ")
+		if !nameLimit.MatchString(text) {
+			t.Errorf("%s omits the 235-byte name limit", doc.path)
+		}
+		if doc.discovery != "" && (!strings.Contains(text, doc.discovery) || !strings.Contains(text, "the node gets no sync peers for it")) {
+			t.Errorf("%s omits the named-peers-only discovery rule", doc.path)
+		}
+	}
+}
 
 // docPlainText returns doc.go's package comment with the comment markers
 // removed and every run of whitespace folded to one space, so a sentence can

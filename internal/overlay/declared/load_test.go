@@ -65,7 +65,7 @@ func TestLoadDirNameRefusals(t *testing.T) {
 	}{
 		{"reserved", "reserved_name.json", "tm_test_reserved.json", []string{"tm_test_reserved"}, CodeReservedName},
 		{"reserved_service", "reserved_name.json", "tm_test_reserved.json", []string{"ls_test_reserved"}, CodeReservedName},
-		{"bad_name", "bad_name.json", "tm_test_1.json", nil, CodeBadName},
+		{"bad_name", "bad_name.json", "tm_test__bad.json", nil, CodeBadName},
 		{"mismatch", "name_mismatch.json", "tm_test_other.json", nil, CodeNameMismatch},
 	}
 	for _, test := range tests {

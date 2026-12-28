@@ -39,7 +39,7 @@ func cmdTopic(args []string) {
 			return
 		}
 		for _, item := range state.Loaded {
-			fmt.Printf("%s %s %s%s\n", item.Manager, item.Fingerprint, item.File, topicStorageSuffix(storage, item.Manager))
+			fmt.Printf("%s %s %s%s%s\n", item.Manager, item.Fingerprint, item.File, topicDeclarationSuffix(item), topicStorageSuffix(storage, item.Manager))
 		}
 		for _, item := range state.Refused {
 			fmt.Printf("refused %s %s %s: %s\n", item.File, item.Code, item.Fingerprint, formatTopicLocation(item.Message, item.Location))
@@ -85,6 +85,14 @@ func cmdTopic(args []string) {
 	default:
 		printTopicUsage()
 	}
+}
+
+func topicDeclarationSuffix(item operations.Entry) string {
+	suffix := fmt.Sprintf(" ship_advertisable=%t", item.ShipAdvertisable)
+	if item.Mode != "" {
+		suffix += " mode=" + string(item.Mode)
+	}
+	return suffix
 }
 
 func formatTopicRefusal(err error) string {

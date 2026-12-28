@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"sync"
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
@@ -72,10 +73,7 @@ func limitChosenAdvertiser(adv *federation.Advertiser, state *goodneighbour.Stat
 	if len(mint) > 0 {
 		gate = mint[0]
 	}
-	if state == nil && gate == nil {
-		return adv
-	}
-	limited := limitedAdvertiser{Advertiser: adv, mint: gate}
+	limited := limitedAdvertiser{Advertiser: adv, mint: gate, warnedNames: new(sync.Map)}
 	if state != nil {
 		limited.tripped = state.AdvertLimitTripped
 		limited.reserve, limited.commit, limited.rollback = state.ReserveAdverts, state.CommitAdverts, state.RollbackAdverts

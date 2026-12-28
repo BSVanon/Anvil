@@ -18,6 +18,9 @@ import (
 )
 
 func runTopicOffline(command, manager string, cfg *config.Config, topicsDir string) error {
+	if declared.NameExceedsFileLimit(manager) {
+		return declared.InvalidNameError()
+	}
 	if !operations.IsManagerName(manager) {
 		return errors.New("manager name is invalid")
 	}

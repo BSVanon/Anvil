@@ -154,7 +154,9 @@ func (rt *nodeRuntime) wireOverlay() {
 				declaredLoaded, declaredServices = loaded, services
 				declaredBoot.Loaded = make([]operations.Entry, 0, len(loaded))
 				for _, item := range loaded {
-					declaredBoot.Loaded = append(declaredBoot.Loaded, operations.Entry{File: item.File, Manager: item.Decl.Manager, Service: item.Decl.Service, Fingerprint: item.Fingerprint, ReindexSuggested: suggested[item.Decl.Manager]})
+					entry := operations.EntryFromLoaded(item)
+					entry.ReindexSuggested = suggested[entry.Manager]
+					declaredBoot.Loaded = append(declaredBoot.Loaded, entry)
 				}
 				declaredBoot.Refused = make([]operations.Refusal, 0, len(refused))
 				for _, item := range refused {
@@ -190,6 +192,7 @@ func (rt *nodeRuntime) wireOverlay() {
 			return v3engine.DeclaredTopicQuotasWithRefusals(anvilStore, managers, cfg.Overlay.TopicMaxBytes, services)
 		})
 		v3Handlers = v3engine.NewHandlers(v3Eng)
+		v3Handlers.SetDeclaredModes(declaredLoaded)
 		v3Handlers.Logger = logger
 		gaspInterval := cfg.Overlay.GASPSyncIntervalSecs
 		if gaspInterval <= 0 {

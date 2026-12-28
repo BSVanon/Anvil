@@ -16,14 +16,11 @@
 //	  "lookup":{}
 //	}
 //
-// All shown top-level members are required. anvil_topic is exactly 1. Documentation is 1..16384
+// Except for member_match, the shown top-level members are required. See doc_names.go for names
+// and the optional mode member. anvil_topic is exactly 1. Documentation is 1..16384
 // bytes. Metadata name and shortDescription are required; optional version is nonempty; each is at
 // most 256 bytes. Optional iconURL and informationURL are absolute HTTPS URLs of at most 2048
 // bytes. They are inert strings and are never fetched.
-//
-// Manager and service follow BRC-87: tm_ or ls_, then lowercase-letter words separated by one
-// underscore, no digit, trailing underscore, or doubled underscore, and at most 50 bytes total. A
-// declaration has no path, contact host, key, or storage-prefix capability.
 //
 // # Admission and scripts
 //

@@ -186,7 +186,7 @@ func (r *advertRetention) protects(protocol overlay.Protocol, name string, s adv
 // SHIP/SLAP lookup services or the provenance output finder.
 func (a limitedAdvertiser) FindAllAdvertisements(protocol overlay.Protocol) ([]*advertiser.Advertisement, error) {
 	current, err := a.Advertiser.FindAllAdvertisements(protocol)
-	if err != nil || a.retention == nil {
+	if err != nil || a.retention == nil || len(current) == 0 {
 		return current, err
 	}
 	s := a.retention.snapshot()

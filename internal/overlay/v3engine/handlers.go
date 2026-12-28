@@ -36,6 +36,7 @@ type Handlers struct {
 	Logger       *slog.Logger
 
 	missingNodeSizeWarning sync.Once
+	declaredModes          listingModes
 
 	// Guard bounds the heap, verification CPU and connection time the
 	// routes may take. Nil uses routeguard.Default, which every overlay
@@ -275,7 +276,7 @@ func (h *Handlers) ListTopicManagers(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "GET required")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.Engine.ListTopicManagers())
+	writeJSON(w, http.StatusOK, h.declaredModes.withMetadata(h.Engine.ListTopicManagers()))
 }
 
 // ListLookupServiceProviders handles GET /listLookupServiceProviders.
@@ -284,7 +285,7 @@ func (h *Handlers) ListLookupServiceProviders(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusMethodNotAllowed, "GET required")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.Engine.ListLookupServiceProviders())
+	writeJSON(w, http.StatusOK, h.declaredModes.withMetadata(h.Engine.ListLookupServiceProviders()))
 }
 
 // Middleware is the canonical http.HandlerFunc wrapper signature used

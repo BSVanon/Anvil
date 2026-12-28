@@ -1346,6 +1346,19 @@ the trustworthy field; this route carries no such flag.
 
 ### Lookup readiness
 
+`GET /listTopicManagers` and `GET /listLookupServiceProviders` include
+`mode` in a declared entry's metadata when the booted declaration has it.
+The value is the author's `strict` or `federated` term from BRC-183, Using
+the Terms. Anvil defines the JSON member and leaves conformance to the author.
+Adding or changing `mode` changes the declaration's byte fingerprint and
+selects a new index generation on the next boot. If stored outputs need
+to be indexed there, the node reports `reindex_suggested`. The operator
+can rebuild that index from stored outputs with `anvil topic reindex`
+while the daemon is stopped.
+Version 3.10.x refuses `mode` as an unknown member and names outside its
+grammar with `bad_name`. Wait until every host runs v3.11.0 before using
+either feature. Remove `mode` before downgrading.
+
 `POST /lookup` and `POST /overlay/query` include the Anvil response header
 `X-Overlay-Gasp-Topic-Sync-Done` when the answering lookup service has a known
 topic binding. The header is `true` once every bound topic has completed a GASP
@@ -2029,6 +2042,19 @@ responses, limits, transaction-folder semantics, and CLI parity.
 `PUT /admin/topics/{manager}` refusals have `code` and `message`; a grammar
 refusal also has `location`, a bounded grammar path such as
 `admission.rules[0].captures[0].type`, never a file path or declaration value.
+`GET /admin/topics` exposes `mode` when specified and `ship_advertisable`
+for each declared manager in the active and on-disk entries.
+`ship_advertisable` describes name eligibility under the SHIP/SLAP admission
+grammar in `go-overlay-discovery-services` v0.3.4
+(`pkg/shared/admittance.go`, `pkg/utils/validation.go`). Anvil skips ads
+outside that grammar and refuses those names in `overlay.publish_topics`.
+Anvil caps declared manager and service names at 235 bytes to fit the
+declaration's atomic-write filename.
+A topic with a manager name outside the canonical SHIP/SLAP discovery grammar
+syncs only in `[overlay] named_peers` mode, which pulls each hosted topic from
+each named peer. In SHIP discovery and mesh scope the node finds peers through
+SHIP records. No SHIP records can exist for this name, so the node gets no sync
+peers for it and serves only outputs submitted directly to it.
 Public GASP listing uses the public-origin index and does not scan protected
 records.
 The `withheld_sends` counters count per-item privacy refusals only; items that a
@@ -2310,7 +2336,7 @@ unchanged.
 | `channels.stale_tip` | channels are enabled | `stale:boolean`, `age_minutes:integer` | warn when the header tip is older than channels.stale_tip_minutes, so paid channel updates are refused |
 | `channels.terminal` | channels are enabled | `count:integer` | closed channel records kept until channels.terminal_keep_blocks after their close confirmed |
 | `channels.write_uncertain` | channels are enabled | `count:integer` | warn when a channel record is unavailable until restart |
-| `config.declared_topic` | configuration is loaded | `item:string`, `code:string` | fail for each refused declaration |
+| `config.declared_topic` | configuration is loaded | `item:string`, `code:string`, `topic:string`, `mode:string`, `ship_advertisable:boolean` | one result for each loaded or refused declaration |
 | `config.deprecated_proof_scheme` | configuration is loaded | `count:integer` | warn when removed proof settings remain |
 | `config.file_secret` | a fresh authenticated root observation exists | — | root-only because it reads the node config file; fail when that file sets a secret and another account can read it |
 | `config.load` | always | — | fail when configuration cannot be loaded |

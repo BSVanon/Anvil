@@ -105,7 +105,7 @@ var manifest = []Definition{
 	check("channels", "channels.stale_tip", "channels are enabled", "warn when the header tip is older than channels.stale_tip_minutes, so paid channel updates are refused", boolField("stale"), intField("age_minutes")),
 	check("channels", "channels.terminal", "channels are enabled", "closed channel records kept until channels.terminal_keep_blocks after their close confirmed", intField("count")),
 	check("channels", "channels.write_uncertain", "channels are enabled", "warn when a channel record is unavailable until restart", intField("count")),
-	check("config", "config.declared_topic", "configuration is loaded", "fail for each refused declaration", stringField("item"), stringField("code")),
+	check("config", "config.declared_topic", "configuration is loaded", "one result for each loaded or refused declaration", stringField("item"), stringField("code"), stringField("topic"), stringField("mode"), boolField("ship_advertisable")),
 	check("config", "config.deprecated_proof_scheme", "configuration is loaded", "warn when removed proof settings remain", intField("count")),
 	rootCheck("config", "config.file_secret", "root-only because it reads the node config file; fail when that file sets a secret and another account can read it"),
 	check("config", "config.load", "always", "fail when configuration cannot be loaded"),

@@ -27,7 +27,6 @@ const (
 	refusalTooManyEntries     = "declaration directory contains too many entries"
 	refusalTooManyFiles       = "declaration directory contains more than 64 entries"
 	refusalUnsafeFile         = "declaration file cannot be read safely"
-	refusalBadName            = "file name must be a BRC-87 manager name plus .json"
 	refusalInvalid            = "declaration is invalid"
 	refusalCapExceeded        = "declaration exceeds a limit"
 	refusalUnsupportedVersion = "declaration version is not supported"
@@ -142,7 +141,7 @@ func loadDir(dir string, reserved []string, hooks loadHooks) (loaded []Loaded, r
 		if !ok {
 			refused = append(refused, Refused{
 				File: name, Fingerprint: fingerprint, Code: CodeBadName,
-				Message: refusalBadName,
+				Message: declarationNameLimitMessage(),
 			})
 			continue
 		}
@@ -215,6 +214,10 @@ func parseDeclarationForLoad(data []byte) (*Declaration, Code, string, bool) {
 
 func refusalMessage(code Code) string {
 	switch code {
+	case CodeBadName:
+		return declarationNameLimitMessage()
+	case CodeBadMode:
+		return badModeMessage
 	case CodeCapExceeded:
 		return refusalCapExceeded
 	case CodeUnsupportedVersion:
@@ -340,5 +343,5 @@ func declarationFileStem(name string) (string, bool) {
 		return "", false
 	}
 	stem := strings.TrimSuffix(name, ".json")
-	return stem, managerNameRE.MatchString(stem) && len(stem) <= 50
+	return stem, IsManagerName(stem)
 }

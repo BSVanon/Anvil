@@ -18,6 +18,9 @@ func doctorDeclaredTopicCheck(cfg *config.Config, useLiveRetention ...bool) int 
 	if cfg.Overlay.Enabled && len(useLiveRetention) == 0 {
 		issues += printDeclaredAdvertRetentionWarnings(doctor.DeclaredAdvertRetentionResults(topicsDir, state, false))
 	}
+	for _, item := range state.Loaded {
+		pass("declared topic %s%s", item.Manager, topicDeclarationSuffix(item))
+	}
 	for _, refused := range state.Refused {
 		fail("declared topic %s refused (%s): %s", refused.File, refused.Code, refused.Message)
 		issues++
@@ -36,6 +39,14 @@ func doctorDeclaredTopicCheck(cfg *config.Config, useLiveRetention ...bool) int 
 		}
 	}
 	return issues
+}
+
+func doctorDeclaredTopicResult(item operations.Entry) doctor.Result {
+	fields := map[string]any{"topic": item.Manager, "ship_advertisable": item.ShipAdvertisable}
+	if item.Mode != "" {
+		fields["mode"] = string(item.Mode)
+	}
+	return doctor.Result{ID: "config.declared_topic", Status: doctor.StatusOK, Summary: "declared topic is valid", Fields: fields}
 }
 
 func doctorDeclaredReindexSuggestions(overlayHealth map[string]interface{}) int {

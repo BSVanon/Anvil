@@ -125,7 +125,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	"doctorDeclaredReindexSuggestions":     {r("warn", "overlay.declared_reindex")},
 	"printDeclaredAdvertRetentionWarnings": {r("warn", "overlay.declared_advert_retention"), r("warn", "overlay.declared_advert_retention")},
 	"doctorDeclaredTopicCheck": {
-		r("fail", "config.declared_topic"), r("fail", "config.declared_topic"), r("warn", "config.declared_topic"),
+		r("pass", "config.declared_topic"), r("fail", "config.declared_topic"), r("fail", "config.declared_topic"), r("warn", "config.declared_topic"),
 	},
 	"doctorContentChecks": {
 		r("skip", contentIDs...), r("pass", "content.serving"), r("pass", "content.serving"), r("pass", "content.serving"),

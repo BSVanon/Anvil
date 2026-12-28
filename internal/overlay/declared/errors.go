@@ -11,6 +11,7 @@ type Code string
 
 const (
 	CodeBadName            Code = "bad_name"
+	CodeBadMode            Code = "bad_mode"
 	CodeNameMismatch       Code = "name_mismatch"
 	CodeReservedName       Code = "reserved_name"
 	CodeDuplicateName      Code = "duplicate_name"
@@ -33,6 +34,21 @@ func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message)
 
 func fail(code Code, message string) error {
 	return &Error{Code: code, Message: message}
+}
+
+func declarationNameLimitMessage() string {
+	return fmt.Sprintf("name must follow BRC-87 and fit the %d-byte declaration file-name limit", maxDeclarationNameBytes)
+}
+
+// InvalidNameError reports the declaration grammar and file-name constraint.
+func InvalidNameError() error {
+	return fail(CodeBadName, declarationNameLimitMessage())
+}
+
+const badModeMessage = "mode must be strict or federated"
+
+func badDeclarationMode() error {
+	return validationRoot().at("mode").fail(CodeBadMode, badModeMessage)
 }
 
 const maxErrorLocationBytes = 256

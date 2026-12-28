@@ -12,15 +12,27 @@ import (
 	"path/filepath"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/publication"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"golang.org/x/sys/unix"
 )
 
 type Entry struct {
-	File             string `json:"file"`
-	Manager          string `json:"manager"`
-	Service          string `json:"service"`
-	Fingerprint      string `json:"fingerprint"`
-	ReindexSuggested bool   `json:"reindex_suggested,omitempty"`
+	File             string        `json:"file"`
+	Manager          string        `json:"manager"`
+	Service          string        `json:"service"`
+	Fingerprint      string        `json:"fingerprint"`
+	Mode             declared.Mode `json:"mode,omitempty"`
+	ShipAdvertisable bool          `json:"ship_advertisable"`
+	ReindexSuggested bool          `json:"reindex_suggested,omitempty"`
+}
+
+func EntryFromLoaded(item declared.Loaded) Entry {
+	return Entry{
+		File: item.File, Manager: item.Decl.Manager, Service: item.Decl.Service,
+		Fingerprint: item.Fingerprint, Mode: item.Decl.Mode,
+		ShipAdvertisable: publication.AdvertisableName(overlay.ProtocolSHIP, item.Decl.Manager),
+	}
 }
 
 type Refusal struct {
@@ -53,7 +65,7 @@ func List(dir string, reserved []string) State {
 	state.Loaded = make([]Entry, 0, len(loaded))
 	state.Refused = make([]Refusal, 0, len(refused))
 	for _, item := range loaded {
-		state.Loaded = append(state.Loaded, Entry{File: item.File, Manager: item.Decl.Manager, Service: item.Decl.Service, Fingerprint: item.Fingerprint})
+		state.Loaded = append(state.Loaded, EntryFromLoaded(item))
 	}
 	for _, item := range refused {
 		state.Refused = append(state.Refused, Refusal{File: item.File, Fingerprint: item.Fingerprint, Code: string(item.Code), Message: item.Message, Location: item.Location})
@@ -156,6 +168,9 @@ func Add(data []byte, dir string, reserved []string) (*declared.Declaration, str
 }
 
 func Remove(manager, dir string) error {
+	if declared.NameExceedsFileLimit(manager) {
+		return refusal(declared.InvalidNameError())
+	}
 	if !IsManagerName(manager) {
 		return &RefusalError{Code: string(declared.CodeBadName), Message: "manager name is invalid"}
 	}

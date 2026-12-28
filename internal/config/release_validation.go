@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/publication"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 )
 
 // validateChangedSectionValues rejects explicit values that the release's
@@ -88,7 +90,10 @@ func validateChangedSectionValues(cfg *Config) error {
 		}
 		for _, name := range cfg.Overlay.PublishTopics {
 			if !declared.IsManagerName(name) && !declared.IsServiceName(name) {
-				return fmt.Errorf("overlay.publish_topics: %q is not a valid tm_* or ls_* name", name)
+				return fmt.Errorf("overlay.publish_topics: %q is not a valid tm_* or ls_* name: %w", name, declared.InvalidNameError())
+			}
+			if !publication.AdvertisableName(overlay.ProtocolSHIP, name) && !publication.AdvertisableName(overlay.ProtocolSLAP, name) {
+				return fmt.Errorf("overlay.publish_topics: %q is valid for BRC-87 but outside the canonical discovery grammar, so it cannot be advertised", name)
 			}
 		}
 	}
