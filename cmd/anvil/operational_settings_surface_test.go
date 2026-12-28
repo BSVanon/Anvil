@@ -23,6 +23,8 @@ type operationalSetting struct{ value, below, above string }
 // makes a newly added leaf fail until it has a surface row.
 func TestOperationalSettingsSurfaces(t *testing.T) {
 	ranges := map[string]operationalSetting{
+		siteConfigKey:               {`"off"`, `"maybe"`, `""`},
+		siteConfigSitesKey:          {`["site.example"]`, `["Site.example"]`, `["site.example","site.example"]`},
 		"gateway.ip_tls":            {`""`, `"acme"`, `"auto"`},
 		"gateway.ip_acme_directory": {`"https://ca.example/directory"`, `""`, `"http://ca.example/directory"`},
 		"gateway.ip_acme_profile":   {`"test-profile_2"`, `""`, `"ShortLived"`},

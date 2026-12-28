@@ -278,3 +278,33 @@ func TestWireGateway_EnabledStartsListeners(t *testing.T) {
 		}
 	}
 }
+
+func TestWireGatewaySiteConfigOffCreatesInventory(t *testing.T) {
+	dir := t.TempDir()
+	sites := filepath.Join(dir, "gateway-sites.conf")
+	if err := os.WriteFile(sites, []byte("domain existing.example\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Parse([]byte("[gateway]\nenabled = true\napi_host = \"api.example\"\nsite_config = \"off\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Node.DataDir = dir
+	cfg.Gateway.SitesFile = sites
+	cfg.Gateway.HTTPListen = "127.0.0.1:0"
+	cfg.Gateway.HTTPSListen = "127.0.0.1:0"
+	wireGateway(cfg, newTestAPIServer(t), slog.Default(), trackingDeps{})
+	path := filepath.Join(dir, "gateway", "site_config_inventory.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct {
+		Schema   int
+		Existing []string
+	}
+	if err := json.Unmarshal(raw, &inventory); err != nil || inventory.Schema != 1 ||
+		len(inventory.Existing) != 1 || inventory.Existing[0] != "existing.example" {
+		t.Fatalf("inventory = %s, error %v", raw, err)
+	}
+}

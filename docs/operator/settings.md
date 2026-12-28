@@ -386,6 +386,22 @@ sudo anvil config set ops.peer_silence_after=30m
 The same assignments work as `--set` on install. Both keys apply after a
 restart.
 
+## v3.11.0 gateway site config settings
+
+| Key | Default | Applies | Meaning |
+|---|---|---|---|
+| `gateway.site_config` | `"on"` | restart | Accepts `"on"` or `"off"`. With `"off"`, sites serve map entries without site config fallbacks or headers. |
+| `gateway.site_config_sites` | `[]` | restart | Explicitly enables site config for entries in the first-start inventory. Accepts up to 64 unique lower-case domains or `<64hex>_<n>` origins, in sites-file form. |
+
+After upgrading, when a publisher already has a config file for an
+existing site, set the list and restart the node. Replace `<site-entry>`
+with the existing sites-file entry and include any other existing sites
+that should keep their enablement.
+
+```sh
+anvil config set 'gateway.site_config_sites=["<site-entry>"]'
+```
+
 ## v3.11.0 site watch settings
 
 | Key | Default | Applies | Notes |

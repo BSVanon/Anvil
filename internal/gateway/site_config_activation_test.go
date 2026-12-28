@@ -2,13 +2,16 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/fsutil"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
@@ -128,6 +131,48 @@ func TestGatewaySiteConfigLegacyCollision(t *testing.T) {
 				}
 			}
 			requireSameSiteResponse(t, configRequest(gated, configTestHost, "/a/miss", ""), configRequest(legacy, configTestHost, "/a/miss", ""))
+		})
+	}
+}
+
+func TestGatewaySiteConfigInventoryFaultDefersEnablement(t *testing.T) {
+	for _, fault := range []string{"inventory_reset", "inventory_unwritten"} {
+		t.Run(fault, func(t *testing.T) {
+			f := newConfigSiteFixture()
+			entry := sitesfile.Entry{Kind: "domain", Value: configTestHost}
+			path := filepath.Join(t.TempDir(), "inventory.json")
+			var writer func(string, []byte, fsutil.WriteOptions) error
+			if fault == "inventory_reset" {
+				if err := os.WriteFile(path, []byte("{broken"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				writer = func(string, []byte, fsutil.WriteOptions) error { return errors.New("write failed") }
+			}
+			handler := func(writer func(string, []byte, fsutil.WriteOptions) error) *SiteHandler {
+				inv := LoadOrCreateInventory(path, []sitesfile.Entry{entry}, writer)
+				return f.handler(t, "domain "+entry.Value, func(cfg *SiteHandlerConfig) {
+					cfg.SiteConfigInventory = inv
+					cfg.SiteConfigEnabled = []string{entry.Value}
+				})
+			}
+			faulted := handler(writer)
+			requireSiteIssue(t, faulted.siteConfigInventory.Issues(), fault)
+			got := configRequest(faulted, entry.Value, "/claim/missing", "")
+			if got.Code != http.StatusNotFound || got.Header().Get("Referrer-Policy") != "" || f.g.calls[f.config] != 0 {
+				t.Errorf("faulted start: status %d, header %q, config fetches %d",
+					got.Code, got.Header().Get("Referrer-Policy"), f.g.calls[f.config])
+			}
+			clean := handler(nil)
+			if issues := clean.siteConfigInventory.Issues(); len(issues) != 0 {
+				t.Fatalf("clean start reported inventory issues: %+v", issues)
+			}
+			calls := f.g.calls[f.config]
+			got = configRequest(clean, entry.Value, "/claim/missing", "")
+			if got.Code != http.StatusOK || got.Header().Get("Referrer-Policy") != "no-referrer" || f.g.calls[f.config] != calls+1 {
+				t.Fatalf("clean start: status %d, header %q, new config fetches %d",
+					got.Code, got.Header().Get("Referrer-Policy"), f.g.calls[f.config]-calls)
+			}
 		})
 	}
 }

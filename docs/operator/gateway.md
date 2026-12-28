@@ -227,6 +227,30 @@ responses allow `*` cross-origin reads and expose the applicable mirror
 headers. Map targets enter the site's `/content/` scope, but path serving does
 not depend on whether a bounded scope walk was truncated.
 
+### Site config
+
+New sites reserve `_anvil/site.json` for the optional [site config file](../API_REFERENCE.md#site-maps-ordfs-compatible).
+On first start, the gateway records sites from the root sites file, operator overlay and registrations.
+Existing entries require explicit enablement through
+`gateway.site_config_sites`. This protects any ordinary file already listed
+at that key from changing the site's responses. The inventory is created
+even when `gateway.site_config = "off"`, and later edits to the sites file
+leave the inventory intact. Both settings apply after restart.
+
+The operator-only `GET /admin/sites/{entry}/scope` response includes
+`site_config` with `present`, `applied`, `reason`, the fallback count in
+`fallbacks`, header names in `headers` and diagnostic codes in `issues`.
+The reason is `off`, `existing_not_enabled`, `enabled`, `new_site` or
+`invalid`. `invalid` covers an absent or unusable configuration.
+The operator's `/admin/doctor` report shows a `gateway.site_config` warning for observed issues
+and inventory faults. Host warnings show the host, issue code and count.
+A corrupt inventory is set aside and rebuilt from the current allowlist.
+After a reset or failed write, explicit enablement takes effect on the next clean start.
+
+Wait until all gateways serving the site run v3.11.0 before relying on its
+fallbacks or headers. Earlier gateways serve `_anvil/site.json` as an
+ordinary mapped file. HSTS requires TLS at the gateway itself.
+
 ## Replacing a server without changing identity
 
 Create an encrypted identity bundle while the old server is still available:

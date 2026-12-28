@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
 // GatewayConfig configures gateway mode: serving a publisher's own domain
@@ -48,6 +50,11 @@ type GatewayConfig struct {
 	// serves (internal/gateway's Allowlist). Unset defaults, in Load, to
 	// "gateway-sites.conf" next to this node's own config file.
 	SitesFile string `toml:"sites_file"`
+
+	// SiteConfig controls whether site map config files apply after restart.
+	SiteConfig string `toml:"site_config"`
+	// SiteConfigSites explicitly enables existing sites after restart.
+	SiteConfigSites []string `toml:"site_config_sites"`
 
 	// TXTCacheTTL is how long a positive _ordfs TXT answer is cached, in
 	// seconds. 0 or unset → default 300 (5m).
@@ -189,6 +196,9 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	default:
 		return fmt.Errorf(`invalid [gateway] content_scope %q: must be "" (defaults to "site"), "site" or "any"`, cfg.Gateway.ContentScope)
 	}
+	if err := validateGatewaySiteConfig(cfg.Gateway); err != nil {
+		return err
+	}
 	if cfg.Gateway.SitesFile == "" {
 		// "the config dir" is wherever this node's own config
 		// file lives, whatever it's named — not a hardcoded path — so a
@@ -246,6 +256,24 @@ func finalizeGateway(cfg *Config, configPath string) error {
 	}
 	cfg.Gateway.APIHost = apiHost
 
+	return nil
+}
+
+func validateGatewaySiteConfig(cfg GatewayConfig) error {
+	if cfg.SiteConfig != "on" && cfg.SiteConfig != "off" {
+		return fmt.Errorf("gateway.site_config must be on or off")
+	}
+	if len(cfg.SiteConfigSites) > 64 {
+		return fmt.Errorf("gateway.site_config_sites accepts at most 64 entries")
+	}
+	seen := make(map[string]bool, len(cfg.SiteConfigSites))
+	for _, value := range cfg.SiteConfigSites {
+		entry, err := sitesfile.ParseEntry(value)
+		if err != nil || entry.Value != value || seen[value] {
+			return fmt.Errorf("gateway.site_config_sites requires unique lower-case site entries")
+		}
+		seen[value] = true
+	}
 	return nil
 }
 

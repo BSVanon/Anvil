@@ -108,6 +108,7 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 	}
 	inputs.LocalResults = append(inputs.LocalResults, localResults(ctx)...)
 	if !scoped {
+		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSiteConfigResults()...)
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorAdvertRetentionResults()...)
 		// The [ops] rows are for the operator, not for a scoped caller.
 		if inspect := s.admin.cfg.OpsDoctor; inspect != nil {

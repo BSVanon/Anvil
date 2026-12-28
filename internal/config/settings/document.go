@@ -40,13 +40,23 @@ type WatchDecodeError struct{ key string }
 
 func (e WatchDecodeError) Error() string { return "ops." + e.key + " has an invalid TOML value" }
 
-// WatchDecodeRefusal replaces a TOML error about a watch value with a fixed
-// refusal naming only the canonical top-level watch key.
+// SiteConfigDecodeError identifies a gateway site config decode refusal.
+type SiteConfigDecodeError struct{ key string }
+
+func (e SiteConfigDecodeError) Error() string {
+	return "gateway." + e.key + " has an invalid TOML value"
+}
+
+// WatchDecodeRefusal replaces TOML errors for watch and site config settings
+// with fixed refusals naming only the canonical top-level key.
 func WatchDecodeRefusal(err error) error {
 	var detail toml.ParseError
 	if errors.As(err, &detail) {
 		section, suffix, _ := strings.Cut(strings.ToLower(detail.LastKey), ".")
 		key, _, _ := strings.Cut(suffix, ".")
+		if section == "gateway" && (key == "site_config" || key == "site_config_sites") {
+			return SiteConfigDecodeError{key: key}
+		}
 		if section == "ops" {
 			switch key {
 			case "watch_peers", "watch_sites", "watch_doh", "watch_interval", "watch_files_per_pass", "watch_version_hold":

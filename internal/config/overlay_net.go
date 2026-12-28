@@ -14,9 +14,10 @@ import (
 func invalidOverlayWarning(overlay []byte, err error) string {
 	var keys []string
 	var watchErr settings.WatchDecodeError
-	// The refusal already names the watch key. A lexical scan of malformed
+	var siteErr settings.SiteConfigDecodeError
+	// The refusal already names the key. A lexical scan of malformed
 	// TOML could mistake lines from a multiline value for keys.
-	if !errors.As(err, &watchErr) {
+	if !errors.As(err, &watchErr) && !errors.As(err, &siteErr) {
 		keys = settings.DocumentKeys(overlay, Config{})
 	}
 	if len(keys) == 0 {

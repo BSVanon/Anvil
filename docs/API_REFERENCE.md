@@ -1267,6 +1267,30 @@ non-string value, bad path, bad pointer, BOM, or trailing data invalidates the
 whole map. A mapped `ord-fs/json` target is returned as JSON without another
 map lookup.
 
+A site map can list an ordinary JSON inscription at the reserved key
+`_anvil/site.json`. The file can declare a fallback and a header in one object.
+
+```json
+{"v":1,"fallback":[{"prefix":"docs/","file":"index.html"}],"headers":{"Referrer-Policy":"no-referrer"}}
+```
+
+The file must be a UTF-8 object of at most 65,536 bytes, with no BOM or
+duplicate members and with `v` written as the JSON integer `1`. Up to 64
+fallbacks match the decoded path without its leading slash. After ordinary
+map lookups and folder redirects, the longest matching prefix serves its
+exact mapped file with status 200. Root and the reserved paths under
+`content`, `_anvil` and `.well-known` are ineligible for fallback.
+
+The supported headers are `Content-Security-Policy`,
+`Strict-Transport-Security`, `Referrer-Policy` and `Permissions-Policy`.
+They apply to successful entries, fallbacks, map redirects, map 404s and
+conditional 304s on the site host. HSTS requires a valid `max-age` and TLS
+terminated by the gateway ([RFC 6797 §7.2](https://www.rfc-editor.org/rfc/rfc6797#section-7.2)).
+API directory responses and site-host `/content/` responses follow their
+ordinary rules. When the gateway cannot fetch an eligible config, the site
+map route answers 502 `site config unavailable` with `Cache-Control: no-store`.
+`/_anvil/site.json` serves the mapped inscription's bytes.
+
 Every map response, including redirects, not-found answers, conditional 304s,
 and invalid-map errors, carries `X-Site-Map: MAP_OUTPOINT`. Served entries use
 their own outpoint for `X-Outpoint` and ETag, the site origin for `X-Origin`,
@@ -2368,6 +2392,7 @@ unchanged.
 | `gateway.api_ips` | gateway mode is enabled and an API IP is configured | `ip:host` | warn when the IP is absent from local interfaces or interfaces cannot be read, and fail when the IP is not public |
 | `gateway.ip_cert` | gateway IP ACME is enabled | `ip:host`, `present:boolean`, `not_after:timestamp`, `last_renewal_error:string{authorization,configuration,connection,dns,rate_limited,storage,timeout,unknown}`, `acme_tos_accepted:boolean` | fail when terms are unaccepted or a certificate is missing or invalid; warn under 48 hours or after renewal fails |
 | `gateway.certificate` | gateway mode and a host are configured | `host:host`, `present:boolean`, `not_after:timestamp`, `last_renewal_error:string{authorization,configuration,connection,dns,rate_limited,storage,timeout,unknown}` | warn when absent or renewal failed; fail when expired |
+| `gateway.site_config` | site config is on | `host:host`, `code:string{too_large,invalid_json,duplicate_key,unknown_version,fallback_invalid,fallback_file_missing,fallback_duplicate,fallback_limit,header_unknown,header_duplicate,header_invalid,existing_not_enabled,inventory_reset,inventory_unwritten}`, `count:integer` | warn for observed site config or inventory issues |
 | `gateway.content_scope` | gateway mode is enabled | `mode:string{site,any}` | warn for an unrestricted gateway scope |
 | `gateway.scope_truncated` | gateway mode is enabled | `origin:string`, `limit:string{depth,outpoints,bytes}`, `value:integer` | warn when a cached site scope hit a walk limit |
 | `gateway.default_header_fallback` | gateway mode is enabled | `present:boolean` | warn when a closed gateway retains the public fallback |

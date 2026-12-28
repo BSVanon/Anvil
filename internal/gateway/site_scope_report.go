@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/sitesfile"
@@ -19,15 +20,16 @@ var (
 
 // ScopeReport is the complete, operator-only view of the scope a site serves.
 type ScopeReport struct {
-	Entry    string             `json:"entry"`
-	Kind     string             `json:"kind"`
-	Origin   string             `json:"origin"`
-	Latest   string             `json:"latest"`
-	Pinned   bool               `json:"pinned"`
-	Versions []string           `json:"versions"`
-	Scope    ScopeReportScope   `json:"scope"`
-	Limits   ScopeReportLimits  `json:"limits"`
-	SiteMap  ScopeReportSiteMap `json:"site_map"`
+	Entry      string                `json:"entry"`
+	Kind       string                `json:"kind"`
+	Origin     string                `json:"origin"`
+	Latest     string                `json:"latest"`
+	Pinned     bool                  `json:"pinned"`
+	Versions   []string              `json:"versions"`
+	Scope      ScopeReportScope      `json:"scope"`
+	Limits     ScopeReportLimits     `json:"limits"`
+	SiteMap    ScopeReportSiteMap    `json:"site_map"`
+	SiteConfig ScopeReportSiteConfig `json:"site_config"`
 }
 
 // ScopeReportSiteMap says whether the effective latest version is a site map
@@ -38,6 +40,15 @@ type ScopeReportSiteMap struct {
 	Valid   bool   `json:"valid"`
 	Entries int    `json:"entries"`
 	Error   string `json:"error"`
+}
+
+type ScopeReportSiteConfig struct {
+	Present   bool     `json:"present"`
+	Applied   bool     `json:"applied"`
+	Reason    string   `json:"reason"`
+	Fallbacks int      `json:"fallbacks"`
+	Headers   []string `json:"headers"`
+	Issues    []string `json:"issues"`
 }
 
 type ScopeReportScope struct {
@@ -93,14 +104,54 @@ func (sh *SiteHandler) ScopeReport(ctx context.Context, entry sitesfile.Entry, w
 	if !result.complete {
 		state = "incomplete"
 	}
-	siteMap := sh.SiteMapStatus(ctx, latest)
+	loaded := sh.siteMaps.load(ctx, latest)
+	siteMap := loaded.status()
 	return ScopeReport{
 		Entry: entry.Value, Kind: entry.Kind, Origin: origin, Latest: latest,
 		Pinned: pin.Kind != "", Versions: versions,
-		Scope:   ScopeReportScope{State: state, TruncatedBy: truncated, Total: len(outpoints), BytesFetched: result.bytesFetched, Outpoints: outpoints},
-		Limits:  ScopeReportLimits{MaxDepth: limits.MaxDepth, MaxOutpoints: limits.MaxOutpoints, MaxBytes: limits.MaxBytes, Source: source},
-		SiteMap: ScopeReportSiteMap{Present: siteMap.Present, Valid: siteMap.Valid, Entries: siteMap.Entries, Error: siteMap.Error},
+		Scope:      ScopeReportScope{State: state, TruncatedBy: truncated, Total: len(outpoints), BytesFetched: result.bytesFetched, Outpoints: outpoints},
+		Limits:     ScopeReportLimits{MaxDepth: limits.MaxDepth, MaxOutpoints: limits.MaxOutpoints, MaxBytes: limits.MaxBytes, Source: source},
+		SiteMap:    ScopeReportSiteMap{Present: siteMap.Present, Valid: siteMap.Valid, Entries: siteMap.Entries, Error: siteMap.Error},
+		SiteConfig: sh.scopeReportSiteConfig(waitCtx, latest, entry, loaded),
 	}, nil
+}
+
+func (sh *SiteHandler) scopeReportSiteConfig(ctx context.Context, latest string, entry sitesfile.Entry, mapResult siteMapResult) ScopeReportSiteConfig {
+	report := ScopeReportSiteConfig{Present: mapResult.Valid && mapResult.byPath[siteConfigMapKey] != "",
+		Reason: "invalid", Headers: []string{}, Issues: []string{}}
+	if sh.siteConfigs == nil {
+		report.Reason = "off"
+		return report
+	}
+	var observation *siteConfigObservation
+	if entry.Kind == "domain" && mapResult.fetchError == "" && !mapResult.waitCancelled {
+		observation = sh.observeSiteConfig(entry.Value, latest, entry)
+	}
+	if !report.Present {
+		return report
+	}
+	config, err := sh.loadSiteConfig(ctx, latest, mapResult.byPath, entry)
+	if err != nil {
+		return report
+	}
+	sh.siteConfigIssues.finish(observation, config.Issues)
+	report.Applied = config.Applied
+	report.Fallbacks = len(config.Fallbacks)
+	for _, header := range config.Headers {
+		report.Headers = append(report.Headers, header.Name)
+	}
+	for _, issue := range config.Issues {
+		report.Issues = append(report.Issues, issue.Code)
+	}
+	switch {
+	case !sh.siteConfigInventory.Applies(entry, sh.siteConfigEnabled):
+		report.Reason = "existing_not_enabled"
+	case config.Applied && slices.Contains(sh.siteConfigEnabled, entry.Value):
+		report.Reason = "enabled"
+	case config.Applied:
+		report.Reason = "new_site"
+	}
+	return report
 }
 
 func (sh *SiteHandler) scopeReportSite(ctx context.Context, entry sitesfile.Entry) (string, sitesfile.Pin, ScopeLimits, string, error) {

@@ -137,6 +137,7 @@ var manifest = []Definition{
 	check("gateway", "gateway.api_ips", "gateway mode is enabled and an API IP is configured", "warn when the IP is absent from local interfaces or interfaces cannot be read, and fail when the IP is not public", hostField("ip")),
 	check("gateway", "gateway.ip_cert", "gateway IP ACME is enabled", "fail when terms are unaccepted or a certificate is missing or invalid; warn under 48 hours or after renewal fails", hostField("ip"), boolField("present"), timeField("not_after"), enumField("last_renewal_error", RenewalErrorCodes...), boolField("acme_tos_accepted")),
 	check("gateway", "gateway.certificate", "gateway mode and a host are configured", "warn when absent or renewal failed; fail when expired", hostField("host"), boolField("present"), timeField("not_after"), enumField("last_renewal_error", RenewalErrorCodes...)),
+	gatewaySiteConfigDefinition(),
 	check("gateway", "gateway.content_scope", "gateway mode is enabled", "warn for an unrestricted gateway scope", enumField("mode", "site", "any")),
 	check("gateway", "gateway.scope_truncated", "gateway mode is enabled", "warn when a cached site scope hit a walk limit", stringField("origin"), enumField("limit", "depth", "outpoints", "bytes"), intField("value")),
 	check("gateway", "gateway.default_header_fallback", "gateway mode is enabled", "warn when a closed gateway retains the public fallback", boolField("present")),

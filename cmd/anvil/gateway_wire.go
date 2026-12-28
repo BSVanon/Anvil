@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
@@ -93,20 +94,24 @@ func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Ser
 		cfg.Gateway.APIHost,
 		logger,
 	)
+	bootSites := allow.Snapshot()
 	srv.SetGatewayRegistrationReload(allow.Reload)
 	resolver := gateway.NewResolver(gatewayResolverOptions(cfg.Gateway, counters))
 	policy := gateway.NewPolicy(allow, resolver)
 	limitsPath := gateway.SiteLimitsFile(cfg.Node.DataDir)
-	reloadSites := func() {
+	reloadSiteLimits := func() {
 		limits, err := gateway.ReadSiteLimits(limitsPath)
 		if err != nil {
 			logger.Warn("gateway site limits file invalid, keeping last good limits", "error", err)
 		} else {
 			policy.SetSiteLimits(limits)
 		}
+	}
+	reloadSiteLimits()
+	reloadSites := func() {
+		reloadSiteLimits()
 		allow.Reload()
 	}
-	reloadSites()
 	srv.SetAdminSiteReload(reloadSites)
 	var versions gateway.Versions
 	if tracker != nil {
@@ -140,28 +145,33 @@ func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Ser
 	// content_scope = "any" overrides [content] serve for every site this
 	// sites file names; warn once at startup (doctorGatewayChecksWithAPI
 	// gives the same warning in `anvil doctor`, via the same helper).
-	if entries, err := sitesfile.Read(cfg.Gateway.SitesFile); err == nil {
+	entries, err := sitesfile.Read(cfg.Gateway.SitesFile)
+	if err == nil {
 		if msg := contentScopeAnyWarning(cfg.Content.Serve, cfg.Gateway.ContentScope, entries); msg != "" {
 			logger.Warn(msg)
 		}
 	}
 
+	inventory := gateway.LoadOrCreateInventoryFromSnapshot(filepath.Join(cfg.Node.DataDir, "gateway", "site_config_inventory.json"), bootSites)
 	sites := gateway.NewSiteHandler(gateway.SiteHandlerConfig{
-		Policy:           policy,
-		Content:          srv.ContentServer(),
-		Versions:         versions,
-		RootMaxAge:       time.Duration(cfg.Gateway.RootMaxAge) * time.Second,
-		ContentScope:     cfg.Gateway.ContentScope,
-		TrustProxy:       cfg.API.TrustProxy,
-		TrustProxyHops:   cfg.API.TrustProxyHops,
-		Counters:         counters,
-		Logger:           logger,
-		RatePerSec:       cfg.Gateway.SiteRatePerSec,
-		RateBurst:        cfg.Gateway.SiteRateBurst,
-		ScopeScanTimeout: cfg.Gateway.ScopeScanTimeoutDuration(),
-		ScopeRetryTTL:    cfg.Gateway.ScopeRetryTTLDuration(),
-		ScopeLimits:      gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes},
-		RootExpander:     gateway.SiteMapRootExpander,
+		Policy:              policy,
+		Content:             srv.ContentServer(),
+		Versions:            versions,
+		RootMaxAge:          time.Duration(cfg.Gateway.RootMaxAge) * time.Second,
+		ContentScope:        cfg.Gateway.ContentScope,
+		TrustProxy:          cfg.API.TrustProxy,
+		TrustProxyHops:      cfg.API.TrustProxyHops,
+		Counters:            counters,
+		Logger:              logger,
+		RatePerSec:          cfg.Gateway.SiteRatePerSec,
+		RateBurst:           cfg.Gateway.SiteRateBurst,
+		ScopeScanTimeout:    cfg.Gateway.ScopeScanTimeoutDuration(),
+		ScopeRetryTTL:       cfg.Gateway.ScopeRetryTTLDuration(),
+		ScopeLimits:         gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes},
+		RootExpander:        gateway.SiteMapRootExpander,
+		SiteConfig:          cfg.Gateway.SiteConfig == "on",
+		SiteConfigInventory: inventory,
+		SiteConfigEnabled:   cfg.Gateway.SiteConfigSites,
 	})
 	if index != nil {
 		index.SetScopeObservability(counters, logger)

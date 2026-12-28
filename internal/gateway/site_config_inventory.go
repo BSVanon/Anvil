@@ -17,8 +17,9 @@ import (
 // Inventory records sites that were already served when the feature became
 // available. It is loaded once at startup.
 type Inventory struct {
-	existing []string
-	issues   []SiteConfigIssue
+	existing            []string
+	issues              []SiteConfigIssue
+	incompleteAllowlist bool
 }
 
 type inventoryFile struct {
@@ -67,6 +68,23 @@ func lockInventoryOpen(path string) func() {
 // LoadOrCreateInventory opens the existing snapshot or persists the current
 // sites. A nil writer uses fsutil.WriteFileAtomic.
 func LoadOrCreateInventory(path string, entries []sitesfile.Entry, write func(string, []byte, fsutil.WriteOptions) error) *Inventory {
+	existing := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		existing = append(existing, strings.ToLower(entry.Value))
+	}
+	return loadOrCreateInventory(path, existing, true, write)
+}
+
+// LoadOrCreateInventoryFromSnapshot opens the inventory at startup. Only a
+// snapshot from a successful allowlist load can seed a new inventory.
+func LoadOrCreateInventoryFromSnapshot(path string, snapshot *Snapshot) *Inventory {
+	if snapshot.Generation() == 0 {
+		return loadOrCreateInventory(path, nil, false, nil)
+	}
+	return loadOrCreateInventory(path, append(snapshot.Domains(), snapshot.Origins()...), true, nil)
+}
+
+func loadOrCreateInventory(path string, existing []string, complete bool, write func(string, []byte, fsutil.WriteOptions) error) *Inventory {
 	unlock := lockInventoryOpen(path)
 	defer unlock()
 
@@ -77,9 +95,10 @@ func LoadOrCreateInventory(path string, entries []sitesfile.Entry, write func(st
 		}
 	}
 
-	existing := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		existing = append(existing, strings.ToLower(entry.Value))
+	if !complete {
+		inv := &Inventory{incompleteAllowlist: true}
+		inv.markUnwritten()
+		return inv
 	}
 	slices.Sort(existing)
 	inv := &Inventory{existing: slices.Compact(existing)}
@@ -150,23 +169,28 @@ func (file inventoryFile) valid() bool {
 }
 
 func (inv *Inventory) markUnwritten() {
-	inv.issues = append(inv.issues, SiteConfigIssue{Code: "inventory_unwritten", Count: 1})
+	if inv != nil {
+		inv.issues = append(inv.issues, SiteConfigIssue{Code: "inventory_unwritten", Count: 1})
+	}
 }
 
 // Issues returns fixed diagnostics about opening the inventory.
 func (inv *Inventory) Issues() []SiteConfigIssue {
+	if inv == nil {
+		return nil
+	}
 	return slices.Clone(inv.issues)
 }
 
-// Applies allows new sites and explicitly enabled entries. If the inventory
-// was never loaded, only explicit enablement can apply a site config.
+// Applies allows new sites and explicitly enabled existing entries on a clean
+// start. If the inventory was never loaded, only explicit enablement applies.
 func (inv *Inventory) Applies(entry sitesfile.Entry, enabled []string) bool {
-	if slices.Contains(enabled, entry.Value) {
-		return true
-	}
 	if inv == nil {
+		return slices.Contains(enabled, entry.Value)
+	}
+	if inv.incompleteAllowlist {
 		return false
 	}
 	_, existing := slices.BinarySearch(inv.existing, entry.Value)
-	return !existing
+	return !existing || len(inv.issues) == 0 && slices.Contains(enabled, entry.Value)
 }

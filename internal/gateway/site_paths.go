@@ -18,7 +18,10 @@ const siteMapHeader = "X-Site-Map"
 // failures and invalid maps use fixed reasons; raw backend errors never leave
 // the gateway.
 func (sh *SiteHandler) SiteMapStatus(ctx context.Context, latestOutpoint string) SiteMapStatus {
-	result := sh.siteMaps.load(ctx, latestOutpoint)
+	return sh.siteMaps.load(ctx, latestOutpoint).status()
+}
+
+func (result siteMapResult) status() SiteMapStatus {
 	status := result.SiteMapStatus
 	if result.fetchError != "" {
 		status.Error = result.fetchError
@@ -68,6 +71,7 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 		http.Error(w, result.fetchError, http.StatusBadGateway)
 		return
 	}
+	observation := sh.observeSiteConfig(normalizeHost(r.Host), latest, entry)
 	if !result.Present {
 		if r.URL.Path != "/" {
 			sh.counters.NotFound.Add(1)
@@ -98,6 +102,7 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 		}
 		return
 	}
+	sh.siteConfigIssues.finish(observation, config.Issues)
 	if config.Applied {
 		route.config = &config
 		headers := config.HeadersFor(r.TLS != nil)

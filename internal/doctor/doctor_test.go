@@ -167,6 +167,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 		{ID: CertGatePaymentsID, Status: StatusOK, Fields: map[string]any{"paths": 1, "ready": true}},
 		{ID: RestartScheduledID, Status: StatusOK, Fields: map[string]any{"due_at": "2026-12-23T03:00:00Z"}},
 		{ID: OpsAlertWebhookID, Status: StatusSkipped, Code: CodeNotConfigured, Fields: map[string]any{"state": OpsStateOff}},
+		{ID: GatewaySiteConfigID, Status: StatusWarn, Fields: map[string]any{"host": "site.example", "code": "header_invalid", "count": 1}},
 		{ID: PeerSilenceID, Status: StatusOK, Fields: map[string]any{"watched": 1, "silent": 0}},
 		{ID: RootObservationID, Status: StatusOK, Fields: map[string]any{"age_seconds": 60}},
 		{ID: NetworkID, Status: StatusWarn, Fields: map[string]any{"network": "testnet", "providers_off": []string{"bananablocks"}}},
@@ -186,7 +187,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 	for id, want := range map[string]Status{
 		"api.reachable": StatusOK, "api.cors": StatusWarn,
 		"config.declared_topic": StatusFail, "content.scoped_empty": StatusSkipped, NodePostID: StatusFail,
-		DeclaredAdvertRetentionID: StatusWarn,
+		DeclaredAdvertRetentionID: StatusWarn, GatewaySiteConfigID: StatusWarn,
 	} {
 		if got := byID[id][0].Status; got != want {
 			t.Errorf("%s status = %s, want %s", id, got, want)

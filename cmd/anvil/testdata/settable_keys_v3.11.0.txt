@@ -163,6 +163,8 @@ gateway.ip_tls
 gateway.registration_per_identity
 gateway.registration_total
 gateway.root_max_age
+gateway.site_config
+gateway.site_config_sites
 gateway.scope_max_bytes
 gateway.scope_max_depth
 gateway.scope_max_outpoints

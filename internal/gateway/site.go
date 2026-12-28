@@ -70,6 +70,7 @@ type SiteHandler struct {
 	limits     ScopeLimits
 	siteMaps   *siteMapCache
 
+	siteConfigIssues    siteConfigIssues
 	siteConfigs         *siteConfigCache
 	siteConfigInventory *Inventory
 	siteConfigEnabled   []string
