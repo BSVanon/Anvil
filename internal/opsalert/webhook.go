@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
@@ -104,6 +105,7 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 			n.settled(id) // nothing was delivered for it, so nothing is pending
 		}
 	}
+	n.recoverReceipts(seen, present)
 	ids := make([]string, 0, len(seen))
 	for id := range seen {
 		ids = append(ids, id)
@@ -157,6 +159,33 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 			}
 		}
 		n.record(id, code)
+	}
+}
+
+// recoverReceipts covers subjects that disappeared before the delivery loop
+// visited them. A live rowState already reflects any POSTs made in this run.
+func (n *Notifier) recoverReceipts(seen map[string]observation, present map[string]bool) {
+	store, ok := n.store.(DeliveryReceiptLister)
+	if !ok {
+		return
+	}
+	for _, rec := range store.DeliveryReceipts("") {
+		if rec.ID == "" || strings.HasPrefix(rec.ID, opsRowPrefix) || rec.Key == "" ||
+			(rec.Status != doctor.StatusWarn && rec.Status != doctor.StatusFail) {
+			continue
+		}
+		s := subject{id: rec.ID, key: rec.Key}
+		id := s.stateKey()
+		state := n.rows[id]
+		if present[id] || (state != nil && state.notified != "") {
+			continue
+		}
+		if state == nil {
+			state = &rowState{subject: s}
+			n.rows[id] = state
+		}
+		state.notified, state.epoch = rec.Status, rec.Epoch
+		seen[id] = observation{subject: s, status: doctor.StatusOK, epoch: rec.Epoch}
 	}
 }
 

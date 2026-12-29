@@ -80,6 +80,19 @@ type DeliveryStore interface {
 	MarkDelivered(id, key string, status doctor.Status, epoch uint64) error
 }
 
+// DeliveryReceipt is the last recorded POST for a keyed subject.
+type DeliveryReceipt struct {
+	ID, Key string
+	Status  doctor.Status
+	Epoch   uint64
+}
+
+// DeliveryReceiptLister optionally lists durable receipts for a row ID. An
+// empty ID lists all receipts, including IDs absent from the current report.
+type DeliveryReceiptLister interface {
+	DeliveryReceipts(id string) []DeliveryReceipt
+}
+
 // WithDeliveryStore enables restart-aware delivery for keyed doctor rows.
 func WithDeliveryStore(store DeliveryStore) Option { return func(n *Notifier) { n.store = store } }
 

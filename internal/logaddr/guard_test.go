@@ -213,6 +213,7 @@ var enforcedLogTrees = []string{
 	"internal/headers",
 	"internal/logaddr",
 	"internal/netguard",
+	"internal/sitewatch",
 }
 
 var typedLogTrees = []string{
@@ -226,7 +227,7 @@ var typedLogTrees = []string{
 
 func TestLogPrivacyPackageScope(t *testing.T) {
 	for _, pkg := range []string{
-		"gossip", "p2p", "refusallog", "goodneighbour", "headers", "logaddr", "netguard",
+		"gossip", "p2p", "refusallog", "goodneighbour", "headers", "logaddr", "netguard", "sitewatch",
 		"wallet", "ordtrack", "content", "spv", "channels", "capbox",
 	} {
 		t.Run(pkg, func(t *testing.T) {
