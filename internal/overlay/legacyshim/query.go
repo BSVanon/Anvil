@@ -83,6 +83,10 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 			writeLegacyError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
 			return
 		}
+		if refusal, ok := v3engine.PublicLookupRefusal(err); ok {
+			writeCompleteRefusal(w, refusal)
+			return
+		}
 		if complete {
 			writeCompleteRefusal(w, v3engine.CompleteLookupRefusal(err, false))
 			return
@@ -124,7 +128,6 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(gaspstatus.TopicSyncDoneHeader, topicSync)
 	}
 	if complete {
-		result.Truncated = false
 		selection.WriteCompleteHeaders(w, 0, false)
 	}
 	lookupguard.WriteHeaders(w, result)
@@ -190,8 +193,5 @@ func capLegacyAnswer(answer *legacyLookupAnswer, result *lookupguard.Result, cur
 	}
 	answer.Outputs = outputs
 	result.Omitted += omitted
-	if len(outputs) == 0 && len(result.Positions) == 0 {
-		result.Truncated = false
-	}
 	return json.Marshal(answer)
 }

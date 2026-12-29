@@ -190,7 +190,7 @@ func TestOverlayLegacyLookupGoldens(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		record(path+" sidecar", w)
 	}
-	const base = "dcf1fb403b3247483ec0515fefbf7744ae5958fda642cedbc111d13798ee8246"
+	const base = "e1f60ecb3009fa43a9fa83b5ce632ff96c2d8c1d2385c9310c8bd25b0167c6ff"
 	require.Equal(t, base, hex.EncodeToString(hash.Sum(nil)))
 }
 

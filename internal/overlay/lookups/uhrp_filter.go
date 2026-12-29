@@ -40,6 +40,7 @@ var errUHRPCorruptRecord = errors.New("uhrp lookup: corrupt record")
 type uhrpItemRecord struct {
 	uhrpItem
 	outpoint *transaction.Outpoint
+	position int
 }
 
 // uhrpExpired reports whether a BRC-26 item's absolute Unix-seconds expiry
@@ -174,10 +175,11 @@ func filterUHRPRecords(recs []uhrpItemRecord, now int64, canonicalOnly bool, ext
 
 // formulasFromRecords builds the canonical formula-answer shape from a
 // (already filtered) set of records.
-func formulasFromRecords(recs []uhrpItemRecord) []lookup.LookupFormula {
+func formulasFromRecords(ctx context.Context, recs []uhrpItemRecord) []lookup.LookupFormula {
 	formulas := make([]lookup.LookupFormula, 0, len(recs))
 	for _, r := range recs {
 		formulas = append(formulas, lookup.LookupFormula{Outpoint: r.outpoint})
+		lookupguard.RecordPosition(ctx, r.position)
 	}
 	return formulas
 }
@@ -192,7 +194,7 @@ func (s *UHRPLookupService) scanByHash(ctx context.Context, hashHex string, cano
 	if err != nil {
 		return nil, err
 	}
-	return formulasFromRecords(filterUHRPRecords(recs, nowUnix(), canonicalOnly, extra)), nil
+	return formulasFromRecords(ctx, filterUHRPRecords(recs, nowUnix(), canonicalOnly, extra)), nil
 }
 
 // itemsByHash loads the full record (not just the outpoint) for every
@@ -234,7 +236,7 @@ func (s *UHRPLookupService) itemsByHashContext(ctx context.Context, hashHex stri
 		if !take {
 			continue
 		}
-		recs = append(recs, uhrpItemRecord{uhrpItem: item, outpoint: op})
+		recs = append(recs, uhrpItemRecord{uhrpItem: item, outpoint: op, position: pager.Position()})
 	}
 	if err := iter.Error(); err != nil {
 		return nil, fmt.Errorf("uhrp lookup: iterate hash index: %w", err)
@@ -287,7 +289,7 @@ func (s *UHRPLookupService) allItemRecords(ctx context.Context) ([]uhrpItemRecor
 		if !take {
 			continue
 		}
-		recs = append(recs, uhrpItemRecord{uhrpItem: item, outpoint: op})
+		recs = append(recs, uhrpItemRecord{uhrpItem: item, outpoint: op, position: pager.Position()})
 	}
 	if err := iter.Error(); err != nil {
 		return nil, fmt.Errorf("uhrp lookup: iterate items: %w", err)
@@ -305,7 +307,7 @@ func (s *UHRPLookupService) scanAllItems(ctx context.Context, extra uhrpQueryFil
 	if err != nil {
 		return nil, err
 	}
-	return formulasFromRecords(filterUHRPRecords(recs, nowUnix(), false, extra)), nil
+	return formulasFromRecords(ctx, filterUHRPRecords(recs, nowUnix(), false, extra)), nil
 }
 
 // countByHash returns a hash→count map computed over the surviving items

@@ -1,15 +1,14 @@
 package v3engine
 
 import (
-	"errors"
-
 	"context"
-	"github.com/BSVanon/Anvil/internal/sidecar"
+	"errors"
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 )
@@ -47,6 +46,10 @@ func writeLookupError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, sidecar.ErrLookupUnavailable) {
 		writeError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
+		return
+	}
+	if refusal, ok := PublicLookupRefusal(err); ok {
+		writeCompleteRefusal(w, refusal)
 		return
 	}
 	writePublicError(w, http.StatusBadRequest, "lookup failed", err)

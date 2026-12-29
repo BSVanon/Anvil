@@ -91,9 +91,8 @@ func capAggregate(result lookupguard.Result, cursor int, fixed bool) (lookupguar
 		return result, nil
 	}
 	outputs := make([]*lookup.OutputListItem, 0, len(answer.Outputs))
-	positions := make([]int, 0, len(answer.Outputs))
-	omittedBefore := make([]int, 0, len(answer.Outputs))
-	omitted := result.Omitted
+	positions := make([]lookupguard.OutputPosition, 0, len(answer.Outputs))
+	omitted := 0
 	for i, item := range answer.Outputs {
 		alone, err := aggregateSize([]*lookup.OutputListItem{item}, fixed)
 		if err != nil {
@@ -104,8 +103,12 @@ func capAggregate(result lookupguard.Result, cursor int, fixed bool) (lookupguar
 			continue
 		}
 		outputs = append(outputs, item)
-		positions = append(positions, i)
-		omittedBefore = append(omittedBefore, omitted)
+		position := lookupguard.OutputPosition{Cursor: cursor + i, Omitted: result.Omitted}
+		if len(result.Positions) != 0 {
+			position = result.Positions[i]
+		}
+		position.Omitted += omitted
+		positions = append(positions, position)
 	}
 
 	size, err := aggregateSize(outputs, fixed)
@@ -126,24 +129,17 @@ func capAggregate(result lookupguard.Result, cursor int, fixed bool) (lookupguar
 				last = middle - 1
 			}
 		}
-		index := positions[first]
-		next, omitted := cursor+index, omittedBefore[first]
-		if result.Positions != nil {
-			position := result.Positions[index]
-			next = position.Cursor
-			omitted -= result.Omitted - position.Omitted
-		}
-		return lookupguard.Result{
-			Answer:    outputListAnswer(outputs[:first]),
-			Truncated: true,
-			Next:      next,
-			Omitted:   omitted,
-		}, nil
+		position := positions[first]
+		result.Truncated, result.Next, result.Omitted = true, position.Cursor, position.Omitted
+		outputs, positions = outputs[:first], positions[:first]
+	} else {
+		result.Omitted += omitted
 	}
-	if result.Truncated && (len(outputs) > 0 || result.Positions != nil) {
-		return lookupguard.Result{Answer: outputListAnswer(outputs), Truncated: true, Next: result.Next, Omitted: omitted}, nil
+	result.Answer = outputListAnswer(outputs)
+	if len(result.Positions) != 0 {
+		result.Positions = positions
 	}
-	return lookupguard.Result{Answer: outputListAnswer(outputs), Omitted: omitted}, nil
+	return result, nil
 }
 
 func aggregatedAnswerSize(outputs []*lookup.OutputListItem) (int64, error) {

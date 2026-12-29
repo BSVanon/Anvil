@@ -1405,14 +1405,34 @@ readiness, so it can be `false` while a lookup's topic readiness is `true`.
 `POST /lookup` and `POST /overlay/query` return up to 10,000 outputs and no
 more than 8 MiB of encoded response data per page. A request without an
 `X-Overlay-Cursor` header always receives the first page. Send the
-`X-Overlay-Cursor` value from a truncated response to continue at the next
-output.
+`X-Overlay-Cursor` value from a truncated response with the same query,
+route, and response format. The cursor resumes at the next selection
+position, even when the previous page returned zero outputs. For a stable
+selection, each output the node can return appears once, in order, across
+the followed pages.
 
 `X-Overlay-Truncated: true` means another page is available. The accompanying
 `X-Overlay-Cursor` response header is the offset for that next request.
-`X-Overlay-Omitted` is the number of outputs skipped because one output could
-not fit in the 8 MiB response allowance. It may be present with either a final
-or a truncated page.
+`X-Overlay-Omitted` counts outputs that exceed the 8 MiB allowance on their
+own. It may be present with either a final or a truncated page. A page with
+one individually oversized output and no other selected outputs carries
+only `X-Overlay-Omitted` among the pagination headers. For services that
+accept `limit`, a small value keeps the page under the count cap. Larger
+outputs can still hit the byte cap.
+
+The canonical resolver and the wallet-toolbox callers that use it ignore
+`X-Overlay-Truncated`, `X-Overlay-Cursor`, and `X-Overlay-Omitted`.
+Clients that need every available page must read the headers and follow the
+cursor themselves. See [LookupResolver.ts](https://github.com/bsv-blockchain/ts-sdk/blob/9e3ede6b6302480005259ca36cbc73d9b6509d53/src/overlay-tools/LookupResolver.ts#L146-L190)
+and [the wallet-toolbox resolver call](https://github.com/bsv-blockchain/wallet-toolbox/blob/320a82b59e7cf0207698cb96b5bfe260a2f9e45a/src/CWIStyleWalletManager.ts#L477-L495).
+
+An empty JSON `output-list` from `POST /lookup` contains `"outputs":[]`
+(BRC-24, Overlay Network Node Processing Steps, step 4).
+
+A lookup service can return a fixed error code with its HTTP status.
+`POST /lookup` includes the code in `{"status":"error","message":"…","code":"…"}`.
+`POST /overlay/query` uses `{"error":"…","code":"…"}`. These shapes also
+apply with `X-Overlay-Want-Complete: 1`.
 
 ### Complete lookup answers
 
@@ -1422,6 +1442,10 @@ and, when the service knows the exact number of eligible matches,
 `X-Overlay-Total`. These headers also apply to binary aggregation.
 The daemon allows the request header and exposes both response headers
 through CORS. Front ends must pass through the headers and the CORS lists.
+
+When a service or query falls back to a bounded answer, both routes return
+the ordinary page and its pagination headers, plus `X-Overlay-Complete: false`.
+Follow a returned cursor without the opt-in header.
 
 Clients should count decoded outputs that resolve to their selected
 outpoints. Treat an answer as complete only when
@@ -1468,8 +1492,8 @@ Hosts that omit the headers provide no completeness evidence.
 BRC-188 §10 alignment is deferred to v3.12.0. The current lookup applies
 selector precedence without validating every supplied selector against the
 §10 rules. Ordinary Go JSON encodes BEEF as base64, while §10 specifies a
-byte array. Go JSON also omits an empty `outputs` member. A hash query
-without the opt-in returns at most one result, the newest indexed match.
+byte array. A hash query without the opt-in returns at most one result,
+the newest indexed match.
 §10 specifies up to 100 of the newest indexed matches. See
 [BRC-188](https://github.com/bitcoin-sv/BRCs/blob/c2cfa5d78d4588fa4c794025eb9de0185af3fee9/wallet/0188.md)
 and [BRC-24](https://github.com/bitcoin-sv/BRCs/blob/c2cfa5d78d4588fa4c794025eb9de0185af3fee9/overlays/0024.md).

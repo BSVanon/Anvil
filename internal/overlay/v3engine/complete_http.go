@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/BSVanon/Anvil/internal/counters"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -29,7 +29,19 @@ func BadComplete() CompleteRefusal {
 	return CompleteRefusal{http.StatusBadRequest, "bad_complete", "invalid complete lookup request"}
 }
 
+// PublicLookupRefusal maps a service's fixed error into the lookup envelope.
+func PublicLookupRefusal(err error) (CompleteRefusal, bool) {
+	var coded publicerr.CodedError
+	if errors.As(err, &coded) {
+		return CompleteRefusal{coded.HTTPStatus(), coded.PublicCode(), coded.PublicMessage()}, true
+	}
+	return CompleteRefusal{}, false
+}
+
 func CompleteLookupRefusal(err error, enumerating bool) CompleteRefusal {
+	if refusal, ok := PublicLookupRefusal(err); ok {
+		return refusal
+	}
 	var queryErr *declaredlookup.Error
 	switch {
 	case errors.As(err, &queryErr) && queryErr.Code == declaredlookup.CodePagingConflict:
@@ -71,14 +83,12 @@ func (h *Handlers) lookupComplete(w http.ResponseWriter, r *http.Request, t *rou
 			writeCompleteRefusal(w, CompleteLookupRefusal(err, false))
 			return
 		}
-		prepared, err = prepareUnwired(result, binary)
-		if err == nil && prepared.omitted > 0 {
-			w.Header().Set(lookupguard.OmittedHeader, strconv.Itoa(prepared.omitted))
-		}
+		prepared, err = prepareUnwired(&result, binary)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encode answer failed")
 			return
 		}
+		lookupguard.WriteHeaders(w, result)
 	} else {
 		if binary {
 			prepared, err = prepareCompleteAggregate(ctx, h.Engine, selection)
@@ -111,21 +121,19 @@ type preparedLookup struct {
 	mediaType  string
 	written    int
 	encodingOK bool
-	omitted    int
 }
 
-func prepareUnwired(result lookupguard.Result, binary bool) (preparedLookup, error) {
+func prepareUnwired(result *lookupguard.Result, binary bool) (preparedLookup, error) {
 	if binary {
-		capped, err := capAggregate(result, 0, true)
+		capped, err := capAggregate(*result, 0, true)
 		if err != nil {
 			return preparedLookup{}, err
 		}
-		prepared, err := prepareAggregate(capped.Answer, routeguard.LookupAllowance)
-		prepared.omitted = capped.Omitted
-		return prepared, err
+		*result = capped
+		return prepareAggregate(result.Answer, routeguard.LookupAllowance)
 	}
-	body, err := json.Marshal(result.Answer)
-	return preparedLookup{body: body, mediaType: "application/json", omitted: result.Omitted}, err
+	body, err := lookupguard.MarshalAnswer(result.Answer)
+	return preparedLookup{body: body, mediaType: "application/json"}, err
 }
 
 func prepareCompleteJSON(ctx context.Context, eng *engine.Engine, selection *lookupguard.Selection) (preparedLookup, error) {
@@ -145,6 +153,6 @@ func prepareCompleteJSON(ctx context.Context, eng *engine.Engine, selection *loo
 	if encodeErr != nil {
 		return preparedLookup{}, encodeErr
 	}
-	body, err := json.Marshal(page)
+	body, err := page.MarshalOutputList()
 	return preparedLookup{body: body, mediaType: "application/json", written: len(page.Outputs), encodingOK: true}, err
 }

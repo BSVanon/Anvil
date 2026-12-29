@@ -116,7 +116,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		counters.Lookups.Inc()
 		return
 	}
-	encoded, err := json.Marshal(answer)
+	encoded, err := lookupguard.MarshalAnswer(answer)
 	if err != nil {
 		writePublicError(w, http.StatusInternalServerError, "encode answer failed", err)
 		return

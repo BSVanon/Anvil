@@ -16,7 +16,7 @@ func TestOutputPageStopsBeforeRouteWireBudget(t *testing.T) {
 	for i := range source {
 		source[i] = item
 	}
-	result, err := capOutputs(source, 0, true)
+	result, err := capOutputs(source, &queryState{}, true)
 	if err != nil {
 		t.Fatalf("cap outputs: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestOutputPageStopsBeforeRouteWireBudget(t *testing.T) {
 
 func TestOutputPageServesThreeMiBItem(t *testing.T) {
 	item := &lookup.OutputListItem{Beef: make([]byte, 3<<20)}
-	jsonResult, err := capOutputs([]*lookup.OutputListItem{item}, 0, true)
+	jsonResult, err := capOutputs([]*lookup.OutputListItem{item}, &queryState{}, true)
 	if err != nil {
 		t.Fatalf("cap JSON: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestOutputPageServesThreeMiBItem(t *testing.T) {
 		t.Fatalf("JSON answer did not fit the route cap: %v", err)
 	}
 
-	binaryResult, err := capOutputs([]*lookup.OutputListItem{item}, 0, false)
+	binaryResult, err := capOutputs([]*lookup.OutputListItem{item}, &queryState{}, false)
 	if err != nil {
 		t.Fatalf("cap binary: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestOutputPageServesHonestSetWhole(t *testing.T) {
 	for i := range source {
 		source[i] = &lookup.OutputListItem{Beef: make([]byte, 1<<20), OutputIndex: uint32(i)}
 	}
-	result, err := capOutputs(source, 0, true)
+	result, err := capOutputs(source, &queryState{}, true)
 	if err != nil {
 		t.Fatalf("cap outputs: %v", err)
 	}
@@ -77,7 +77,7 @@ func TestOutputPageCursorMakesProgress(t *testing.T) {
 	cursor := 0
 	seen := make([]uint32, 0, len(source))
 	for {
-		result, err := capOutputs(source, cursor, true)
+		result, err := capOutputs(source, &queryState{cursor: cursor}, true)
 		if err != nil {
 			t.Fatalf("cap outputs: %v", err)
 		}
@@ -104,7 +104,7 @@ func TestOutputPageOmitsItemOverRouteAllowance(t *testing.T) {
 		return &lookup.OutputListItem{Beef: make([]byte, 2<<20), OutputIndex: index}
 	}
 	source := []*lookup.OutputListItem{small(0), {Beef: make([]byte, 7<<20), OutputIndex: 1}, small(2), small(3), small(4)}
-	result, err := capOutputs(source, 0, true)
+	result, err := capOutputs(source, &queryState{}, true)
 	if err != nil {
 		t.Fatalf("cap outputs: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestOutputPageOmitsItemOverRouteAllowance(t *testing.T) {
 }
 
 func TestOutputPageDoesNotTruncateWhenOnlyItemIsOmitted(t *testing.T) {
-	result, err := capOutputs([]*lookup.OutputListItem{{Beef: make([]byte, 7<<20)}}, 0, true)
+	result, err := capOutputs([]*lookup.OutputListItem{{Beef: make([]byte, 7<<20)}}, &queryState{}, true)
 	if err != nil {
 		t.Fatalf("cap outputs: %v", err)
 	}

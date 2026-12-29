@@ -26,18 +26,17 @@ var (
 
 func hydrateTopic(ctx context.Context, store engine.Storage, topic string, spent *bool, formulas []lookup.LookupFormula, atomicBytes func(*transaction.Beef, *chainhash.Hash) ([]byte, error)) (*lookup.LookupAnswer, error) {
 	state, _ := ctx.Value(stateKey{}).(*queryState)
-	cursor, limitJSON := 0, true
-	if state != nil {
-		cursor, limitJSON = state.cursor, state.limitJSON
+	bounded := state != nil
+	if !bounded {
+		state = &queryState{limitJSON: true}
 	}
-	page := newOutputPage(limitJSON)
-	page.trackPositions = state != nil
+	page := newOutputPage(state.limitJSON)
 	var byTxid map[chainhash.Hash][]byte
-	if !limitJSON {
+	if !state.limitJSON {
 		page.binaryBuffers = make(map[*byte]struct{})
 		byTxid = make(map[chainhash.Hash][]byte)
 	}
-	result, err := hydrate(formulas, cursor, page, func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
+	result, err := hydrate(formulas, state, page, func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
 		// Check membership and spent status for every selected outpoint,
 		// even when its transaction's BEEF is already on this page.
 		cached := byTxid[formula.Outpoint.Txid]
@@ -78,7 +77,7 @@ func hydrateTopic(ctx context.Context, store engine.Storage, topic string, spent
 		}
 		return &lookup.OutputListItem{Beef: beef, OutputIndex: output.Outpoint.Index}, nil
 	})
-	if err == nil && state != nil {
+	if err == nil && bounded {
 		state.topicResult = &result
 	}
 	return result.Answer, err

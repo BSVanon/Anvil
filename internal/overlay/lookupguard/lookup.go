@@ -33,6 +33,7 @@ type queryState struct {
 	next        int
 	topicResult *Result
 	limitJSON   bool
+	positions   []OutputPosition
 }
 
 // Result carries a bounded answer and its pagination state.
@@ -41,12 +42,12 @@ type Result struct {
 	Truncated bool
 	Next      int
 	Omitted   int
-	// Positions maps hydrated bound outputs back to the unfiltered selection.
+	// Positions gives the absolute selection position of each retained output.
 	Positions []OutputPosition
 }
 
 type OutputPosition struct {
-	Cursor  int
+	Cursor  int // Zero-based position in the full selection.
 	Omitted int
 }
 
@@ -84,7 +85,9 @@ type Pager struct {
 	accepted int
 }
 
-// NewPager returns a count limiter for one service index scan.
+// NewPager returns a count limiter for one service index scan. A caller that
+// filters after Take must save Position for each accepted record and call
+// RecordPosition in the order it returns surviving formulas. Never renumber.
 func NewPager(ctx context.Context) *Pager {
 	state, _ := ctx.Value(stateKey{}).(*queryState)
 	p := &Pager{state: state}
@@ -95,8 +98,9 @@ func NewPager(ctx context.Context) *Pager {
 	return p
 }
 
-// Take reports whether the current matching record belongs to this page and
-// whether the scan can stop. Call it only after all query filters match.
+// Take reports whether the current selection record belongs to this page
+// and whether the scan can stop. Apply the filters that define the selection
+// before calling Take.
 func (p *Pager) Take() (take, stop bool) {
 	p.seen++
 	if p.seen <= p.cursor {
@@ -131,50 +135,44 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 	if err != nil {
 		return Result{}, err
 	}
-	if state.topicResult != nil {
-		return *state.topicResult, nil
-	}
-	if answer == nil {
-		answer = &lookup.LookupAnswer{Type: lookup.AnswerTypeOutputList}
-	}
-
 	var result Result
-	switch answer.Type {
-	case lookup.AnswerTypeFormula:
-		result, err = hydrate(answer.Formulas, cursorIfNeeded(state), newOutputPage(!binary), func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
-			return hydrateOne(ctx, eng, formula)
-		})
-	case lookup.AnswerTypeOutputList:
-		result, err = capOutputs(answer.Outputs, cursorIfNeeded(state), !binary)
-	case lookup.AnswerTypeFreeform:
-		result = Result{Answer: answer}
-		_, err = boundedJSON(answer)
-	default:
-		err = fmt.Errorf("unsupported lookup answer type %q", answer.Type)
+	if state.topicResult != nil {
+		result = *state.topicResult
+	} else {
+		if answer == nil {
+			answer = &lookup.LookupAnswer{Type: lookup.AnswerTypeOutputList}
+		}
+		switch answer.Type {
+		case lookup.AnswerTypeFormula:
+			result, err = hydrate(answer.Formulas, state, newOutputPage(!binary), func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
+				return hydrateOne(ctx, eng, formula)
+			})
+		case lookup.AnswerTypeOutputList:
+			result, err = capOutputs(answer.Outputs, state, !binary)
+		case lookup.AnswerTypeFreeform:
+			result = Result{Answer: answer}
+			_, err = boundedJSON(answer)
+		default:
+			err = fmt.Errorf("unsupported lookup answer type %q", answer.Type)
+		}
 	}
 	if err != nil {
 		return Result{}, err
 	}
-	if state.truncated && !result.Truncated && len(result.Answer.Outputs) > 0 {
+	if state.truncated && !result.Truncated && result.Answer.Type == lookup.AnswerTypeOutputList {
 		result.Truncated = true
 		result.Next = state.next
 	}
 	return result, nil
 }
 
-func cursorIfNeeded(state *queryState) int {
-	if state.applied {
-		return 0
-	}
-	return state.cursor
-}
-
-func hydrate(formulas []lookup.LookupFormula, cursor int, page *outputPage, load func(*lookup.LookupFormula) (*lookup.OutputListItem, error)) (Result, error) {
+func hydrate(formulas []lookup.LookupFormula, state *queryState, page *outputPage, load func(*lookup.LookupFormula) (*lookup.OutputListItem, error)) (Result, error) {
 	outputs := make([]*lookup.OutputListItem, 0, min(len(formulas), peerhygiene.MaxLookupOutputs))
 	var result Result
-	for i := cursor; i < len(formulas); i++ {
+	for i := state.selectionStart(); i < len(formulas); i++ {
+		position := state.position(i)
 		if len(outputs) == peerhygiene.MaxLookupOutputs {
-			result.Truncated, result.Next = true, i
+			result.Truncated, result.Next = true, position
 			break
 		}
 		item, err := load(&formulas[i])
@@ -183,7 +181,7 @@ func hydrate(formulas []lookup.LookupFormula, cursor int, page *outputPage, load
 			continue
 		}
 		if err == errHydratedPageFull {
-			result.Truncated, result.Next = true, i
+			result.Truncated, result.Next = true, position
 			break
 		}
 		if err != nil {
@@ -197,13 +195,11 @@ func hydrate(formulas []lookup.LookupFormula, cursor int, page *outputPage, load
 			continue
 		}
 		if !page.add(item) {
-			result.Truncated, result.Next = true, i
+			result.Truncated, result.Next = true, position
 			break
 		}
 		outputs = append(outputs, item)
-		if page.trackPositions {
-			result.Positions = append(result.Positions, OutputPosition{Cursor: i, Omitted: result.Omitted})
-		}
+		result.Positions = append(result.Positions, OutputPosition{Cursor: position, Omitted: result.Omitted})
 	}
 	result.Answer = outputAnswer(outputs)
 	return result, nil
@@ -233,36 +229,40 @@ func hydrateOne(ctx context.Context, eng *engine.Engine, formula *lookup.LookupF
 	return &lookup.OutputListItem{Beef: beef, OutputIndex: hydrated.Outpoint.Index}, nil
 }
 
-func capOutputs(source []*lookup.OutputListItem, cursor int, limitJSON bool) (Result, error) {
+func capOutputs(source []*lookup.OutputListItem, state *queryState, limitJSON bool) (Result, error) {
 	outputs := make([]*lookup.OutputListItem, 0, min(len(source), peerhygiene.MaxLookupOutputs))
 	page := newOutputPage(limitJSON)
-	omitted := 0
-	for i := cursor; i < len(source); i++ {
+	var result Result
+	for i := state.selectionStart(); i < len(source); i++ {
+		position := state.position(i)
 		if len(outputs) == peerhygiene.MaxLookupOutputs {
-			return Result{Answer: outputAnswer(outputs), Truncated: true, Next: i, Omitted: omitted}, nil
+			result.Truncated, result.Next = true, position
+			break
 		}
 		if !page.fits(source[i]) {
-			omitted++
+			result.Omitted++
 			continue
 		}
 		if !page.add(source[i]) {
-			return Result{Answer: outputAnswer(outputs), Truncated: true, Next: i, Omitted: omitted}, nil
+			result.Truncated, result.Next = true, position
+			break
 		}
 		outputs = append(outputs, source[i])
+		result.Positions = append(result.Positions, OutputPosition{Cursor: position, Omitted: result.Omitted})
 	}
-	return Result{Answer: outputAnswer(outputs), Omitted: omitted}, nil
+	result.Answer = outputAnswer(outputs)
+	return result, nil
 }
 
 type outputPage struct {
-	trackPositions bool
-	binaryBuffers  map[*byte]struct{}
-	binaryBytes    int64
-	wireBytes      int64
-	items          int
-	limitJSON      bool
-	cachedItem     *lookup.OutputListItem
-	cachedSize     int64
-	cached         bool
+	binaryBuffers map[*byte]struct{}
+	binaryBytes   int64
+	wireBytes     int64
+	items         int
+	limitJSON     bool
+	cachedItem    *lookup.OutputListItem
+	cachedSize    int64
+	cached        bool
 }
 
 func newOutputPage(limitJSON bool) *outputPage {
