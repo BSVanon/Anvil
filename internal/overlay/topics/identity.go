@@ -11,18 +11,6 @@ package topics
 //
 // Port source: `bsv-blockchain/overlay-express-examples` →
 // `ts-stack/packages/overlays/topics/src/identity/IdentityTopicManager.ts`.
-// Admission validation uses go-sdk's canonical Certificate.Verify
-// (auth/certificates/certificate.go:146) so the signature-chain check
-// is identical to what every other canonical overlay node does. The
-// publicly-revealed-attributes check (decryptFields must yield at
-// least one non-empty entry) is preserved.
-//
-// Wallets consume this topic for paymail handle resolution
-// (BRC-52 identity certs published under the user's paymail). Anvil's
-// job is admission-only: PushDrop-decode → JSON-parse → verify
-// signature chain → admit. The wallet does client-side query +
-// VerifiableCertificate.verify() before trusting any returned cert.
-
 import (
 	"context"
 	"encoding/hex"
@@ -34,17 +22,15 @@ import (
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
+	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
 // IdentityTopicName is the BRC-87 canonical name for the BRC-52 identity
 // certificate publication topic.
 const IdentityTopicName = "tm_identity"
 
-// IdentityEntry is the metadata Anvil stores per admitted identity
-// output. The wallet-facing lookup index keys on IdentityKey (hex of
-// the subject's compressed pubkey); structured attributes live in the
-// Attributes map. Both are derived from canonical BRC-52 certificate
-// fields parsed via go-sdk's auth/certificates.
+// IdentityEntry is the metadata Anvil derives from an admitted BRC-52
+// certificate. The subject and certifier keys also serve as lookup selectors.
 type IdentityEntry struct {
 	// IdentityKey is the hex-encoded compressed subject public key
 	// from the canonical Certificate.Subject. Primary lookup key.
@@ -56,35 +42,15 @@ type IdentityEntry struct {
 	// scoping queries to a specific cert type (paymail, BRC-52, etc.).
 	CertType string `json:"cert_type,omitempty"`
 	// SerialNumber is the canonical Certificate.SerialNumber (base64).
-	SerialNumber string `json:"serial_number,omitempty"`
+	SerialNumber       string            `json:"serial_number,omitempty"`
+	RevocationOutpoint string            `json:"revocation_outpoint,omitempty"`
+	Revealed           map[string]string `json:"revealed,omitempty"`
 }
 
-// IdentityTopicManager admits BRC-52 verifiable identity certificates
-// into tm_identity. Implements the same logic as
-// IdentityTopicManager.ts:5-69 using go-sdk's canonical primitives.
-//
-// Admission contract:
-//
-//  1. Decode each output via canonical PushDrop.
-//  2. Parse field[0] as a JSON-encoded Certificate.
-//  3. Call cert.Verify(ctx) — canonical signature chain validation
-//     against the certifier's pubkey using the canonical "certificate
-//     signature" protocol ID.
-//  4. Admit the output index. A cert that decoded but failed
-//     verification is skipped and its reason logged at Debug via the
-//     injected logger; non-identity outputs are skipped silently.
-//
-// Why no DecryptFields check? The TS impl also calls
-// `certificate.decryptFields(anyoneWallet)` to verify >= 1 attribute
-// is publicly revealed. go-sdk's VerifiableCertificate.DecryptFields
-// exists but requires a Keyring map — the PushDrop wire format
-// publishes the Certificate base type only, not VerifiableCertificate.
-// The publicly-revealed check is therefore deferred to the wallet
-// (which has access to its own ProtoWallet and full
-// VerifiableCertificate decode path). Anvil admits cryptographically
-// valid certs; the wallet does the semantic check. This is a documented
-// divergence from the TS impl pending a follow-up that adds keyring
-// extraction.
+// IdentityTopicManager checks the subject's PushDrop field signature,
+// the certifier's BRC-52 signature and the public revelation keyring.
+// See ts-stack f999e0c1 overlays/topics/src/identity/IdentityTopicManager.ts:11-49
+// and ts-sdk 9e3ede6b src/identity/IdentityClient.ts:78-99.
 type IdentityTopicManager struct {
 	log admitLogger
 }
@@ -115,24 +81,28 @@ func (m *IdentityTopicManager) AdmitContext(ctx context.Context, txData []byte, 
 	var coinsRemoved []int
 	outputMetadata := make(map[int]json.RawMessage)
 
-	for i, out := range tx.Outputs {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	overLimit := identityOutputLimitExceeded(tx)
+	for i := range tx.Outputs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if out.LockingScript == nil {
+		checked, verdict := checkIdentityOutput(ctx, tx, uint32(i), overLimit)
+		if verdict.Kind == Refused {
+			m.log.skip(IdentityTopicName, i, verdict.Code)
+		}
+		if verdict.Kind != Admit {
 			continue
 		}
-		entry, err := ParseIdentityOutput(ctx, out.LockingScript.Bytes())
-		if err != nil {
-			// The output decoded as an identity cert but failed
-			// signature-chain verification. Canonical logs
-			// console.error("Error parsing output i", error); mirror that
-			// at Debug so the bounce is diagnosable. Admission skips.
-			m.log.skip(IdentityTopicName, i, err)
-			continue
-		}
-		if entry == nil {
-			continue // not an identity output — skip silently
+		entry := IdentityEntry{
+			IdentityKey:        checked.Subject,
+			CertifierKey:       checked.Certifier,
+			CertType:           checked.Type,
+			SerialNumber:       checked.SerialNumber,
+			RevocationOutpoint: checked.RevocationOutpoint,
+			Revealed:           checked.Revealed,
 		}
 		outputsToAdmit = append(outputsToAdmit, i)
 		if meta, err := json.Marshal(entry); err == nil {
@@ -140,8 +110,7 @@ func (m *IdentityTopicManager) AdmitContext(ctx context.Context, txData []byte, 
 		}
 	}
 
-	// Identity certs are spent-by-overwrite: publishing an updated cert
-	// for the same identity replaces the previous one.
+	// ts-stack f999e0c1 IdentityTopicManager.ts:63-82 retains no prior outputs.
 	for i := range previousUTXOs {
 		coinsRemoved = append(coinsRemoved, i)
 	}
@@ -162,11 +131,13 @@ func (m *IdentityTopicManager) AdmitContext(ctx context.Context, txData []byte, 
 
 // GetDocumentation returns the human-readable purpose of the topic.
 func (m *IdentityTopicManager) GetDocumentation() string {
-	return "Identity (BRC-52) Topic Manager: admits verifiable identity certificates published as " +
-		"PushDrop outputs. Wallets use this topic to publish BRC-52 identity claims (paymail handles, " +
-		"DID-style identifiers, etc.) for public discovery. Anvil validates the certificate's signature " +
-		"chain against the certifier's pubkey using canonical go-sdk primitives and admits if valid; " +
-		"the client wallet does the public-attribute decryption + final trust decision."
+	return "Identity (BRC-52) Topic Manager: admits PushDrop identity certificates with a valid " +
+		"subject field signature, a valid certifier certificate signature, and at least one publicly revealed attribute.\n\n" +
+		"Certificate field order\n" +
+		"Anvil verifies certificates signed in UTF-8 byte order or CLDR root order. " +
+		"Use lowercase ASCII field names and sign in one of these orders. " +
+		"Locale-specific ordering or collation differences can lead to a cert_signature refusal. " +
+		"See BRC-52, Field Encoding and Historical Ordering."
 }
 
 // GetMetadata returns machine-readable metadata.
@@ -183,8 +154,8 @@ func (m *IdentityTopicManager) GetMetadata() map[string]interface{} {
 // signed cert, (nil, nil) on a non-identity script, (nil, err) on a
 // signature-verification failure.
 //
-// Exported so the lookup service can re-derive IdentityEntry from
-// admitted output scripts.
+// The legacy lookup index uses this script-only path until it can apply
+// CheckIdentityOutput to the whole transaction.
 func ParseIdentityOutput(ctx context.Context, scriptBytes []byte) (*IdentityEntry, error) {
 	if len(scriptBytes) == 0 {
 		return nil, nil
@@ -203,14 +174,30 @@ func ParseIdentityOutput(ctx context.Context, scriptBytes []byte) (*IdentityEntr
 	if len(fields) < 2 {
 		return nil, nil
 	}
-	var cert certificates.Certificate
-	if err := json.Unmarshal(fields[0], &cert); err != nil {
+	text, err := decodeIdentityJSON(fields[0])
+	if err != nil {
+		return nil, nil
+	}
+	var cert struct {
+		certificates.Certificate
+		RawFields json.RawMessage `json:"fields"`
+	}
+	if err := json.Unmarshal(text, &cert); err != nil {
 		return nil, nil // not a JSON cert — not an identity output
 	}
-	// Canonical signature chain validation. Mirrors
-	// IdentityTopicManager.ts:46 `await certificate.verify()`.
-	if err := cert.Verify(ctx); err != nil {
+	names, _, ok := orderedIdentityFields(cert.RawFields)
+	if !ok {
+		return nil, nil
+	}
+	if len(cert.RawFields) != 0 && json.Unmarshal(cert.RawFields, &cert.Fields) != nil {
+		return nil, nil
+	}
+	verifier, err := wallet.NewProtoWallet(wallet.ProtoWalletArgs{Type: wallet.ProtoWalletArgsTypeAnyone})
+	if err != nil {
 		return nil, fmt.Errorf("identity: certificate verify: %w", err)
+	}
+	if verifyIdentityCertificate(ctx, verifier, &cert.Certificate, names) == certificateSignatureInvalid {
+		return nil, fmt.Errorf("identity: certificate verify: %w", certificates.ErrInvalidSignature)
 	}
 
 	return &IdentityEntry{

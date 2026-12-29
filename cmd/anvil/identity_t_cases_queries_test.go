@@ -204,6 +204,16 @@ func identityTDuplicates(t *testing.T, subject string) error {
 	} {
 		t.Run(variant.name, func(t *testing.T) {
 			tx := overlaytest.SpendingTx(t, f.output(t, variant.body))
+			if subject == "standalone" {
+				checked, verdict := topics.CheckIdentityOutput(t.Context(), tx, 0)
+				expected := topics.Verdict{Kind: topics.Admit}
+				if !variant.want {
+					expected = topics.Verdict{Kind: topics.Refused, Code: "keyring_decrypt"}
+				}
+				result = faultKeepViolation(result, faultCheckRule("RR8", variant.name+" standalone verdict differs",
+					verdict == expected && (checked != nil) == variant.want))
+				return
+			}
 			point := identityTPoint(tx, 0)
 			var want []string
 			if variant.want {

@@ -181,6 +181,15 @@ curl -X POST https://overlay-us-1.bsvb.tech/lookup \
 
 Empty result means propagation is still pending — give it 30 minutes (the `SyncAdvertisements` cadence) and try again. A populated result means you're discoverable to the wider BSV ecosystem.
 
+#### Certificate field order
+
+Anvil's `tm_identity` verifies certificate signatures using UTF-8 byte order or
+CLDR root order (`golang.org/x/text/collate` with `language.Und`). Use lowercase
+ASCII field names and sign in one of those orders. Locale-specific ordering or
+differences in collation data can lead to a `cert_signature` refusal.
+See [BRC-52, Field Encoding and Historical Ordering](https://github.com/bitcoin-sv/BRCs/blob/c2cfa5d78d4588fa4c794025eb9de0185af3fee9/peer-to-peer/0052.md#field-encoding-and-historical-ordering).
+The certificate type and serial number must each decode, as standard Base64, to exactly 32 bytes. Line breaks and unused padding bits are ignored, as in the reference SDKs. Anvil refuses any other width, and refuses URL-safe or unpadded spellings. See [BRC-52, Primitive Types](https://github.com/bitcoin-sv/BRCs/blob/c2cfa5d78d4588fa4c794025eb9de0185af3fee9/peer-to-peer/0052.md#primitive-types).
+
 ## Rollback (if anything goes wrong)
 
 ```bash

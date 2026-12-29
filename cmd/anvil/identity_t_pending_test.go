@@ -27,7 +27,6 @@ var identityTPending = map[faultPair]identityTPendingPair{
 	{"RT-6", "index"}:                      {"3.0c", []string{"RR5"}},
 	{"RT-10", "index"}:                     {"3.2a", []string{"RR7"}},
 	{"RT-11", "index"}:                     {"3.2b", []string{"RR1"}},
-	{"RT-12", "admission"}:                 {"3.0a", []string{"RR8"}},
 	{"RT-12", "index"}:                     {"3.0b", []string{"RR8"}},
 	{"RT-12", "conversion"}:                {"3.0c", []string{"RR8"}},
 	{"RT-13", "index"}:                     {"3.0c", []string{"RR2"}},
@@ -236,7 +235,7 @@ func TestIdentityT(t *testing.T) {
 	s.run("RT-9", subject, []string{"RR7"}, identityTTies)
 	s.run("RT-10", subject, []string{"RR7"}, identityTPages)
 	s.run("RT-11", subject, []string{"RR1"}, identityTFiltered)
-	s.run("RT-12", []string{"admission", "index", "conversion"}, []string{"RR8"}, identityTDuplicates)
+	s.run("RT-12", []string{"standalone", "admission", "index", "conversion"}, []string{"RR8"}, identityTDuplicates)
 	s.run("RT-13", subject, []string{"RR13", "RR2"}, identityTStaleLegacy)
 	s.run("RT-14", subject, []string{"RR1", "RR3"}, identityTThreeSurfaces)
 	s.run("RT-15", []string{"serving", "requesting", "round"}, []string{"RR3", "RR4"}, identityTGASP)

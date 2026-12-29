@@ -1,0 +1,14 @@
+{
+  "txid": "bf90561040a3947c2cb49ec5beef53a922516d95b9986145155d8fc3561bc254",
+  "locale": "da-DK",
+  "type": "XgCFdUfxEcI+3xtDjsIuSAjMl5EwzCUjsQc45ds1lC8=",
+  "fieldOrder": [
+    "domain",
+    "handle"
+  ],
+  "certificateVerified": true,
+  "revealed": {
+    "handle": "example",
+    "domain": "example.test"
+  }
+}

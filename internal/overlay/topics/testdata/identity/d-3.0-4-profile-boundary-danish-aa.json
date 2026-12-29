@@ -1,0 +1,15 @@
+{
+  "txid": "178653f08c7ce8edc346d7b5b47ecb34e917005d3c1a1343739c8bd4cfbf3eee",
+  "locale": "da-DK",
+  "type": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  "fieldOrder": [
+    "display",
+    "hidden",
+    "aa"
+  ],
+  "certificateVerified": true,
+  "revealed": {
+    "display": "Sample café",
+    "aa": "✓ example"
+  }
+}

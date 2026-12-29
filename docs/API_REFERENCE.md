@@ -1536,6 +1536,8 @@ under the submit's deadline: a submit whose deadline passes while a transaction
 with many outputs is still being checked ends with `504`, as for any other part
 of the submit that the deadline cuts short.
 
+For `tm_identity` admission refusals with reason `cert_signature`, see [Certificate field order](operator/overlay-migration.md#certificate-field-order).
+
 Both submit routes use the same coded body for the v3.9.7 declared-topic
 admission refusals. In a submit tagged with several topics, a refusal from any
 one topic refuses the whole submit.

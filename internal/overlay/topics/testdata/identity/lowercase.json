@@ -1,0 +1,15 @@
+{
+  "txid": "af04c3d1efafa49781fe2986a512daab4ec740eb48c56cef67584023ffb873ba",
+  "locale": "en-US",
+  "type": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+  "fieldOrder": [
+    "alpha",
+    "beta",
+    "zeta"
+  ],
+  "certificateVerified": true,
+  "revealed": {
+    "zeta": "Sample café",
+    "alpha": "✓ example"
+  }
+}
