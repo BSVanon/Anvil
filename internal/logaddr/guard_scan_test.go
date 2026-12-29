@@ -32,6 +32,7 @@ type finding struct {
 	pos  token.Position
 	msg  string
 	sink token.Position
+	bits taint
 }
 
 func (f finding) String() string { return fmt.Sprintf("%s: %s", f.pos, f.msg) }
@@ -42,9 +43,10 @@ const (
 	addr taint = 1 << iota
 	request
 	upstream
-	peerAddr // Peer record reads use the same address sanitizer as addr.
-	payment  // Parsed payment material, including numeric fields.
-	allTaint = addr | request | upstream | peerAddr | payment
+	peerAddr          // Peer record reads use the same address sanitizer as addr.
+	payment           // Parsed payment material, including numeric fields.
+	privateDiagnostic // Errors and transaction identifiers, including formatted text.
+	allTaint          = addr | request | upstream | peerAddr | payment | privateDiagnostic
 )
 
 // flow records allowed bits per input. Slot zero contains concrete sources;
@@ -287,7 +289,11 @@ func (s *scanner) expr(e ast.Expr) flow {
 	if mask == 0 {
 		return nil
 	}
-	return s.exprValue(e).keep(mask)
+	value := s.exprValue(e)
+	if !s.graph.localOnly && privateDiagnosticType(t) {
+		value = value.join(flow{0: privateDiagnostic})
+	}
+	return value.keep(mask)
 }
 
 func (s *scanner) exprValue(e ast.Expr) flow {

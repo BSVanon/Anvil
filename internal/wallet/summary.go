@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
@@ -219,7 +220,7 @@ func (nw *NodeWallet) Summary(ctx context.Context) (*WalletSummary, error) {
 func (nw *NodeWallet) handleSummary(w http.ResponseWriter, r *http.Request) {
 	summary, err := nw.Summary(r.Context())
 	if err != nil {
-		slog.Warn("wallet summary failed", "error", err)
+		slog.Warn("wallet summary failed", "error_class", netguard.ErrorClass(err))
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "wallet summary unavailable"})
 		return
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -43,7 +44,7 @@ func (f *ProofFetcher) checkProviderProof(txid string, proof txsource.Proof, kno
 	if err != nil {
 		return 0, "", fmt.Errorf("malformed proof: %w", err)
 	}
-	heights, unresolved := f.proofHeights(txid, proof, knownHeight)
+	heights, unresolved := f.proofHeights(proof, knownHeight)
 	if len(heights) == 0 {
 		return 0, "", errors.New(unresolved)
 	}
@@ -69,7 +70,7 @@ func (f *ProofFetcher) checkProviderProof(txid string, proof txsource.Proof, kno
 		ok, err := f.headerLookup.IsValidRootForHeight(context.Background(), root, h)
 		if err != nil {
 			f.debug("spv: could not read this node's header root to check a provider proof",
-				"txid", txid, "provider", proof.Source, "height", h, "err", err)
+				"provider", proof.Source, "height", h, "code", "header_unreadable", "error_class", netguard.ErrorClass(err))
 			checked = append(checked, fmt.Sprintf("%d (header unreadable)", h))
 			continue
 		}
@@ -86,10 +87,10 @@ func (f *ProofFetcher) checkProviderProof(txid string, proof txsource.Proof, kno
 // target's height in this node's own headers first, then knownHeight when
 // that is set and different. With none, the second result says precisely
 // why the height is unresolved.
-func (f *ProofFetcher) proofHeights(txid string, proof txsource.Proof, knownHeight uint32) ([]uint32, string) {
+func (f *ProofFetcher) proofHeights(proof txsource.Proof, knownHeight uint32) ([]uint32, string) {
 	var heights []uint32
 	if proof.TargetIsHash {
-		if h, ok := f.targetHeight(txid, proof); ok {
+		if h, ok := f.targetHeight(proof); ok {
 			heights = append(heights, h)
 		}
 	}
@@ -108,7 +109,7 @@ func (f *ProofFetcher) proofHeights(txid string, proof txsource.Proof, knownHeig
 // targetHeight resolves proof's block-hash target through this node's own
 // headers. A target that is not exactly 64 hex characters, or a block these
 // headers do not hold, gives no height.
-func (f *ProofFetcher) targetHeight(txid string, proof txsource.Proof) (uint32, bool) {
+func (f *ProofFetcher) targetHeight(proof txsource.Proof) (uint32, bool) {
 	if len(proof.TargetHash) != 2*p2pchainhash.HashSize {
 		return 0, false
 	}
@@ -122,7 +123,7 @@ func (f *ProofFetcher) targetHeight(txid string, proof txsource.Proof) (uint32, 
 	h, err := f.headerLookup.HeightForHash(hash)
 	if err != nil {
 		f.debug("spv: a provider proof's block hash is not in this node's headers",
-			"txid", txid, "provider", proof.Source, "err", err)
+			"provider", proof.Source, "code", "header_unavailable", "error_class", netguard.ErrorClass(err))
 		return 0, false
 	}
 	return h, true

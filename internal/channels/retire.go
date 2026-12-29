@@ -3,6 +3,7 @@ package channels
 import (
 	"errors"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -54,7 +55,7 @@ func (s *Service) retireTerminal(tip uint32) {
 		lock.Lock()
 		if current, ok := s.store.admissionEntry(entry.ChannelID); ok && !s.store.IsUnavailable(entry.ChannelID) && s.retirable(current, tip) {
 			if err := s.store.Delete(entry.ChannelID); err != nil {
-				s.store.warn("terminal channel record not retired; retrying", "channel", entry.ChannelID, "error", err.Error())
+				s.store.warn("terminal channel record not retired; retrying", "error_class", netguard.ErrorClass(err))
 			}
 		}
 		lock.Unlock()

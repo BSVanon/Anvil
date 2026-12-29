@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 type Store struct {
@@ -169,8 +171,7 @@ func (s *Store) IsUnavailable(channelID string) bool {
 }
 
 // poisonLocked marks channelID durability-uncertain until a restart and tells
-// the operator so (CH2-P1): the channel id and the failure only, never a key,
-// a signature or the payer.
+// the operator so (CH2-P1) with a fixed warning and a failure class.
 func (s *Store) poisonLocked(channelID string, kind poisonKind, err error) error {
 	if s.poisoned == nil {
 		s.poisoned = make(map[string]poisonKind)
@@ -179,12 +180,11 @@ func (s *Store) poisonLocked(channelID string, kind poisonKind, err error) error
 		s.poisoned[channelID] = kind
 	}
 	s.warn("channel record durability is uncertain; the channel refuses changes until the node restarts",
-		"channel", channelID, "error", err.Error())
+		"error_class", netguard.ErrorClass(err))
 	return coded(CodeUnavailable, err)
 }
 
-// warn logs an operator notice. Callers pass channel ids and failure text
-// only, never a key, a signature or a payer identity.
+// warn logs an operator notice with a fixed message and classified fields.
 func (s *Store) warn(msg string, args ...any) {
 	logger := s.logger
 	if logger == nil {

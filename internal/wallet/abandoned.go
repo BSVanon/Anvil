@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/defs"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
@@ -67,6 +68,6 @@ func (nw *NodeWallet) abortAbandonedActions() {
 	ctx, cancel := context.WithTimeout(context.Background(), walletAbandonedAbortDeadline)
 	defer cancel()
 	if _, err := nw.AbortAllUnsignedActions(ctx); err != nil {
-		nw.logger.Warn("the unsigned wallet actions were not aborted; the next start retries", "error", err)
+		nw.logger.Warn("the unsigned wallet actions were not aborted; the next start retries", "error_class", netguard.ErrorClass(err))
 	}
 }

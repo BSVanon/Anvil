@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -123,7 +124,7 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, pin c
 			basket = *output.BasketName
 		}
 		if err := c.r.store.RelinquishOutput(ctx, basket, txid, output.Vout); err != nil {
-			c.r.logger.DebugContext(ctx, "wallet reconcile output not relinquished", "txid", txid, "vout", output.Vout, "error", err)
+			c.r.logger.DebugContext(ctx, "wallet reconcile output not relinquished", "vout", output.Vout, "error_class", netguard.ErrorClass(err))
 			waiting++
 			continue
 		}
@@ -139,7 +140,7 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, pin c
 	after, err := c.r.store.UserUTXOs(ctx, called)
 	if err != nil {
 		// The calls were made, but whether they took is not known.
-		c.r.logger.DebugContext(ctx, "wallet reconcile relinquish not read back", "txid", txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile relinquish not read back", "error_class", netguard.ErrorClass(err))
 		return 0, waiting + len(called), complete, moved, nil
 	}
 	for _, id := range called {
@@ -160,7 +161,7 @@ func (c *reconcileCycle) relinquishChunk(ctx context.Context, txid string, pin c
 func (c *reconcileCycle) relinquishFast(ctx context.Context, it *reconcileItem) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			c.r.logger.DebugContext(ctx, "wallet reconcile relinquish panicked", "txid", it.txid)
+			c.r.logger.DebugContext(ctx, "wallet reconcile relinquish panicked")
 		}
 	}()
 	if it.row == nil || it.row.TxID == nil {
@@ -168,7 +169,7 @@ func (c *reconcileCycle) relinquishFast(ctx context.Context, it *reconcileItem) 
 	}
 	rows, err := c.r.store.WalletTxs(ctx, []string{*it.row.TxID})
 	if err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile failed row not read back", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile failed row not read back", "error_class", netguard.ErrorClass(err))
 		return
 	}
 	row := rows[*it.row.TxID]
@@ -180,7 +181,7 @@ func (c *reconcileCycle) relinquishFast(ctx context.Context, it *reconcileItem) 
 	}
 	result, err := c.relinquish(ctx, row.ID, it.txid, it.decision.pin, c.fast.take, 1)
 	if err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "error_class", netguard.ErrorClass(err))
 	}
 	it.relinquished, it.waiting = result.relinquished, result.waiting
 	if result.moved {

@@ -53,17 +53,22 @@ func TestLogPrivacyNetworkSiteFixtures(t *testing.T) {
 		expected[fixture.site] = fixture.arguments
 	}
 	checkLogSites(t, sites, func(t *testing.T, call *ast.CallExpr, site logSite, positions *token.FileSet) {
-		var args strings.Builder
-		for i, arg := range call.Args[1:] {
-			if i != 0 {
-				args.WriteString(", ")
-			}
-			if err := format.Node(&args, positions, arg); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got, want := args.String(), expected[site]; got != want {
-			t.Errorf("%s: log arguments = %s, want %s", positions.Position(call.Pos()), got, want)
-		}
+		checkLogSiteArguments(t, call, positions, expected[site])
 	})
+}
+
+func checkLogSiteArguments(t *testing.T, call *ast.CallExpr, positions *token.FileSet, want string) {
+	t.Helper()
+	var args strings.Builder
+	for i, arg := range call.Args[fixtureLogMessageIndex(call)+1:] {
+		if i != 0 {
+			args.WriteString(", ")
+		}
+		if err := format.Node(&args, positions, arg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := args.String(); got != want {
+		t.Errorf("%s: log arguments = %s, want %s", positions.Position(call.Pos()), got, want)
+	}
 }

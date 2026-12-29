@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/store"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -97,13 +98,13 @@ func Open(path string, opts Options) (*Store, error) {
 	// A count that fails here does not stop the node: it opens refusing new
 	// quotes, and the sweep recounts (toll_count.go).
 	if err := s.countTollBindings(); err != nil {
-		log.Printf("capbox: counting toll bindings failed, new quotes are refused until it succeeds: %v", err)
+		log.Printf("capbox: counting toll bindings failed, new quotes are refused until it succeeds: %v", netguard.ErrorClass(err))
 		s.markTollCountUnknown()
 	}
 	// A failed sweep here only leaves retired bindings for the next pass
 	// (send-time checks never depend on it), so the node still opens.
 	if err := s.sweepTollQuotes(true); err != nil {
-		log.Printf("capbox: startup toll binding sweep failed: %v", err)
+		log.Printf("capbox: startup toll binding sweep failed: %v", netguard.ErrorClass(err))
 	}
 	return s, nil
 }

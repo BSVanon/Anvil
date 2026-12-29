@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -85,14 +86,14 @@ func (c *reconcileCycle) sweep(ctx context.Context, it *reconcileItem) bool {
 		c.counts.SweptRefused++
 	default:
 		c.r.backoff.fail(holdKey)
-		c.r.logger.DebugContext(ctx, "wallet reconcile re-post got no clear answer", "txid", it.txid)
+		c.r.logger.DebugContext(ctx, "wallet reconcile re-post got no clear answer")
 		return false
 	}
 	c.r.backoff.clear(holdKey)
 	if err := c.r.store.SetKeyValue(ctx, key, []byte(c.now.UTC().Format(time.RFC3339Nano))); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile re-post time not written", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile re-post time not written", "error_class", netguard.ErrorClass(err))
 	}
-	c.r.logger.DebugContext(ctx, "wallet reconcile re-posted a sweep", "txid", it.txid, "result", string(result.Result))
+	c.r.logger.DebugContext(ctx, "wallet reconcile re-posted a sweep", "accepted", result.Result == wdk.PostedTxIDResultSuccess)
 	return true
 }
 

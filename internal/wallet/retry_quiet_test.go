@@ -14,6 +14,8 @@ import (
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk/primitives"
 )
 
+const retryStorePath = "/private/retry/store"
+
 type failingWaitingSender struct {
 	logger *slog.Logger
 	txid   string
@@ -21,7 +23,7 @@ type failingWaitingSender struct {
 
 func (s failingWaitingSender) SendWaitingTransactions(ctx context.Context, _ time.Duration) (*wdk.ProcessActionResult, error) {
 	s.logger.ErrorContext(ctx, "Failed to broadcast waiting batch", "batchName", s.txid)
-	return nil, fmt.Errorf("broadcast waiting batch %s: refused", s.txid)
+	return nil, fmt.Errorf("broadcast waiting batch %s: refused by %s", s.txid, retryStorePath)
 }
 
 func TestWaitingTransactionRetryQuietsTxidsWithoutReconcileCount(t *testing.T) {
@@ -44,7 +46,7 @@ func TestWaitingTransactionRetryQuietsTxidsWithoutReconcileCount(t *testing.T) {
 		var record struct {
 			Level        string `json:"level"`
 			Message      string `json:"msg"`
-			Error        string `json:"error"`
+			ErrorClass   string `json:"error_class"`
 			QuietedLines int64  `json:"quieted_lines"`
 		}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
@@ -57,8 +59,8 @@ func TestWaitingTransactionRetryQuietsTxidsWithoutReconcileCount(t *testing.T) {
 			libraryDebug = true
 		}
 		if record.Level == "WARN" && record.Message == "wallet retry of waiting transactions failed" {
-			if record.Error != "broadcast waiting batch <txid>: refused" || record.QuietedLines != 1 {
-				t.Fatalf("retry warning=%+v", record)
+			if record.ErrorClass != "other" || record.QuietedLines != 1 || strings.Contains(line, retryStorePath) {
+				t.Fatalf("retry warning=%s", line)
 			}
 			retryWarning = true
 		}

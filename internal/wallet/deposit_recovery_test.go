@@ -85,7 +85,8 @@ func TestDepositReplayConflictsWithReplacementWallet(t *testing.T) {
 			require.NoError(t, readErr)
 			require.Equal(t, records, written)
 			replacement.Close()
-			require.Regexp(t, `(?m) msg="wallet deposit conflict" txid=`+txid+`$`, logs.String())
+			require.Regexp(t, `(?m) msg="wallet deposit conflict"$`, logs.String())
+			require.NotContains(t, logs.String(), txid)
 			require.Equal(t, 1, bytes.Count(logs.Bytes(), []byte("wallet deposit conflict")))
 		})
 	}

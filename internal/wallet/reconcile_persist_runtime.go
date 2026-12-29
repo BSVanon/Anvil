@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 const (
@@ -38,7 +40,7 @@ func (r *Reconciler) configurePersistence(ctx context.Context, persistence *reco
 	state, err := readSettledState(persistence.path)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
-			r.logger.Warn("wallet reconcile settled state was not usable; re-checking", "error", err)
+			r.logger.Warn("wallet reconcile settled state was not usable; re-checking", "error_class", netguard.ErrorClass(err))
 		}
 		r.markRestartRecheck(ctx, persistence.restarting)
 		return
@@ -50,7 +52,7 @@ func (r *Reconciler) configurePersistence(ctx context.Context, persistence *reco
 	for attempt := 0; attempt < reconcileRestoreAttempts; attempt++ {
 		read := readPersistenceGeneration(ctx, persistence)
 		if read.err != nil {
-			r.logger.Warn("wallet reconcile generation could not be checked; re-checking", "error", read.err)
+			r.logger.Warn("wallet reconcile generation could not be checked; re-checking", "error_class", netguard.ErrorClass(read.err))
 			r.markRestartRecheck(ctx, persistence.restarting)
 			return
 		}
@@ -139,7 +141,7 @@ func (r *Reconciler) checkPersistedGeneration(ctx context.Context) {
 	read := readPersistenceGeneration(ctx, p)
 	if read.err != nil && !errors.Is(read.err, context.Canceled) && !errors.Is(read.err, context.DeadlineExceeded) {
 		r.invalidatePersistedGeneration()
-		r.logger.Warn("wallet reconcile generation became unreadable; re-checking", "error", read.err)
+		r.logger.Warn("wallet reconcile generation became unreadable; re-checking", "error_class", netguard.ErrorClass(read.err))
 		return
 	}
 	if read.err != nil || !read.stable {
@@ -189,7 +191,7 @@ func (r *Reconciler) persistSettledLocked(snap ReconcileSnapshot) bool {
 		return true
 	}
 	if err != nil {
-		r.logger.Warn("wallet reconcile settled state was not saved", "error", err)
+		r.logger.Warn("wallet reconcile settled state was not saved", "error_class", netguard.ErrorClass(err))
 		p.loaded = false
 		p.retryPersist, p.inconclusive = false, 0
 		_ = os.Remove(p.path)
@@ -205,13 +207,13 @@ func (r *Reconciler) persistSettledLocked(snap ReconcileSnapshot) bool {
 	// Remove an older valid marker first. A crash or write failure between the
 	// remove and rename is deliberately the safe state: the next boot re-walks.
 	if err := os.Remove(p.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		r.logger.Warn("wallet reconcile settled state was not saved", "error", err)
+		r.logger.Warn("wallet reconcile settled state was not saved", "error_class", netguard.ErrorClass(err))
 		p.loaded = false
 		p.retryPersist, p.inconclusive = false, 0
 		return false
 	}
 	if err := writeSettledState(p.path, state); err != nil {
-		r.logger.Warn("wallet reconcile settled state was not saved", "error", err)
+		r.logger.Warn("wallet reconcile settled state was not saved", "error_class", netguard.ErrorClass(err))
 		p.loaded = false
 		p.retryPersist, p.inconclusive = false, 0
 		_ = os.Remove(p.path)

@@ -113,8 +113,8 @@ func checkLogSites(t *testing.T, sites []logSite, check func(*testing.T, *ast.Ca
 				if !ok {
 					return true
 				}
-				msg := fixtureLogMessageIndex(call)
-				if msg >= 0 && msg < len(call.Args) && fixtureLogLabel(call.Args[msg]) == site.message {
+				index := fixtureLogMessageIndex(call)
+				if index >= 0 && index < len(call.Args) && fixtureLogLabel(call.Args[index]) == site.message {
 					count++
 					check(t, call, site, positions)
 				}
@@ -133,8 +133,12 @@ func fixtureLogMessageIndex(call *ast.CallExpr) int {
 		return -1
 	}
 	switch sel.Sel.Name {
-	case "Debug", "Info", "Warn", "Error":
+	case "Debug", "Info", "Warn", "Error", "Printf", "debug", "warn":
 		return 0
+	case "DebugContext", "InfoContext", "WarnContext", "ErrorContext":
+		return 1
+	case "Log":
+		return 2
 	case "WarnLookup":
 		if fixtureLogLabel(sel.X) == "lookupguard" {
 			return 1

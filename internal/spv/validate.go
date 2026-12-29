@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
@@ -108,7 +109,7 @@ func checkStructure(beef []byte) (*Result, string, *beefnorm.BEEF, []byte) {
 
 	n, err := safeParse(beef)
 	if err != nil {
-		slog.Debug("SPV BEEF parse failed", "error", err)
+		slog.Debug("SPV BEEF parse failed", "error_class", netguard.ErrorClass(err))
 		result := &Result{Valid: false, Confidence: ConfidenceInvalid}
 		reason := "parse_beef"
 		switch {
@@ -130,7 +131,7 @@ func checkStructure(beef []byte) (*Result, string, *beefnorm.BEEF, []byte) {
 	// Callers store and relay only V1 and Atomic BEEFs. Apply the same
 	// post-parse format rule as the tip-update credential.
 	if err := beefnorm.ValidateRelayFormat(n); err != nil {
-		slog.Debug("SPV BEEF transaction parse failed", "error", err)
+		slog.Debug("SPV BEEF transaction parse failed", "error_class", netguard.ErrorClass(err))
 		result := &Result{
 			Valid:      false,
 			Confidence: ConfidenceInvalid,
@@ -140,7 +141,7 @@ func checkStructure(beef []byte) (*Result, string, *beefnorm.BEEF, []byte) {
 	}
 	normalized, err := n.Bytes()
 	if err != nil {
-		slog.Warn("SPV BEEF serialization failed", "error", err)
+		slog.Warn("SPV BEEF serialization failed", "error_class", netguard.ErrorClass(err))
 		result := &Result{
 			Valid:      false,
 			Confidence: ConfidenceInvalid,
@@ -193,7 +194,7 @@ func (v *Validator) ValidateBEEF(ctx context.Context, beef []byte) (*Result, err
 	// path walking.
 	valid, err := n.Beef.Verify(ctx, v.tracker, false)
 	if err != nil {
-		slog.Warn("SPV BEEF verification failed", "error", err)
+		slog.Warn("SPV BEEF verification failed", "error_class", netguard.ErrorClass(err))
 		result := &Result{
 			Valid:      false,
 			TxID:       txid,

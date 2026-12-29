@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"strconv"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 var errStrandedCount = errors.New("the stored stranded count is not a count")
@@ -36,7 +38,7 @@ func (c *reconcileCycle) recordStranded(ctx context.Context) (int64, bool) {
 		seen[outpoint] = true
 		_, marked, err := store.GetKeyValue(ctx, reconcileStrandedPrefix+outpoint)
 		if err != nil {
-			c.r.logger.DebugContext(ctx, "wallet reconcile stranded marker unreadable", "error", err)
+			c.r.logger.DebugContext(ctx, "wallet reconcile stranded marker unreadable", "error_class", netguard.ErrorClass(err))
 			continue
 		}
 		if !marked {
@@ -45,7 +47,7 @@ func (c *reconcileCycle) recordStranded(ctx context.Context) (int64, bool) {
 	}
 	count, err := readStrandedCount(ctx, store)
 	if err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile stranded count unreadable", "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile stranded count unreadable", "error_class", netguard.ErrorClass(err))
 		return 0, false
 	}
 	if len(fresh) == 0 {
@@ -53,13 +55,13 @@ func (c *reconcileCycle) recordStranded(ctx context.Context) (int64, bool) {
 	}
 	count += int64(len(fresh))
 	if err := store.SetKeyValue(ctx, reconcileStrandedCount, []byte(strconv.FormatInt(count, 10))); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile stranded count not written", "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile stranded count not written", "error_class", netguard.ErrorClass(err))
 		return 0, false
 	}
 	c.counts.Stranded = len(fresh)
 	for _, outpoint := range fresh {
 		if err := store.SetKeyValue(ctx, reconcileStrandedPrefix+outpoint, []byte("1")); err != nil {
-			c.r.logger.DebugContext(ctx, "wallet reconcile stranded marker not written", "error", err)
+			c.r.logger.DebugContext(ctx, "wallet reconcile stranded marker not written", "error_class", netguard.ErrorClass(err))
 		}
 	}
 	return count, true

@@ -162,8 +162,7 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 	if walletBroadcastRefused(txid, answer) {
 		message := boundedWalletAnswer(answer.Message)
 		// A log-quiet caller's line (internal/logquiet) goes to debug.
-		s.logger.Log(ctx, logquiet.Level(ctx, slog.LevelWarn), "wallet transaction refused by broadcaster",
-			"txid", txid, "message", message)
+		s.logger.Log(ctx, logquiet.Level(ctx, slog.LevelWarn), "wallet transaction refused by broadcaster")
 		return wdk.PostedTxID{
 			Result: wdk.PostedTxIDResultError,
 			TxID:   txid,
@@ -188,9 +187,9 @@ func (s *AnvilServices) ambiguousResult(ctx context.Context, txid, answer string
 	// A log-quiet caller's line (internal/logquiet) goes to debug and spends
 	// no warning slot.
 	if logquiet.Quiet(ctx) {
-		s.logger.DebugContext(ctx, "wallet transaction is still waiting for broadcaster acceptance", "txid", txid, "message", answer)
+		s.logger.DebugContext(ctx, "wallet transaction is still waiting for broadcaster acceptance")
 	} else if s.broadcasts.markAmbiguousLogged(txid) {
-		s.logger.WarnContext(ctx, "wallet transaction is still waiting for broadcaster acceptance", "txid", txid, "message", answer)
+		s.logger.WarnContext(ctx, "wallet transaction is still waiting for broadcaster acceptance")
 	}
 	return walletAmbiguousResult(txid, answer)
 }
@@ -202,10 +201,8 @@ func (s *AnvilServices) runWalletPost(ctx context.Context, txid string, post fun
 			if len(stack) > walletRetryStackLimit {
 				stack = stack[:walletRetryStackLimit]
 			}
+			panicType := fmt.Sprintf("%T", recovered)
 			if logquiet.Quiet(ctx) {
-				// A log-quiet caller's lines name no txid, and no panic
-				// value, which can carry one: only its type.
-				panicType := fmt.Sprintf("%T", recovered)
 				s.logger.ErrorContext(ctx, "wallet transaction post panicked",
 					"panic_type", panicType, "stack", string(stack))
 				result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicType)
@@ -213,7 +210,7 @@ func (s *AnvilServices) runWalletPost(ctx context.Context, txid string, post fun
 			}
 			panicText := boundedWalletAnswer(fmt.Sprint(recovered))
 			s.logger.ErrorContext(ctx, "wallet transaction post panicked",
-				"txid", txid, "panic", panicText, "stack", string(stack))
+				"panic_type", panicType, "stack", string(stack))
 			result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicText)
 		}
 	}()

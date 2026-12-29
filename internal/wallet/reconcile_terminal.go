@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -141,7 +142,7 @@ func (c *reconcileCycle) terminalStill(it *reconcileItem) bool {
 // write leaves the old mark, which is checked again on its next visit.
 func (c *reconcileCycle) dropTerminal(ctx context.Context, txid string) {
 	if err := writeTerminalMark(ctx, c.r.store, txid, terminalMark{Version: reconcileTerminalVersion, Dropped: true}); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile terminal mark not dropped", "txid", txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile terminal mark not dropped", "error_class", netguard.ErrorClass(err))
 	}
 	c.counts.BackfillTerminalDropped++
 }
@@ -155,7 +156,7 @@ func (c *reconcileCycle) markTerminal(ctx context.Context, it *reconcileItem, pa
 		return
 	}
 	if err := writeTerminalMark(ctx, c.r.store, it.txid, terminalMark{Version: reconcileTerminalVersion, Parents: ids}); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile terminal mark not written", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile terminal mark not written", "error_class", netguard.ErrorClass(err))
 		return
 	}
 	c.counts.BackfillTerminalMarked++

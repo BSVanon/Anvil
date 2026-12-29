@@ -15,6 +15,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -140,7 +141,7 @@ func (s *Store) sweepTollQuotes(force bool) error {
 	if err != nil && !force {
 		// A periodic pass runs inside ordinary requests; its failure only
 		// leaves retired bindings for the next pass and never fails one.
-		log.Printf("capbox: periodic toll binding sweep failed: %v", err)
+		log.Printf("capbox: periodic toll binding sweep failed: %v", netguard.ErrorClass(err))
 		return nil
 	}
 	return err

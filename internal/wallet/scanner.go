@@ -236,7 +236,6 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		"internalized", result.Internalized,
 		"already_known", result.AlreadyKnown,
 		"errors", result.Errors,
-		"total_sats", result.TotalSatoshis,
 	)
 
 	return result, nil

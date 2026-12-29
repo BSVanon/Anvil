@@ -163,7 +163,7 @@ func TestLogPrivacyReport(t *testing.T) {
 			t.Logf("%s", f)
 		}
 		for _, f := range report.findings {
-			if inEnforcedLogPackage(root, f) {
+			if enforcedLogFinding(root, f) {
 				t.Errorf("%s", f)
 			} else {
 				t.Logf("%s", f)
@@ -172,19 +172,36 @@ func TestLogPrivacyReport(t *testing.T) {
 	}
 }
 
-func inEnforcedLogPackage(root string, f finding) bool {
+func logFindingPackage(root string, f finding) string {
 	pos := f.sink
 	if !pos.IsValid() {
 		pos = f.pos
 	}
 	file, err := filepath.Rel(root, pos.Filename)
 	if err != nil {
-		return false
+		return ""
 	}
-	pkg := filepath.ToSlash(filepath.Dir(file))
-	return pkg == "internal/api" || slices.ContainsFunc(enforcedLogTrees, func(tree string) bool {
+	return filepath.ToSlash(filepath.Dir(file))
+}
+
+func logPackageInTrees(pkg string, trees []string) bool {
+	return slices.ContainsFunc(trees, func(tree string) bool {
 		return pkg == tree || strings.HasPrefix(pkg, tree+"/")
 	})
+}
+
+func inEnforcedLogPackage(root string, f finding) bool {
+	pkg := logFindingPackage(root, f)
+	return pkg == "internal/api" || logPackageInTrees(pkg, enforcedLogTrees) || logPackageInTrees(pkg, typedLogTrees)
+}
+
+func enforcedLogFinding(root string, f finding) bool {
+	// Keep the existing request and address enforcement in prior waves. This
+	// wave enforces the new diagnostic category in the six service trees.
+	if f.bits == privateDiagnostic {
+		return logPackageInTrees(logFindingPackage(root, f), typedLogTrees)
+	}
+	return inEnforcedLogPackage(root, f)
 }
 
 var enforcedLogTrees = []string{
@@ -198,8 +215,20 @@ var enforcedLogTrees = []string{
 	"internal/netguard",
 }
 
-func TestLogPrivacyNetworkPackageScope(t *testing.T) {
-	for _, pkg := range []string{"gossip", "p2p", "refusallog", "goodneighbour", "headers", "logaddr", "netguard"} {
+var typedLogTrees = []string{
+	"internal/wallet",
+	"internal/ordtrack",
+	"internal/content",
+	"internal/spv",
+	"internal/channels",
+	"internal/capbox",
+}
+
+func TestLogPrivacyPackageScope(t *testing.T) {
+	for _, pkg := range []string{
+		"gossip", "p2p", "refusallog", "goodneighbour", "headers", "logaddr", "netguard",
+		"wallet", "ordtrack", "content", "spv", "channels", "capbox",
+	} {
 		t.Run(pkg, func(t *testing.T) {
 			root := t.TempDir()
 			for path, want := range map[string]bool{
@@ -211,6 +240,24 @@ func TestLogPrivacyNetworkPackageScope(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestLogPrivacyTypedPackageScope(t *testing.T) {
+	root := t.TempDir()
+	for pkg, want := range map[string]bool{
+		"wallet": true, "ordtrack": true, "content": true, "spv": true, "channels": true, "capbox": true,
+		"wallet/nested": true, "walletextra": false, "gateway": false, "headers": false,
+	} {
+		sink := token.Position{Filename: filepath.Join(root, "internal", pkg, "log.go"), Line: 1}
+		f := finding{sink: sink, bits: privateDiagnostic}
+		if got := enforcedLogFinding(root, f); got != want {
+			t.Errorf("diagnostic enforcement for %s = %t, want %t", pkg, got, want)
+		}
+	}
+	sink := token.Position{Filename: filepath.Join(root, "internal", "headers", "log.go"), Line: 1}
+	if !enforcedLogFinding(root, finding{sink: sink, bits: upstream | privateDiagnostic}) {
+		t.Error("request and upstream values still require enforcement in earlier packages")
 	}
 }
 

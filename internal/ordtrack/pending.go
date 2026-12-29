@@ -3,6 +3,8 @@ package ordtrack
 import (
 	"context"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // pendingJob is one chain's unmined tail, as checkPending saw it.
@@ -115,7 +117,7 @@ func (t *Tracker) settle(origin string, idx int, txid string, fn func(*chain) er
 		return false
 	}
 	if err := fn(ch); err != nil {
-		t.log.Warn("settling unmined links failed", "origin", origin, "error", err)
+		t.log.Warn("settling unmined links failed", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	return true

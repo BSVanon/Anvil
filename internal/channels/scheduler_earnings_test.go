@@ -1,10 +1,12 @@
 package channels
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
@@ -22,12 +24,23 @@ func (e *fakeEarnings) InternalizeClose(context.Context, *Record) error {
 	return e.err
 }
 
+type earningsLog struct {
+	countingHandler
+	out bytes.Buffer
+}
+
+func (h *earningsLog) Handle(ctx context.Context, record slog.Record) error {
+	_ = h.countingHandler.Handle(ctx, record)
+	return h.Handler.Handle(ctx, record)
+}
+
 // closedWithEarnings walks a fresh channel to closed with its proof held, with
 // the scheduler wired to sink, and runs the first settling pass at tip 142.
-func closedWithEarnings(t *testing.T, sink *fakeEarnings) (*channelFixture, *Scheduler, *countingHandler) {
+func closedWithEarnings(t *testing.T, sink *fakeEarnings) (*channelFixture, *Scheduler, *earningsLog) {
 	t.Helper()
 	f := activeChannelFixture(t)
-	logs := &countingHandler{}
+	logs := &earningsLog{}
+	logs.Handler = slog.NewTextHandler(&logs.out, nil)
 	scheduler := NewScheduler(f.service, &fakeBroadcaster{}, SchedulerOptions{Logger: slog.New(logs), Earnings: sink})
 	f.accept(1, 100)
 	f.chain.height = 140
@@ -51,6 +64,10 @@ func TestEarningsRefusalIsMarkedOnceAndNotRetried(t *testing.T) {
 	if sink.calls != 1 || !record.EarningsRefused || record.EarningsInserted || logs.warnings.Load() != 1 {
 		t.Fatalf("after the refusal: %d attempts, refused %v, inserted %v, %d warnings",
 			sink.calls, record.EarningsRefused, record.EarningsInserted, logs.warnings.Load())
+	}
+	if out := logs.out.String(); strings.Contains(out, f.channelID) ||
+		!strings.Contains(out, "the earnings wallet refused the channel close output") {
+		t.Errorf("earnings refusal diagnostic: %q", out)
 	}
 	for _, tip := range []uint32{142, 143, 144} {
 		f.chain.height = tip
@@ -87,11 +104,16 @@ func TestEarningsRefusalIsMarkedOnceAndNotRetried(t *testing.T) {
 // A transient error is not a refusal: the record stays unmarked and the next
 // pass tries again, and the insertion succeeds once the pot answers.
 func TestTransientEarningsErrorIsRetried(t *testing.T) {
-	sink := &fakeEarnings{err: errors.New("storage busy")}
+	const storePath = "/private/earnings/store"
+	sink := &fakeEarnings{err: errors.New("storage busy: " + storePath)}
 	f, scheduler, logs := closedWithEarnings(t, sink)
 	record, _ := f.store.Get(f.channelID)
 	if sink.calls != 1 || record.EarningsRefused || record.EarningsInserted {
 		t.Fatalf("after a transient error: %d attempts, refused %v, inserted %v", sink.calls, record.EarningsRefused, record.EarningsInserted)
+	}
+	if out := logs.out.String(); strings.Contains(out, f.channelID) || strings.Contains(out, storePath) ||
+		!strings.Contains(out, "channel close output not yet in earnings; retrying") || !strings.Contains(out, "error_class=other") {
+		t.Errorf("earnings retry diagnostic: %q", out)
 	}
 	if health := scheduler.Health(); health.EarningsPending != 1 {
 		t.Fatalf("health after a transient error: %+v", health)

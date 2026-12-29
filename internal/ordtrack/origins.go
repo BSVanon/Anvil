@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -72,7 +73,7 @@ func (t *Tracker) SetTracked(origins []string) {
 			if ch.isOpen() {
 				t.tips[ch.tip.Outpoint] = o
 				if err := t.watch.Watch(ch.tip.Outpoint, watchOwner); err != nil {
-					t.log.Warn("cannot watch a tracked tip", "origin", o, "error", err)
+					t.log.Warn("cannot watch a tracked tip", "error_class", netguard.ErrorClass(err))
 				}
 			}
 		}
@@ -103,7 +104,7 @@ func (t *Tracker) saveMetaLocked(ch *chain) {
 	chg := newChange()
 	chg.putMeta(ch.m)
 	if err := t.db.apply(chg); err != nil {
-		t.log.Warn("save tracked origin failed", "origin", ch.m.Origin, "error", err)
+		t.log.Warn("save tracked origin failed", "error_class", netguard.ErrorClass(err))
 	}
 }
 
@@ -144,12 +145,12 @@ func (t *Tracker) addWanted(ctx context.Context) {
 			delete(t.wanted, o)
 		case errors.Is(err, errInvalid):
 			w.refused = true
-			t.log.Warn("tracked origin refused", "origin", o, "error", err)
+			t.log.Warn("tracked origin refused", "error_class", netguard.ErrorClass(err))
 		default:
 			w.attempts++
 			backoff := addRetryBase << min(w.attempts, 5)
 			w.nextTry = now.Add(min(backoff, t.cfg.AddRetryMax))
-			t.log.Debug("tracked origin not confirmed yet", "origin", o, "error", err)
+			t.log.Debug("tracked origin not confirmed yet", "error_class", netguard.ErrorClass(err))
 		}
 		t.mu.Unlock()
 		if err == nil {
@@ -226,7 +227,7 @@ func (t *Tracker) dropRemoved() {
 			continue
 		}
 		if err := t.db.drop(o); err != nil {
-			t.log.Warn("drop untracked origin failed", "origin", o, "error", err)
+			t.log.Warn("drop untracked origin failed", "error_class", netguard.ErrorClass(err))
 			continue
 		}
 		delete(t.chains, o)

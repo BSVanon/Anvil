@@ -4,11 +4,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"runtime/debug"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/logquiet"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -17,8 +17,6 @@ const (
 	walletRetryMinimumAge = 2 * time.Minute
 	walletRetryStackLimit = 4096
 )
-
-var txidRun = regexp.MustCompile(`(?i)[0-9a-f]{64,}`)
 
 type waitingTransactionSender interface {
 	SendWaitingTransactions(context.Context, time.Duration) (*wdk.ProcessActionResult, error)
@@ -64,7 +62,7 @@ func (nw *NodeWallet) retryWaitingTransactions(ctx context.Context, minimumAge t
 	switch {
 	case err != nil:
 		nw.logger.WarnContext(ctx, "wallet retry of waiting transactions failed",
-			"error", txidRun.ReplaceAllString(err.Error(), "<txid>"), "quieted_lines", lines.load(),
+			"error_class", netguard.ErrorClass(err), "quieted_lines", lines.load(),
 			"double_spend", refused.doubleSpend, "service_error", refused.serviceError,
 			"invalid_tx", refused.invalidTx, "other_refusal", refused.other)
 	case refused.any():

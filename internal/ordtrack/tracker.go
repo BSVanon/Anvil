@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
@@ -190,7 +191,7 @@ func (t *Tracker) load() error {
 		if ch.isOpen() {
 			t.tips[ch.tip.Outpoint] = m.Origin
 			if err := t.watch.Watch(ch.tip.Outpoint, watchOwner); err != nil {
-				t.log.Warn("cannot watch a tracked tip", "origin", m.Origin, "error", err)
+				t.log.Warn("cannot watch a tracked tip", "error_class", netguard.ErrorClass(err))
 			}
 		}
 	}
@@ -286,7 +287,7 @@ func (t *Tracker) process(ctx context.Context, c candidate) bool {
 		if c.gossip {
 			t.gossipRejected.Add(1)
 		}
-		t.log.Debug("candidate spend not recorded", "origin", c.origin, "txid", c.txid, "error", err)
+		t.log.Debug("candidate spend not recorded", "error_class", netguard.ErrorClass(err))
 	}
 	return false
 }

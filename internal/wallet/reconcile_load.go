@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -116,7 +117,7 @@ func (c *reconcileCycle) load(ctx context.Context, page []*entity.Transaction) (
 		record, err := readDeadRecord(ctx, store, txid)
 		switch {
 		case err != nil:
-			c.r.logger.DebugContext(ctx, "wallet reconcile dead record unreadable", "txid", txid, "error", err)
+			c.r.logger.DebugContext(ctx, "wallet reconcile dead record unreadable", "error_class", netguard.ErrorClass(err))
 			parents.unreadable[txid] = true
 		case record != nil:
 			parents.records[txid] = record

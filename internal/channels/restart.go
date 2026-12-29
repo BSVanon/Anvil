@@ -71,8 +71,7 @@ func markRestartProofs(ctx context.Context, store *Store, chain chaintracker.Cha
 			return marked, fmt.Errorf("mark channel %s for recheck: %w", record.ChannelID, err)
 		}
 		marked++
-		store.warn("channel proof no longer matches the header chain; the channel awaits confirmation until it does",
-			"channel", record.ChannelID)
+		store.warn("channel proof no longer matches the header chain; the channel awaits confirmation until it does")
 	}
 	return marked, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -117,12 +118,12 @@ func (c *reconcileCycle) fillRow(ctx context.Context, it *reconcileItem, parents
 	}
 	record, err := readDeadRecord(ctx, c.r.store, it.txid)
 	if err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile dead record unreadable", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile dead record unreadable", "error_class", netguard.ErrorClass(err))
 		return c.fillError(it, false)
 	}
 	listed, child, err := c.fillOutputs(ctx, it.row.ID)
 	if err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "error_class", netguard.ErrorClass(err))
 		return c.fillError(it, false)
 	}
 	if !listed && (record != nil || !child) {

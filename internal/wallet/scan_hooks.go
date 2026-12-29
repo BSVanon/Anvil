@@ -3,6 +3,8 @@ package wallet
 import (
 	"context"
 	"sync"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // scanHooks is the work the daemon registers to run after every auto-scan
@@ -45,13 +47,12 @@ func (nw *NodeWallet) runScan() {
 	defer nw.scanHooks.run()
 	result, err := nw.scanner.Scan(context.Background())
 	if err != nil {
-		nw.logger.Warn("auto-scan failed", "error", err)
+		nw.logger.Warn("auto-scan failed", "error_class", netguard.ErrorClass(err))
 		return
 	}
 	if result.Internalized > 0 {
 		nw.logger.Info("auto-scan: internalized new UTXOs",
 			"found", result.UTXOsFound,
-			"internalized", result.Internalized,
-			"sats", result.TotalSatoshis)
+			"internalized", result.Internalized)
 	}
 }

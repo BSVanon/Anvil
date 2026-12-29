@@ -156,7 +156,7 @@ func (f *ProofFetcher) FetchBEEF(txid string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	f.logger.Info("fetched BEEF on demand", "txid", txid, "block", blockHeight, "size", len(beefBytes), "source", source)
+	f.logger.Info("fetched BEEF on demand", "block", blockHeight, "size", len(beefBytes), "source", source)
 	return beefBytes, source, nil
 }
 

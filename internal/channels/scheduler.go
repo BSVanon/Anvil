@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // The close scheduler (CH2-B, draft §7.1): one goroutine per node that closes
@@ -162,7 +164,7 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 	defer sch.passMu.Unlock()
 	tip, err := sch.service.chain.CurrentHeight(ctx)
 	if err != nil {
-		sch.logger.Debug("channel scheduler could not read the tip", "error", err)
+		sch.logger.Debug("channel scheduler could not read the tip", "error_class", netguard.ErrorClass(err))
 		return
 	}
 	health := SchedulerHealth{LastHeight: tip}
@@ -180,7 +182,7 @@ func (sch *Scheduler) Pass(ctx context.Context) {
 			record, err := sch.service.prepareClose(ctx, entry.ChannelID, nil)
 			if err != nil {
 				health.Overdue++
-				sch.logger.Warn("channel close could not be prepared; retrying", "channel", entry.ChannelID, "error", err)
+				sch.logger.Warn("channel close could not be prepared; retrying", "error_class", netguard.ErrorClass(err))
 				continue
 			}
 			sch.sendFirst(record, tip, sent)
@@ -237,7 +239,7 @@ func (sch *Scheduler) sendFirst(record *Record, tip uint32, sent map[string]stru
 	sent[record.ChannelID] = struct{}{}
 	// The broadcast height is the estimate, so the once-per-block resend in settle compares like with like.
 	if err := sch.service.broadcastClose(record, sch.service.estimatedHeight(tip), sch.broadcaster); err != nil {
-		sch.logger.Warn("channel close broadcast failed; retrying", "channel", record.ChannelID, "error", err)
+		sch.logger.Warn("channel close broadcast failed; retrying", "error_class", netguard.ErrorClass(err))
 	}
 }
 
@@ -250,7 +252,7 @@ func (sch *Scheduler) CloseNow(ctx context.Context, record *Record) *Record {
 	defer sch.passMu.Unlock()
 	tip, err := sch.service.chain.CurrentHeight(ctx)
 	if err != nil {
-		sch.logger.Debug("channel scheduler could not read the tip", "error", err)
+		sch.logger.Debug("channel scheduler could not read the tip", "error_class", netguard.ErrorClass(err))
 		return record
 	}
 	var scratch SchedulerHealth
@@ -279,7 +281,7 @@ func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, he
 		if !justSent {
 			var err error
 			if closed, err = sch.service.confirmClose(ctx, record); err != nil {
-				sch.logger.Debug("channel close proof not yet available", "channel", record.ChannelID, "error", err)
+				sch.logger.Debug("channel close proof not yet available", "error_class", netguard.ErrorClass(err))
 			}
 		}
 		if closed {
@@ -287,7 +289,7 @@ func (sch *Scheduler) settle(ctx context.Context, record *Record, tip uint32, he
 		} else {
 			if !justSent && record.CloseBroadcastHeight < est {
 				if err := sch.service.broadcastClose(record, est, sch.broadcaster); err != nil {
-					sch.logger.Warn("channel close broadcast failed; retrying next block", "channel", record.ChannelID, "error", err)
+					sch.logger.Warn("channel close broadcast failed; retrying next block", "error_class", netguard.ErrorClass(err))
 				}
 			}
 			health.Unconfirmed++
@@ -312,5 +314,5 @@ func (sch *Scheduler) alarm(record *Record, tip uint32) {
 		return
 	}
 	sch.logger.Warn("channel close is unconfirmed with fewer than 6 blocks to its refund lock",
-		"channel", record.ChannelID, "tip", tip, "lock", record.RefundLockTime)
+		"tip", tip, "lock", record.RefundLockTime)
 }

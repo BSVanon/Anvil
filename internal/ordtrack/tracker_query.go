@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -112,7 +113,7 @@ func (t *Tracker) RecordedOrigin(locator string) (string, error) {
 // History returns every version outpoint of a tracked origin, in order.
 func (t *Tracker) History(origin string) []string {
 	if err := t.reconcileMined(context.Background(), origin); err != nil {
-		t.log.Warn("check version history anchors failed", "origin", origin, "error", err)
+		t.log.Warn("check version history anchors failed", "error_class", netguard.ErrorClass(err))
 		return nil
 	}
 	t.mu.Lock()
@@ -124,7 +125,7 @@ func (t *Tracker) History(origin string) []string {
 	}
 	out, err := t.db.versionOutpoints(origin, maxLinks)
 	if err != nil {
-		t.log.Warn("read version history failed", "origin", origin, "error", err)
+		t.log.Warn("read version history failed", "error_class", netguard.ErrorClass(err))
 	}
 	return out
 }

@@ -1,9 +1,10 @@
 package wallet
 
 import (
-	"fmt"
 	"log/slog"
 	"sync/atomic"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // scanPruneFailures counts the prunes that failed inside ScanCandidates; a
@@ -29,5 +30,5 @@ func (s *PaymentScriptStore) warnPruneFailed(err error) {
 		logger = slog.Default()
 	}
 	logger.Warn("the payment script prune failed; the next scanner pass retries",
-		"error_class", fmt.Sprintf("%T", err), "failures", s.pruneFailures.count.Add(1))
+		"error_class", netguard.ErrorClass(err), "failures", s.pruneFailures.count.Add(1))
 }

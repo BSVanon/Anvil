@@ -153,7 +153,7 @@ func (nw *NodeWallet) checkDeposit(ctx context.Context, tx *transaction.Transact
 		}
 		for _, row := range rows {
 			if payments[row.Vout] != nil {
-				return nil, nil, nw.depositConflict(ctx, txid)
+				return nil, nil, nw.depositConflict(ctx)
 			}
 		}
 	}
@@ -162,20 +162,20 @@ func (nw *NodeWallet) checkDeposit(ctx context.Context, tx *transaction.Transact
 
 func (nw *NodeWallet) replayDeposit(ctx context.Context, tx *transaction.Transaction, txid, digest string, payments map[uint32]*sdk.Payment, record depositRecord) (*DepositResult, error) {
 	if record.Digest != digest {
-		return nil, nw.depositConflict(ctx, txid)
+		return nil, nw.depositConflict(ctx)
 	}
 	if record.Satoshis == nil {
-		return nil, nw.invalidDepositAmount(ctx, txid)
+		return nil, nw.invalidDepositAmount(ctx)
 	}
 	satoshis, err := nw.depositWalletCredit(ctx, tx, txid, payments)
 	if err == DepositConflict {
-		return nil, nw.depositConflict(ctx, txid)
+		return nil, nw.depositConflict(ctx)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if *record.Satoshis != satoshis {
-		return nil, nw.invalidDepositAmount(ctx, txid)
+		return nil, nw.invalidDepositAmount(ctx)
 	}
 	// Finish the durability step if the prior write renamed the record but
 	// failed to sync its directory.
@@ -198,7 +198,9 @@ func (nw *NodeWallet) validateInternalizeBEEF(ctx context.Context, beef []byte) 
 	if err != nil || result.Confidence == spv.ConfidenceInvalid {
 		return result, false, err
 	}
-	nw.logger.Info("internalize: BEEF validated", "txid", result.TxID, "confidence", result.Confidence)
+	nw.logger.Info("internalize: BEEF validated",
+		"spv_verified", result.Confidence == spv.ConfidenceSPVVerified,
+		"unconfirmed", result.Confidence == spv.ConfidenceUnconfirmed)
 	return result, true, nil
 }
 
@@ -291,8 +293,8 @@ func broadcastDeposit(ctx context.Context, broadcaster DepositBroadcaster, tx *t
 	return nil
 }
 
-func (nw *NodeWallet) depositConflict(ctx context.Context, txid string) error {
-	nw.logger.WarnContext(ctx, "wallet deposit conflict", "txid", txid)
+func (nw *NodeWallet) depositConflict(ctx context.Context) error {
+	nw.logger.WarnContext(ctx, "wallet deposit conflict")
 	return DepositConflict
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
 
@@ -148,7 +149,7 @@ func (c *reconcileCycle) applyMined(ctx context.Context, it *reconcileItem) bool
 		BlockHash:   header.Hash,
 	})
 	if err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile completion refused", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile completion refused", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	return c.landed(ctx, it.txid, statuses, wdk.ProvenTxStatusCompleted)
@@ -166,7 +167,7 @@ func (c *reconcileCycle) applyMined(ctx context.Context, it *reconcileItem) bool
 func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok bool) {
 	decision := it.decision
 	if !c.r.cache.hold(it.txid) {
-		c.r.logger.DebugContext(ctx, "wallet reconcile verdict cache is full", "txid", it.txid)
+		c.r.logger.DebugContext(ctx, "wallet reconcile verdict cache is full")
 		return false
 	}
 	defer func() { c.r.cache.release(it.txid, ok) }()
@@ -175,7 +176,7 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 	}
 	record := decision.deadRecord(c.now.UTC())
 	if err := writeDeadRecord(ctx, c.r.store, it.txid, record); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	extra := fmt.Sprintf("conflict depth=%d", decision.depth)
@@ -192,7 +193,7 @@ func (c *reconcileCycle) applyDead(ctx context.Context, it *reconcileItem) (ok b
 		ExtraInfo:    extra,
 	})
 	if err != nil || !c.landed(ctx, it.txid, statuses, wdk.ProvenTxStatusDoubleSpend) {
-		c.r.logger.DebugContext(ctx, "wallet reconcile failure not applied", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile failure not applied", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	c.relinquishFast(ctx, it)
@@ -221,7 +222,7 @@ func (c *reconcileCycle) pinnedFor(it *reconcileItem) bool {
 func (c *reconcileCycle) tellDead(ctx context.Context, handler DeadTxHandler, txid string, record DeadTxRecord) (panicked bool) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			c.r.logger.DebugContext(ctx, "wallet reconcile dead-transaction handler panicked", "txid", txid)
+			c.r.logger.DebugContext(ctx, "wallet reconcile dead-transaction handler panicked")
 			panicked = true
 		}
 	}()

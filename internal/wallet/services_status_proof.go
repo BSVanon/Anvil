@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -43,8 +44,8 @@ type proofHeaders interface {
 // headers (headers behind included), is an error: a stored proof is never
 // dropped in favour of an upstream answer.
 //
-// Every error is counted as a bad stored proof, and the txid is logged at
-// debug only. The stored proof is never deleted or replaced here.
+// Every error is counted as a bad stored proof and its class is logged at
+// debug. The stored proof is never deleted or replaced here.
 func (s *AnvilServices) storedPath(ctx context.Context, hash *chainhash.Hash, key string) (*wdk.MerklePathResult, error) {
 	result, _, err := s.storedProof(ctx, hash, key)
 	return result, err
@@ -55,7 +56,7 @@ func (s *AnvilServices) storedProof(ctx context.Context, hash *chainhash.Hash, k
 	result, tx, err := s.readStoredProof(ctx, hash, key)
 	if err != nil {
 		s.badProofs.Add(1)
-		s.logger.DebugContext(ctx, "wallet stored proof unusable", "txid", key)
+		s.logger.DebugContext(ctx, "wallet stored proof unusable", "error_class", netguard.ErrorClass(err))
 		return nil, nil, err
 	}
 	return result, tx, nil

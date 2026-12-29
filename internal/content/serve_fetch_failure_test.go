@@ -23,12 +23,12 @@ func TestScopedFetchFailuresMatchRefusedContent(t *testing.T) {
 	const blockError = "upstream block read timed out"
 	const client = "192.0.2.20:12345"
 	for _, tc := range []struct {
-		name, method, path, allBody, logReason string
-		blockFallback                          bool
+		name, method, path, allBody, logMessage string
+		blockFallback                           bool
 	}{
-		{"transaction", http.MethodGet, "/content/" + outpoint, "fetch failed", "all sources failed for tx " + txid, false},
-		{"transaction via block", http.MethodGet, "/content/" + outpoint, "fetch failed", "all sources failed for tx " + txid, true},
-		{"block bootstrap", http.MethodPost, "/bootstrap/block/" + blockHash, "block fetch failed", blockError, false},
+		{"transaction", http.MethodGet, "/content/" + outpoint, "fetch failed", "content transaction fetch failed", false},
+		{"transaction via block", http.MethodGet, "/content/" + outpoint, "fetch failed", "content transaction fetch failed", true},
+		{"block bootstrap", http.MethodPost, "/bootstrap/block/" + blockHash, "block fetch failed", "content block fetch failed", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
@@ -71,8 +71,13 @@ func TestScopedFetchFailuresMatchRefusedContent(t *testing.T) {
 			if count := node.s.ServeStatus()["refused"]; count != int64(2) {
 				t.Errorf("doctor's refused counter = %v, want 2", count)
 			}
-			if got := logs.String(); !strings.Contains(got, tc.logReason) || strings.Contains(got, client) {
-				t.Errorf("operator log = %q, want reason %q and no client address", got, tc.logReason)
+			if got := logs.String(); !strings.Contains(got, tc.logMessage) || !strings.Contains(got, "error_class=other") {
+				t.Errorf("operator log = %q, want %q with a fixed error class", got, tc.logMessage)
+			}
+			for _, private := range []string{client, txid, blockHash, blockError} {
+				if strings.Contains(logs.String(), private) {
+					t.Errorf("operator log contains %q", private)
+				}
 			}
 		})
 	}

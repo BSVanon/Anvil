@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/entity"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 )
@@ -162,7 +163,7 @@ func (c *reconcileCycle) terminalMarks(ctx context.Context, page []*entity.Trans
 			known, err = store.KnownTxs(ctx, txids)
 		}
 		if err != nil {
-			c.r.logger.DebugContext(ctx, "wallet reconcile terminal rows not read", "error", err)
+			c.r.logger.DebugContext(ctx, "wallet reconcile terminal rows not read", "error_class", netguard.ErrorClass(err))
 			marks = map[int]*terminalMark{}
 		}
 	}

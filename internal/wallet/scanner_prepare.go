@@ -133,11 +133,7 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 	result.Internalized++
 	result.TotalSatoshis += utxo.Value
 
-	s.logger.Info("scanner: internalized UTXO",
-		"txid", utxo.TxHash,
-		"vout", utxo.TxPos,
-		"satoshis", utxo.Value,
-	)
+	s.logger.Info("scanner: internalized UTXO")
 }
 
 // internalizer is the scanner's wallet, which leaves the pots lock to the

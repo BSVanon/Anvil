@@ -294,7 +294,7 @@ func isTerminalKnownStatus(status wdk.ProvenTxReqStatus) bool {
 // record are unsettled for the pass.
 func (c *reconcileCycle) decide(ctx context.Context, it *reconcileItem, decision reconcileDecision) {
 	it.decision = decision
-	c.r.logger.DebugContext(ctx, "wallet reconcile decision", "txid", it.txid, "row", rowNumber(decision.row))
+	c.r.logger.DebugContext(ctx, "wallet reconcile decision", "row", rowNumber(decision.row))
 	switch decision.row {
 	case rowTerminal:
 		c.counts.Terminal++

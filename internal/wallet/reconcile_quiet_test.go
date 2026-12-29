@@ -74,7 +74,7 @@ func TestReconcileCycleLogsNoTxidAtInfoOrWarn(t *testing.T) {
 // accepted (the local admit line), refused (the refusal warning) or left
 // unclear (the admit line and the waiting warning) puts no txid into a line
 // at info or above, and neither does a post that panics on the reconciler's
-// context. The same post made by an unmarked caller still names the txid.
+// context. An unmarked refusal uses a fixed warning.
 func TestReconcileRepostLogsNoTxidAtInfoOrWarn(t *testing.T) {
 	for _, status := range []string{"SEEN_ON_NETWORK", "REJECTED", "STORED"} {
 		t.Run(status, func(t *testing.T) {
@@ -111,8 +111,16 @@ func TestReconcileRepostLogsNoTxidAtInfoOrWarn(t *testing.T) {
 			svc.runWalletPost(context.Background(), sweep, func() wdk.PostedTxID {
 				return svc.postWalletTransaction(context.Background(), sweep, tx)
 			})
-			if network.posts(sweep) != 2 || !strings.Contains(logs.String(), sweep) {
-				t.Fatalf("an unmarked post answered %s names no txid:\n%s", status, logs.String())
+			if network.posts(sweep) != 2 {
+				t.Fatalf("unmarked post did not reach the broadcaster: %d walks", network.posts(sweep))
+			}
+			if status == "REJECTED" {
+				if !strings.Contains(logs.String(), "wallet transaction refused by broadcaster") {
+					t.Fatalf("unmarked refusal warning missing:\n%s", logs.String())
+				}
+				requireNo64Hex(t, logs.String())
+			} else if !strings.Contains(logs.String(), sweep) {
+				t.Fatalf("unmarked broadcaster log for %s did not name the transaction:\n%s", status, logs.String())
 			}
 		})
 	}

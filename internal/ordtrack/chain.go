@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // Chain bounds.
@@ -77,7 +79,7 @@ func (t *Tracker) applyLocked(cand candidate, s *spend, allowReserved bool) (boo
 	if ch.m.Links >= maxLinks {
 		if !ch.capLogged {
 			ch.capLogged = true
-			t.log.Warn("tracked origin reached its link cap; later links are refused", "origin", cand.origin, "cap", maxLinks)
+			t.log.Warn("tracked origin reached its link cap; later links are refused", "cap", maxLinks)
 		}
 		return false, errLinkCap
 	}
@@ -153,7 +155,7 @@ func (t *Tracker) moveTipLocked(origin string, ch *chain, tip link, m meta) {
 	if ch.isOpen() {
 		t.tips[tip.Outpoint] = origin
 		if err := t.watch.Watch(tip.Outpoint, watchOwner); err != nil {
-			t.log.Warn("cannot watch a tracked tip", "origin", origin, "error", err)
+			t.log.Warn("cannot watch a tracked tip", "error_class", netguard.ErrorClass(err))
 		}
 	}
 }
@@ -207,7 +209,7 @@ func (t *Tracker) rollbackLocked(origin string, ch *chain, from int, reason stri
 		ch.latest = latest
 	}
 	t.rollbacks.Add(1)
-	t.log.Info("rolled back links of a tracked origin", "origin", origin, "links", len(removed), "reason", reason)
+	t.log.Info("rolled back links of a tracked origin", "links", len(removed), "reason", reason)
 	return nil
 }
 

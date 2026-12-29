@@ -2,6 +2,8 @@ package wallet
 
 import (
 	"context"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // The backfill's per-row outcomes (reconcile_backfill.go): a recorded T's
@@ -73,7 +75,7 @@ func (c *reconcileCycle) fillProve(ctx context.Context, it *reconcileItem, paren
 		c.lookupShort(it)
 		return true
 	}
-	c.r.logger.DebugContext(ctx, "wallet reconcile backfill decision", "txid", it.txid, "row", rowNumber(decision.row))
+	c.r.logger.DebugContext(ctx, "wallet reconcile backfill decision", "row", rowNumber(decision.row))
 	switch {
 	case it.seen == seenYes || it.seen == seenMinedUnproven || decision.contradiction,
 		decision.row == rowMined, decision.row == rowSelf, decision.row == rowSeen:
@@ -116,7 +118,7 @@ func (c *reconcileCycle) fillRecord(ctx context.Context, it *reconcileItem, deci
 		return false
 	}
 	if err := c.markForRecord(ctx); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile cursor not marked", "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile cursor not marked", "error_class", netguard.ErrorClass(err))
 		return c.fillError(it, false)
 	}
 	if c.fillMoved(it, decision) {
@@ -125,7 +127,7 @@ func (c *reconcileCycle) fillRecord(ctx context.Context, it *reconcileItem, deci
 	record := decision.deadRecord(c.now.UTC())
 	record.Backfill = true
 	if err := writeDeadRecord(ctx, c.r.store, it.txid, record); err != nil {
-		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile dead record not written", "error_class", netguard.ErrorClass(err))
 		return c.fillError(it, false)
 	}
 	c.queued++
@@ -162,7 +164,7 @@ func (c *reconcileCycle) fillRelinquish(ctx context.Context, it *reconcileItem, 
 	c.counts.RelinquishWaiting += result.waiting
 	switch {
 	case err != nil:
-		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "txid", it.txid, "error", err)
+		c.r.logger.DebugContext(ctx, "wallet reconcile outputs not read", "error_class", netguard.ErrorClass(err))
 		return c.fillError(it, false)
 	case result.moved:
 		c.conflictMoved(it)

@@ -138,7 +138,7 @@ func (s *Server) BootstrapBlock(w http.ResponseWriter, r *http.Request) {
 	_, err := s.blockSource.FetchTxFromBlock("0000000000000000000000000000000000000000000000000000000000000000", blockHash)
 	// Error is expected (dummy txid won't be found) — but the block may now be cached.
 	if err != nil && !strings.Contains(err.Error(), "not found in block") && !strings.Contains(err.Error(), "not found in cached block") {
-		slog.Warn("content block fetch failed", "error", err)
+		slog.Warn("content block fetch failed", "error_class", netguard.ErrorClass(err))
 		writeFetchFailure(w, s.policy.Load(), "block fetch failed")
 		return
 	}
@@ -206,7 +206,7 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request, directoryR
 	// Fetch raw tx from WoC
 	rawHex, err := s.fetchRawTx(r.Context(), txid)
 	if err != nil {
-		slog.Warn("content transaction fetch failed", "error", err)
+		slog.Warn("content transaction fetch failed", "error_class", netguard.ErrorClass(err))
 		writeFetchFailure(w, p, "fetch failed")
 		return
 	}
@@ -214,7 +214,7 @@ func (s *Server) serveContent(w http.ResponseWriter, r *http.Request, directoryR
 	// Parse inscription from the specified output
 	insc, err := parseInscription(rawHex, vout)
 	if err != nil {
-		slog.Debug("content inscription parse failed", "error", err)
+		slog.Debug("content inscription parse failed", "error_class", netguard.ErrorClass(err))
 		writeContentNotFound(w, http.StatusNotFound)
 		return
 	}

@@ -1,6 +1,10 @@
 package channels
 
-import "context"
+import (
+	"context"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
+)
 
 // The scheduler's per-tip chain work for open channels with an accepted update
 // (CH2-C1, review F1). An awaiting-confirmation record with an update was
@@ -36,16 +40,16 @@ func (sch *Scheduler) revisit(ctx context.Context, entry admissionRecord, tip ui
 		_, err := sch.service.creditAwaitingOffLock(creditCtx, entry.ChannelID)
 		cancel()
 		if err != nil {
-			sch.logger.Debug("channel with an accepted update still awaits its deposit confirmation", "channel", entry.ChannelID, "error", err)
+			sch.logger.Debug("channel with an accepted update still awaits its deposit confirmation", "error_class", netguard.ErrorClass(err))
 		}
 	case StateActive:
 		// The status source is asked here, not on the paid request (CH2-C2).
 		deactivated, err := sch.service.recheckDepositStatus(ctx, entry.ChannelID)
 		if err != nil {
-			sch.logger.Debug("channel deposit status not rechecked", "channel", entry.ChannelID, "error", err)
+			sch.logger.Debug("channel deposit status not rechecked", "error_class", netguard.ErrorClass(err))
 		}
 		if deactivated {
-			sch.logger.Warn("channel deposit reported unmined by the status source; the channel awaits confirmation", "channel", entry.ChannelID)
+			sch.logger.Warn("channel deposit reported unmined by the status source; the channel awaits confirmation")
 		}
 	}
 	if current, ok := sch.service.store.admissionEntry(entry.ChannelID); ok {

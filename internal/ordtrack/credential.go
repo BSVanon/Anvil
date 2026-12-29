@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -144,7 +145,7 @@ func (t *Tracker) VerifyTipUpdate(ctx context.Context, n *beefnorm.BEEF, origin,
 			t.mu.Unlock()
 
 			if err != nil {
-				t.log.Debug("tip update not recorded", "origin", origin, "txid", c.txid, "error", err)
+				t.log.Debug("tip update not recorded", "error_class", netguard.ErrorClass(err))
 			}
 			if recorded {
 				raw, _ := n.Atomic()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
 )
 
@@ -23,14 +24,14 @@ func (sch *Scheduler) insertEarnings(ctx context.Context, record *Record) bool {
 			sch.markEarningsRefused(record)
 			return false
 		}
-		sch.logger.Warn("channel close output not yet in earnings; retrying", "channel", record.ChannelID, "error", err)
+		sch.logger.Warn("channel close output not yet in earnings; retrying", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	if _, err := sch.service.store.Update(record.ChannelID, func(next *Record) error {
 		next.EarningsInserted = true
 		return nil
 	}); err != nil {
-		sch.logger.Warn("channel earnings flag not stored; a restart reconciles it", "channel", record.ChannelID, "error", err)
+		sch.logger.Warn("channel earnings flag not stored; a restart reconciles it", "error_class", netguard.ErrorClass(err))
 		return false
 	}
 	return true
@@ -44,8 +45,8 @@ func (sch *Scheduler) markEarningsRefused(record *Record) {
 		next.EarningsRefused = true
 		return nil
 	}); err != nil {
-		sch.logger.Warn("channel earnings refused mark not stored; retrying", "channel", record.ChannelID, "error", err)
+		sch.logger.Warn("channel earnings refused mark not stored; retrying", "error_class", netguard.ErrorClass(err))
 		return
 	}
-	sch.logger.Warn("the earnings wallet refused the channel close output; not retried, see doctor channels.earnings_refused", "channel", record.ChannelID)
+	sch.logger.Warn("the earnings wallet refused the channel close output; not retried, see doctor channels.earnings_refused", "code", "earnings_refused")
 }

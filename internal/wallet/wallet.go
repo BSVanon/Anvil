@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spv"
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -217,7 +218,7 @@ func New(
 		logger.Warn("wallet storage initialization failed")
 	}
 	if err := sweepDepositTemps(nodeWallet.depositPath); err != nil {
-		logger.Warn("wallet deposit staging files could not all be removed", "error", err)
+		logger.Warn("wallet deposit staging files could not all be removed", "error_class", netguard.ErrorClass(err))
 	}
 	nodeWallet.abortAbandonedActions() // once, before the first scan (abandoned.go)
 	nodeWallet.startWaitingTransactionRetry(walletRetryInterval, walletRetryMinimumAge)

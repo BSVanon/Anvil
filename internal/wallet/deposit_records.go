@@ -87,9 +87,9 @@ func depositHash(value string) bool {
 }
 
 // Deposit holds depositMu while reading and validating records.
-func (nw *NodeWallet) invalidDepositAmount(ctx context.Context, txid string) error {
+func (nw *NodeWallet) invalidDepositAmount(ctx context.Context) error {
 	if !nw.depositAmountLogged {
-		nw.logger.WarnContext(ctx, "invalid wallet deposit record amount", "txid", txid)
+		nw.logger.WarnContext(ctx, "invalid wallet deposit record amount")
 		nw.depositAmountLogged = true
 	}
 	return DepositUnavailable

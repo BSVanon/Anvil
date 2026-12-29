@@ -87,4 +87,7 @@ func TestReconcileDeadVerdictLogsDuplicateHold(t *testing.T) {
 	if cycle.applyDead(t.Context(), &reconcileItem{txid: txid}) || !strings.Contains(logs.String(), "wallet reconcile verdict cache is full") {
 		t.Fatalf("second applyDead should refuse and log the occupied verdict: %q", logs.String())
 	}
+	if strings.Contains(logs.String(), txid) {
+		t.Fatalf("the occupied-verdict log carries the txid: %q", logs.String())
+	}
 }

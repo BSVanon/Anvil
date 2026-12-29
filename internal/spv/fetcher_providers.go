@@ -122,12 +122,12 @@ func (f *ProofFetcher) fetchRawTx(ctx context.Context, txid string) (string, err
 			return hex.EncodeToString(raw), nil
 		}
 		if errors.Is(err, txsource.ErrMismatch) && f.logger != nil {
-			// A log-quiet caller's line names the txid, so it goes to debug
-			// and spends no warning slot (internal/logquiet).
+			// A log-quiet caller's line goes to debug and spends no warning
+			// slot (internal/logquiet).
 			if logquiet.Quiet(ctx) {
-				f.logger.DebugContext(ctx, "spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
+				f.logger.DebugContext(ctx, "spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "code", "hash_mismatch")
 			} else if f.folderWarn.allow(txid) {
-				f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "txid", txid, "err", err)
+				f.logger.Warn("spv: local tx folder bytes did not hash to requested txid", "source", "tx_folder", "code", "hash_mismatch")
 			}
 		}
 	}

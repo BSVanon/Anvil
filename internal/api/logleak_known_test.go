@@ -51,12 +51,6 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-7/PATCH /svc//helper error":  {sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath},
 	"GT-7/DELETE /svc//success":      {sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath},
 	"GT-7/DELETE /svc//helper error": {sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath, sidecarAuthPath},
-	"GT-7/GET /content/{origin}/helper error": {
-		knownLogLeak("txid", "content provider fallback lookup", "G2a"),
-	},
-	"GT-7/POST /bootstrap/block/{blockHash}/helper error": {
-		knownLogLeak("upstream", "content block fetch failure", "G2a"),
-	},
 	"GT-7/POST /broadcast/success": {
 		knownLogLeak("txid", "broadcast mempool acceptance", "G2a"),
 	},
@@ -99,7 +93,6 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-10/lookup":  {knownLogLeak("dot outpoint", "pinned engine lookup read failure", "G2b")},
 	"GT-4/beef":     {knownLogLeak("panic", "BEEF refresh recovery value", "G2b")},
 	"GT-10/submit":  {knownLogLeak("txid", "pinned engine submit read failure", "G2b"), knownLogLeak("query", "pinned engine submit topic", "G2b")},
-	"GT-9/proof":    {knownLogLeak("txid", "proof header read failure", "G2a"), knownLogLeak("upstream", "proof header read error", "G2a")},
 	"GT-9/resolver": {knownLogLeak("upstream", "SDK resolver read error", "G2b")},
 	"GT-9/raw":      {knownLogLeak("txid", "raw transaction hash mismatch", "G2a"), knownLogLeak("txid", "raw transaction hash mismatch", "G2a")},
 	"GT-15":         {{Finding: testlog.Finding{Surface: "body", Kind: "upstream"}, Detail: "planted opted-in public detail", Owner: "1.1"}},
@@ -242,8 +235,8 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-3/GET /admin/tx/{txid}/GET/inner":                                {authRequestTxID, authRequestTxID},
 	"GT-3/GET /admin/tx/{txid}/POST":                                     {authRequestTxID, authRequestTxID},
 	"GT-3/GET /admin/tx/{txid}/POST/inner":                               {authRequestTxID, authRequestTxID},
-	"GT-3/GET /content/{origin}/GET":                                     {contentFetchTxID, authRequestOutpoint, authRequestOutpoint},
-	"GT-3/GET /content/{origin}/GET/inner":                               {contentFetchTxID, authRequestOutpoint, authRequestOutpoint},
+	"GT-3/GET /content/{origin}/GET":                                     {authRequestOutpoint, authRequestOutpoint},
+	"GT-3/GET /content/{origin}/GET/inner":                               {authRequestOutpoint, authRequestOutpoint},
 	"GT-3/GET /content/{origin}/{path...}/GET":                           {authRequestPath, authRequestOutpoint, authRequestOutpoint, authRequestPath},
 	"GT-3/GET /content/{origin}/{path...}/GET/inner":                     {authRequestPath, authRequestOutpoint, authRequestOutpoint, authRequestPath},
 	"GT-3/GET /identity/{pubkey}/GET":                                    {authRequestPath, authRequestPath},
@@ -299,5 +292,4 @@ var (
 	authRequestPath     = knownLogLeak("path", "SDK auth middleware request path", "G2b")
 	authRequestTxID     = knownLogLeak("txid", "SDK auth middleware request path", "G2b")
 	authRequestOutpoint = knownLogLeak("underscore outpoint", "SDK auth middleware request path", "G2b")
-	contentFetchTxID    = knownLogLeak("txid", "content handler fetch error includes request txid", "G2a")
 )

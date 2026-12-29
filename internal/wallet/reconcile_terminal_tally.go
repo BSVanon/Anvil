@@ -3,6 +3,8 @@ package wallet
 import (
 	"context"
 	"strconv"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // The terminal tally (reconcile_terminal.go) is display only: it never
@@ -36,7 +38,7 @@ func (c *reconcileCycle) tallyTerminal(ctx context.Context, fill *cycleOutcome) 
 		if r.termRun != r.termSaved || !r.termRead {
 			value := []byte(strconv.FormatInt(r.termRun, 10))
 			if err := r.store.SetKeyValue(ctx, reconcileTerminalCount, value); err != nil {
-				r.logger.DebugContext(ctx, "wallet reconcile terminal count not written", "error", err)
+				r.logger.DebugContext(ctx, "wallet reconcile terminal count not written", "error_class", netguard.ErrorClass(err))
 			} else {
 				r.termSaved, r.termRead = r.termRun, true
 			}

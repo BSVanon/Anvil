@@ -12,7 +12,7 @@ import (
 // TestRunWalletPostQuietPanicNamesOnlyItsType is N1: a post that panics on a
 // log-quiet context with a value carrying a txid puts that value into no log
 // line, at any level, and into no part of the result: only the panic's type.
-// An unmarked caller's line still carries the value.
+// An unmarked caller retains the panic detail in its result.
 func TestRunWalletPostQuietPanicNamesOnlyItsType(t *testing.T) {
 	carried := strings.Repeat("7e", 32)
 	txid := strings.Repeat("ab", 32)
@@ -38,10 +38,18 @@ func TestRunWalletPostQuietPanicNamesOnlyItsType(t *testing.T) {
 		t.Fatalf("a quiet panic's type was not logged:\n%s", text)
 	}
 
-	svc.runWalletPost(context.Background(), txid, func() wdk.PostedTxID {
+	result = svc.runWalletPost(context.Background(), txid, func() wdk.PostedTxID {
 		panic("upstream reply for " + carried)
 	})
-	if !strings.Contains(logs.String(), carried) {
-		t.Fatal("an unmarked caller's panic line lost the panic value")
+	if result.TxID != txid || result.Result != wdk.PostedTxIDResultError ||
+		result.Error == nil || !strings.Contains(result.Data+" "+result.Error.Error(), carried) {
+		t.Fatalf("an unmarked panic's result=%+v, want the ambiguous result with panic detail", result)
+	}
+	text = logs.String()
+	if strings.Count(text, `"panic_type":"string"`) != 2 || strings.Count(text, "post panicked") != 2 {
+		t.Fatalf("both panic diagnostics must report the type:\n%s", text)
+	}
+	if strings.Contains(text, carried) || strings.Contains(text, txid) {
+		t.Fatalf("a panic value or transaction id reached the logs:\n%s", text)
 	}
 }

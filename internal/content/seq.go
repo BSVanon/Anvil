@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
@@ -112,13 +113,13 @@ func (s *Server) serveVersion(w http.ResponseWriter, r *http.Request, rawLocator
 		fallback := "inscription not found"
 		if status >= http.StatusInternalServerError {
 			fallback = "fetch failed"
-			slog.Warn("content version fetch failed", "error", err)
+			slog.Warn("content version fetch failed", "error_class", netguard.ErrorClass(err))
 			if policy != nil && policy.mode == ServeScoped {
 				policy.refuseVersion(w)
 				return
 			}
 		} else {
-			slog.Debug("content version inscription not found", "error", err)
+			slog.Debug("content version inscription not found", "error_class", netguard.ErrorClass(err))
 		}
 		if status == http.StatusNotFound {
 			writeContentNotFound(w, status)
@@ -170,18 +171,18 @@ func (s *Server) resolveVersion(w http.ResponseWriter, rawLocator string, seq in
 	switch {
 	case errors.Is(err, ErrCurrentVersionUnavailable):
 		if p != nil {
-			slog.Warn("content pinned version unavailable", "error", err)
+			slog.Warn("content pinned version unavailable", "error_class", netguard.ErrorClass(err))
 			p.refuseVersion(w)
 		} else {
 			http.Error(w, publicerr.Message(err, "pinned version unavailable"), http.StatusServiceUnavailable)
 		}
 		return VersionLocation{}, nil, false
 	case errors.Is(err, ErrNotTracked), errors.Is(err, ErrNoVersion):
-		slog.Debug("content version not found", "error", err)
+		slog.Debug("content version not found", "error_class", netguard.ErrorClass(err))
 		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
 		return VersionLocation{}, nil, false
 	case err != nil:
-		slog.Warn("content version lookup failed", "error", err)
+		slog.Warn("content version lookup failed", "error_class", netguard.ErrorClass(err))
 		if p != nil {
 			p.refuseVersion(w)
 		} else {

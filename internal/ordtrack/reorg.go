@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 )
 
@@ -35,7 +36,7 @@ func (t *Tracker) checkMined(ctx context.Context) {
 			return
 		}
 		if err := t.reconcileMined(ctx, origin); err != nil {
-			t.log.Warn("best-chain reconciliation failed", "origin", origin, "error", err)
+			t.log.Warn("best-chain reconciliation failed", "error_class", netguard.ErrorClass(err))
 		}
 	}
 }
@@ -203,6 +204,6 @@ func (t *Tracker) removeStaleOrigin(origin string, links int) error {
 	delete(t.chains, origin)
 	t.wanted[origin] = &want{}
 	t.rollbacks.Add(1)
-	t.log.Info("removed a tracked origin whose block left the best chain", "origin", origin)
+	t.log.Info("removed a tracked origin whose block left the best chain")
 	return nil
 }

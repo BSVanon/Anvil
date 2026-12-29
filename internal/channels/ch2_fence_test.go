@@ -20,22 +20,25 @@ func TestPoisonedChannelSurvivesExpiryPruneAndDeleteUntilRestart(t *testing.T) {
 	twin, twinBEEF := resignedDeposit(t, fixture, nil)
 	var logged bytes.Buffer
 	fixture.store.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	const syncFailure = "injected directory sync failure after rename"
 	failOnce := true
 	fixture.store.syncFailure = func() error {
 		if failOnce {
 			failOnce = false
-			return errors.New("injected directory sync failure after rename")
+			return errors.New(syncFailure)
 		}
 		return nil
 	}
 	if _, err := fixture.service.Reissue(fixture.ctx, fixture.channelID, payer, twinBEEF, 0); ErrorCode(err) != CodeUnavailable {
 		t.Fatalf("ambiguous reissue commit = %v", err)
 	}
-	if !bytes.Contains(logged.Bytes(), []byte("restart")) || !bytes.Contains(logged.Bytes(), []byte(fixture.channelID)) {
-		t.Fatalf("poisoning was not logged with the channel id and a restart notice: %q", logged.String())
+	if !bytes.Contains(logged.Bytes(), []byte("until the node restarts")) || !bytes.Contains(logged.Bytes(), []byte("error_class=other")) {
+		t.Fatalf("poisoning was not logged with a restart notice and failure class: %q", logged.String())
 	}
-	if bytes.Contains(logged.Bytes(), []byte(fixture.record.RefundSignature)) || bytes.Contains(logged.Bytes(), []byte(payer)) {
-		t.Fatal("the poison log carries a signature or the payer identity")
+	for _, private := range []string{fixture.channelID, fixture.record.RefundSignature, payer, syncFailure} {
+		if bytes.Contains(logged.Bytes(), []byte(private)) {
+			t.Fatalf("the poison log carries %q", private)
+		}
 	}
 
 	// The tip passes the lock height with no restart; the payer's own retry prunes first.
@@ -143,7 +146,8 @@ func TestStartupProofMismatchMarksRecheckInsteadOfFailing(t *testing.T) {
 	if got := restarted.RecheckPending(); got != 1 {
 		t.Fatalf("RecheckPending = %d, want 1", got)
 	}
-	if !bytes.Contains(logged.Bytes(), []byte(fixture.channelID)) || bytes.Contains(logged.Bytes(), []byte(payer)) {
+	if !bytes.Contains(logged.Bytes(), []byte("channel proof no longer matches the header chain")) ||
+		bytes.Contains(logged.Bytes(), []byte(fixture.channelID)) || bytes.Contains(logged.Bytes(), []byte(payer)) {
 		t.Fatalf("startup recheck log = %q", logged.String())
 	}
 	// While the headers still disagree there is no credit and no deletion.

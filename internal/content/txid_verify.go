@@ -80,8 +80,8 @@ func (l *txidMismatchLimiter) logTxidMismatch(source, txid string, err error) {
 		return
 	}
 	if errors.Is(err, errTxidMismatch) {
-		slog.Warn("content: fetched tx bytes did not hash to requested txid", "source", source, "txid", txid, "err", err)
+		slog.Warn("content: fetched tx bytes did not hash to requested txid", "source", source, "code", "hash_mismatch")
 		return
 	}
-	slog.Warn("content: fetched tx bytes failed to decode", "source", source, "txid", txid, "err", err)
+	slog.Warn("content: fetched tx bytes failed to decode", "source", source, "code", "decode_failed")
 }

@@ -24,7 +24,7 @@ func requireBadProofAnswer(t *testing.T, svc *AnvilServices, txid string) {
 // R8: one bad stored proof in a batch of 20 answers "known" with no depth,
 // never "unknown" and never "mined", and every other txid of the batch is
 // answered exactly as it would be alone. The bad proof is counted once, its
-// txid is logged at debug only, and the stored proof is kept.
+// diagnostic is logged at debug only, and the stored proof is kept.
 func TestBadStoredProofIsOneTxIDsAnswer(t *testing.T) {
 	svc := tmpServices(t)
 	var logs bytes.Buffer
@@ -119,19 +119,16 @@ func TestBadStoredProofIsOneTxIDsAnswer(t *testing.T) {
 	requireBadProofAnswer(t, svc, bad)
 }
 
-// R8: the bad proof's txid is logged at debug, and only there.
-func TestBadStoredProofLogsTxIDAtDebugOnly(t *testing.T) {
+// A bad proof is diagnosed at debug without exposing its txid.
+func TestBadStoredProofLogsClassAtDebugWithoutTxID(t *testing.T) {
 	fx := newMinedFixture(t, true)
 	storeStatusBEEF(t, fx.svc, fx.beef)
 	var logs bytes.Buffer
 	fx.svc.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	requireBadProofAnswer(t, fx.svc, fx.txid)
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if strings.Contains(line, fx.txid) && !strings.Contains(line, "level=DEBUG") {
-			t.Fatalf("txid logged above debug: %s", line)
-		}
-	}
-	if !strings.Contains(logs.String(), fx.txid) {
-		t.Fatal("the bad proof's txid is not logged at debug")
+	line := strings.TrimSpace(logs.String())
+	if strings.Contains(line, fx.txid) || !strings.Contains(line, "level=DEBUG") ||
+		!strings.Contains(line, "wallet stored proof unusable") || !strings.Contains(line, "error_class=other") {
+		t.Fatalf("bad proof diagnostic: %q", line)
 	}
 }
