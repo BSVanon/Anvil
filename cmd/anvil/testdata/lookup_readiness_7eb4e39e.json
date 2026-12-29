@@ -31,7 +31,7 @@
         "1700000000"
       ]
     },
-    "Body": "{\"type\":\"output-list\"}"
+    "Body": "{\"type\":\"output-list\",\"outputs\":[]}"
   },
   {
     "Route": "/overlay/query",
