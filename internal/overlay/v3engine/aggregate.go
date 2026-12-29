@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -81,6 +82,10 @@ func writeAggregatedAnswer(w http.ResponseWriter, answer *lookup.LookupAnswer) e
 // writer will actually send. An output that cannot fit by itself is omitted;
 // a later output that would overflow a non-empty page starts the next page.
 func capAggregatedAnswer(result lookupguard.Result, cursor int) (lookupguard.Result, error) {
+	return capAggregate(result, cursor, false)
+}
+
+func capAggregate(result lookupguard.Result, cursor int, fixed bool) (lookupguard.Result, error) {
 	answer := result.Answer
 	if answer == nil || answer.Type == lookup.AnswerTypeFreeform {
 		return result, nil
@@ -90,7 +95,7 @@ func capAggregatedAnswer(result lookupguard.Result, cursor int) (lookupguard.Res
 	omittedBefore := make([]int, 0, len(answer.Outputs))
 	omitted := result.Omitted
 	for i, item := range answer.Outputs {
-		alone, err := aggregatedAnswerSize([]*lookup.OutputListItem{item})
+		alone, err := aggregateSize([]*lookup.OutputListItem{item}, fixed)
 		if err != nil {
 			return lookupguard.Result{}, err
 		}
@@ -103,7 +108,7 @@ func capAggregatedAnswer(result lookupguard.Result, cursor int) (lookupguard.Res
 		omittedBefore = append(omittedBefore, omitted)
 	}
 
-	size, err := aggregatedAnswerSize(outputs)
+	size, err := aggregateSize(outputs, fixed)
 	if err != nil {
 		return lookupguard.Result{}, err
 	}
@@ -111,7 +116,7 @@ func capAggregatedAnswer(result lookupguard.Result, cursor int) (lookupguard.Res
 		first, last := 1, len(outputs)-1
 		for first < last {
 			middle := first + (last-first+1)/2
-			middleSize, err := aggregatedAnswerSize(outputs[:middle])
+			middleSize, err := aggregateSize(outputs[:middle], fixed)
 			if err != nil {
 				return lookupguard.Result{}, err
 			}
@@ -142,7 +147,11 @@ func capAggregatedAnswer(result lookupguard.Result, cursor int) (lookupguard.Res
 }
 
 func aggregatedAnswerSize(outputs []*lookup.OutputListItem) (int64, error) {
-	items := usableOutputs(outputs)
+	return aggregateSize(outputs, false)
+}
+
+func aggregateSize(outputs []*lookup.OutputListItem, fixed bool) (int64, error) {
+	items := filterAggregateOutputs(outputs, fixed)
 	payload, err := buildAggregate(items)
 	if err == nil {
 		return int64(len(payload)), nil
@@ -164,16 +173,28 @@ type answerOutput struct {
 // usableOutputs returns the outputs whose BEEF parses, with their txids, in
 // the answer's order. It logs and skips every other output.
 func usableOutputs(outputs []*lookup.OutputListItem) []answerOutput {
+	return filterAggregateOutputs(outputs, false)
+}
+
+func filterAggregateOutputs(outputs []*lookup.OutputListItem, fixed bool) []answerOutput {
 	usable := make([]answerOutput, 0, len(outputs))
 	for i, item := range outputs {
 		if item == nil || len(item.Beef) == 0 {
-			slog.Warn("lookup: skipping an answer output with no BEEF", "position", i, "outputIndex", indexOf(item))
+			if fixed {
+				slog.Warn("lookup: skipping an answer output with no BEEF")
+			} else {
+				slog.Warn("lookup: skipping an answer output with no BEEF", "position", i, "outputIndex", indexOf(item))
+			}
 			continue
 		}
 		txid, err := subjectTxid(item.Beef)
 		if err != nil {
-			slog.Warn("lookup: skipping an answer output whose BEEF cannot be parsed",
-				"position", i, "outputIndex", item.OutputIndex, "error_class", netguard.ErrorClass(err))
+			if fixed {
+				slog.Warn("lookup: skipping an answer output whose BEEF cannot be parsed")
+			} else {
+				slog.Warn("lookup: skipping an answer output whose BEEF cannot be parsed",
+					"position", i, "outputIndex", item.OutputIndex, "error_class", netguard.ErrorClass(err))
+			}
 			continue
 		}
 		usable = append(usable, answerOutput{item: item, txid: *txid})
@@ -216,21 +237,7 @@ func aggregateOutputs(outputs []answerOutput) ([]byte, error) {
 	writeVarInt(header, uint64(len(outputs)))
 	aggregated := transaction.NewBeef()
 	for _, out := range outputs {
-		// Emit the txid in DISPLAY (big-endian) byte order. The canonical
-		// writer (OverlayExpress.ts) writes `tx.id()` — @bsv/sdk display
-		// order — and BOTH canonical readers (@bsv/sdk LookupResolver and
-		// go-sdk's facilitator) hex-encode these 32 bytes and then find the
-		// tx in the BEEF by that hex; BEEF is indexed by the DISPLAY txid.
-		// go-sdk's chainhash.Hash stores the internal (reversed) order, so we
-		// reverse it here. Emitting internal order made every @bsv/sdk
-		// LookupResolver throw "<txid> does not exist in this Beef" (reported
-		// by a canonical-client integrator), a false-empty for a real hit.
-		for i := len(out.txid) - 1; i >= 0; i-- {
-			header.WriteByte(out.txid[i])
-		}
-		writeVarInt(header, uint64(out.item.OutputIndex))
-		// Context is a TS-only extension; Go canonical writes 0.
-		writeVarInt(header, 0)
+		writeAggregateEntry(header, out)
 
 		if err := mergeOutputBEEF(aggregated, out.item.Beef); err != nil {
 			return nil, fmt.Errorf("merge the BEEF of %s:%d into the aggregate: %w", out.txid, out.item.OutputIndex, err)
@@ -279,6 +286,10 @@ func writePerOutputAnswer(w http.ResponseWriter, outputs []answerOutput) error {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
+	return encodePerOutputAnswer(w, outputs)
+}
+
+func encodePerOutputAnswer(w io.Writer, outputs []answerOutput) error {
 	bw := bufio.NewWriterSize(w, 32<<10)
 	bw.WriteString(`{"type":` + strconv.Quote(string(lookup.AnswerTypeOutputList)) + `,"outputs":[`)
 	num := make([]byte, 0, 20)

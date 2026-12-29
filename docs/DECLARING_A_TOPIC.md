@@ -9,6 +9,9 @@ Put a file named `<manager>.json` in `<node.data_dir>/topics/`. The filename
 and `manager` must agree. The node reads direct regular files only; it does not
 follow a symlink or recurse into a directory.
 
+The [complete lookup answer API](API_REFERENCE.md#complete-lookup-answers)
+describes the HTTP opt-in and how clients check completeness.
+
 ## Install and check
 
 Check a file before installing it:

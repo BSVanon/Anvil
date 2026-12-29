@@ -64,6 +64,8 @@ const (
 	prefixTopicOverhead = "tso3:"
 )
 
+const prefixIndexIncomplete = "lk_incomplete3:"
+
 // KeyPrefixes returns every storage key family sharing the overlay database.
 func KeyPrefixes() []string {
 	return []string{
@@ -71,6 +73,7 @@ func KeyPrefixes() []string {
 		prefixBEEF, prefixGASPNodeSize, prefixAncillary, prefixTxConsumed, prefixConsumer,
 		prefixApplied, prefixPeer, prefixMemberCursor,
 		prefixProtected, prefixPublicScore, prefixProvState, prefixTopicSize, prefixTopicOverhead,
+		prefixIndexIncomplete,
 	}
 }
 

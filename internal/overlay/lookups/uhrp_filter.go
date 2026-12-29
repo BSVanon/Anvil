@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strconv"
 	"strings"
 
@@ -219,7 +218,7 @@ func (s *UHRPLookupService) itemsByHashContext(ctx context.Context, hashHex stri
 			if errors.Is(err, errUHRPCorruptRecord) {
 				// One corrupt record must not
 				// fail the whole hash scan.
-				slog.Warn("uhrp lookup: skipping corrupt record in hash scan",
+				lookupguard.WarnLookup(ctx, "uhrp lookup: skipping corrupt record in hash scan",
 					"error_class", netguard.ErrorClass(err))
 				continue
 			}
@@ -277,7 +276,7 @@ func (s *UHRPLookupService) allItemRecords(ctx context.Context) ([]uhrpItemRecor
 			// Use the same skip-and-log treatment as
 			// itemsByHash's errUHRPCorruptRecord path above — never fail
 			// the whole list scan over one bad entry.
-			slog.Warn("uhrp lookup: skipping corrupt record in list scan",
+			lookupguard.WarnLookup(ctx, "uhrp lookup: skipping corrupt record in list scan",
 				"error_class", netguard.ErrorClass(err))
 			continue
 		}

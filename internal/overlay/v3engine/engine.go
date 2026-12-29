@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
@@ -36,8 +37,10 @@ import (
 // interface is implemented explicitly so an upstream callback cannot be
 // silently promoted past the consistency wrapper.
 type countingLookup struct {
-	inner engine.LookupService
-	reg   *health.Registry
+	inner        engine.LookupService
+	reg          *health.Registry
+	index        *builtinIndexState
+	builtinTopic string
 	// spent, when set, is told of each spent output (spent_event.go).
 	spent spentEvent
 }
@@ -71,7 +74,10 @@ func (c countingLookup) stateChange(topic string, change func() error) (err erro
 func (c countingLookup) markDirty(topic string) error {
 	marker, ok := c.inner.(dirtyLookup)
 	if !ok {
-		return nil
+		if topic == "" {
+			topic = c.builtinTopic
+		}
+		return c.index.mark(topic, c.reg)
 	}
 	if topic == "" {
 		if declared, ok := c.inner.(declaredLookup); ok {
@@ -169,7 +175,9 @@ type Config struct {
 	Storage      *anvilstorage.Storage
 	HeadersStore *headers.Store
 	LookupDB     *leveldb.DB
-	HostingURL   string
+	// LookupIndexMarkerDir is the fallback directory if the output database cannot write a marker.
+	LookupIndexMarkerDir string
+	HostingURL           string
 
 	// DeclaredDir holds app-provided declaration files. It is optional for
 	// library callers; the daemon supplies <data_dir>/topics.
@@ -347,8 +355,16 @@ func New(cfg *Config) (*engine.Engine, error) {
 	// existing map keys during range is safe (no keys added/removed).
 	// detachedLookup goes outside it so that no notification the engine makes
 	// can be cancelled part-way through a commit (detached.go).
+	indexState := newBuiltinIndexState(cfg.Storage, cfg.LookupIndexMarkerDir, health.Default)
 	for name, svc := range lookupServices {
-		lookupServices[name] = detachedLookup{inner: countingLookup{inner: svc, reg: health.Default, spent: spentEventFor(name, cfg)}}
+		counted := countingLookup{inner: svc, reg: health.Default, index: indexState, spent: spentEventFor(name, cfg)}
+		// Built-in service and manager names share the same suffix.
+		if suffix, ok := strings.CutPrefix(name, "ls_"); ok {
+			if topic := "tm_" + suffix; indexState.topics[topic] != nil {
+				counted.builtinTopic = topic
+			}
+		}
+		lookupServices[name] = wrapLookup(name, counted)
 	}
 	broadcaster := cfg.Broadcaster
 	if broadcaster != nil && cfg.Sidecars != nil {

@@ -48,7 +48,7 @@ func (s *Shim) canonicalToLegacyAnswer(
 			if item == nil || len(item.Beef) == 0 {
 				continue
 			}
-			legacy, err := s.reconstructLegacyOutput(ctx, service, parser, item)
+			legacy, err := s.reconstructLegacyOutput(ctx, service, parser, item, nil)
 			if err != nil {
 				// Skip this output but don't fail the whole answer.
 				continue
@@ -81,7 +81,7 @@ func (s *Shim) convertBoundLegacyPage(ctx context.Context, service string, resul
 		if item == nil || len(item.Beef) == 0 {
 			continue
 		}
-		output, err := s.reconstructLegacyOutput(ctx, service, parser, item)
+		output, err := s.reconstructLegacyOutput(ctx, service, parser, item, nil)
 		if err != nil {
 			continue
 		}
@@ -125,6 +125,7 @@ func (s *Shim) reconstructLegacyOutput(
 	service string,
 	parser ScriptParser,
 	item *lookup.OutputListItem,
+	metadataOK *bool,
 ) (legacyAdmittedOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return legacyAdmittedOutput{}, err
@@ -157,14 +158,21 @@ func (s *Shim) reconstructLegacyOutput(
 		Satoshis:     out.Satoshis,
 	}
 
+	var meta json.RawMessage
+	var metaErr error
 	if metadata := s.Metadata[service]; metadata != nil {
-		if meta, ok, err := metadata(&transaction.Outpoint{Txid: *tx.TxID(), Index: item.OutputIndex}); err == nil && ok {
-			legacy.Metadata = meta
+		var ok bool
+		meta, ok, metaErr = metadata(&transaction.Outpoint{Txid: *tx.TxID(), Index: item.OutputIndex})
+		if !ok {
+			meta = nil
 		}
 	} else if parser != nil {
-		if meta, err := parser(scriptBytes); err == nil && meta != nil {
-			legacy.Metadata = meta
-		}
+		meta, metaErr = parser(scriptBytes)
+	}
+	if metaErr == nil {
+		legacy.Metadata = meta
+	} else if metadataOK != nil {
+		*metadataOK = false
 	}
 	return legacy, nil
 }

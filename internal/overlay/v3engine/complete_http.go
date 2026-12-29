@@ -1,0 +1,146 @@
+package v3engine
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"github.com/BSVanon/Anvil/internal/counters"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/sidecar"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+)
+
+type CompleteRefusal struct {
+	Status int
+	Code   string
+	Text   string
+}
+
+func BadComplete() CompleteRefusal {
+	return CompleteRefusal{http.StatusBadRequest, "bad_complete", "invalid complete lookup request"}
+}
+
+func CompleteLookupRefusal(err error, enumerating bool) CompleteRefusal {
+	var queryErr *declaredlookup.Error
+	switch {
+	case errors.As(err, &queryErr) && queryErr.Code == declaredlookup.CodeQueryTooBroad:
+		return CompleteRefusal{http.StatusServiceUnavailable, "candidates_over_limit", "query exceeds the candidate limit"}
+	case errors.Is(err, engine.ErrUnknownTopic):
+		return CompleteRefusal{Status: http.StatusBadRequest, Text: "unknown lookup service"}
+	case errors.Is(err, routeguard.ErrBusy), errors.Is(err, sidecar.ErrLookupUnavailable):
+		return CompleteRefusal{Status: http.StatusServiceUnavailable, Text: "lookup service temporarily unavailable"}
+	case enumerating:
+		return CompleteRefusal{http.StatusServiceUnavailable, "lookup_incomplete", "lookup could not enumerate all matches"}
+	default:
+		return CompleteRefusal{Status: http.StatusBadRequest, Text: "lookup failed"}
+	}
+}
+
+func writeCompleteRefusal(w http.ResponseWriter, refusal CompleteRefusal) {
+	writeJSON(w, refusal.Status, errorEnvelope{Status: "error", Code: refusal.Code, Message: refusal.Text})
+}
+
+func (h *Handlers) lookupComplete(w http.ResponseWriter, r *http.Request, t *routeguard.Ticket, question *lookup.LookupQuestion) {
+	topicSync := h.TopicSync.HeaderValue(question.Service)
+	ctx := lookupguard.WithFixedDiagnostics(readOnly(r.WithContext(t.LookupContext(r.Context()))))
+	selection, err := lookupguard.SelectComplete(ctx, h.Engine, question)
+	if err != nil {
+		setLookupRetryAfter(w, err)
+		writeCompleteRefusal(w, CompleteLookupRefusal(err, true))
+		return
+	}
+	binary := r.Header.Get("x-aggregation") == "yes"
+	var prepared preparedLookup
+	if selection == nil {
+		result, err := lookupguard.LookupForWire(ctx, h.Engine, question, 0, binary)
+		if err != nil {
+			setLookupRetryAfter(w, err)
+			writeCompleteRefusal(w, CompleteLookupRefusal(err, false))
+			return
+		}
+		prepared, err = prepareUnwired(result, binary)
+		if err == nil && prepared.omitted > 0 {
+			w.Header().Set(lookupguard.OmittedHeader, strconv.Itoa(prepared.omitted))
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "encode answer failed")
+			return
+		}
+	} else {
+		if binary {
+			prepared, err = prepareCompleteAggregate(ctx, h.Engine, selection)
+		} else {
+			prepared, err = prepareCompleteJSON(ctx, h.Engine, selection)
+		}
+		if err != nil {
+			if errors.Is(err, lookupguard.ErrIncomplete) {
+				writeCompleteRefusal(w, CompleteLookupRefusal(err, true))
+			} else {
+				writeError(w, http.StatusInternalServerError, "encode answer failed")
+			}
+			return
+		}
+	}
+	if topicSync != "" {
+		w.Header().Set(gaspstatus.TopicSyncDoneHeader, topicSync)
+	}
+	selection.WriteCompleteHeaders(w, prepared.written, prepared.encodingOK)
+	t.Close()
+	boundAnswerWrite(w, len(prepared.body))
+	counters.Lookups.Inc()
+	w.Header().Set("Content-Type", prepared.mediaType)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(prepared.body)
+}
+
+type preparedLookup struct {
+	body       []byte
+	mediaType  string
+	written    int
+	encodingOK bool
+	omitted    int
+}
+
+func prepareUnwired(result lookupguard.Result, binary bool) (preparedLookup, error) {
+	if binary {
+		capped, err := capAggregate(result, 0, true)
+		if err != nil {
+			return preparedLookup{}, err
+		}
+		prepared, err := prepareAggregate(capped.Answer, routeguard.LookupAllowance)
+		prepared.omitted = capped.Omitted
+		return prepared, err
+	}
+	body, err := json.Marshal(result.Answer)
+	return preparedLookup{body: body, mediaType: "application/json", omitted: result.Omitted}, err
+}
+
+func prepareCompleteJSON(ctx context.Context, eng *engine.Engine, selection *lookupguard.Selection) (preparedLookup, error) {
+	page := lookupguard.NewJSONPage(selection.Limit())
+	var encodeErr error
+	err := selection.Hydrate(ctx, eng, func(item *lookup.OutputListItem, _ *transaction.Outpoint) bool {
+		if !page.FitsAlone(base64.StdEncoding.EncodedLen(len(item.Beef))) {
+			return true
+		}
+		var encoded []byte
+		encoded, encodeErr = json.Marshal(item)
+		return encodeErr == nil && page.Take(encoded)
+	})
+	if err != nil {
+		return preparedLookup{}, err
+	}
+	if encodeErr != nil {
+		return preparedLookup{}, encodeErr
+	}
+	body, err := json.Marshal(page)
+	return preparedLookup{body: body, mediaType: "application/json", written: len(page.Outputs), encodingOK: true}, err
+}

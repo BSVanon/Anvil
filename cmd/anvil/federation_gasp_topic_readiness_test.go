@@ -215,9 +215,15 @@ func TestLookupTopicReadinessWire(t *testing.T) {
 	require.NoError(t, json.Unmarshal(baseline, &want))
 	for _, response := range want {
 		response.Header.Set(topicDoneHeader, "true")
+		allowed := response.Header.Get("Access-Control-Allow-Headers")
+		response.Header.Set("Access-Control-Allow-Headers", strings.Replace(allowed,
+			"X-Overlay-Cursor, ", "X-Overlay-Cursor, X-Overlay-Want-Complete, ", 1))
 		exposed := response.Header.Get("Access-Control-Expose-Headers")
-		response.Header.Set("Access-Control-Expose-Headers", strings.Replace(exposed,
-			"X-Overlay-Gasp-Interval-Secs, ", "X-Overlay-Gasp-Interval-Secs, "+topicDoneHeader+", ", 1))
+		exposed = strings.Replace(exposed,
+			"X-Overlay-Gasp-Interval-Secs, ", "X-Overlay-Gasp-Interval-Secs, "+topicDoneHeader+", ", 1)
+		exposed = strings.Replace(exposed,
+			"X-Overlay-Omitted, ", "X-Overlay-Omitted, X-Overlay-Complete, X-Overlay-Total, ", 1)
+		response.Header.Set("Access-Control-Expose-Headers", exposed)
 	}
 	require.Equal(t, want, got)
 }

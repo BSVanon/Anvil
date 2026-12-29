@@ -40,15 +40,23 @@ func boundedLookupForWire(r *http.Request, eng *engine.Engine, question *lookup.
 }
 
 func writeLookupError(w http.ResponseWriter, err error) {
+	setLookupRetryAfter(w, err)
 	if errors.Is(err, routeguard.ErrBusy) {
-		routeguard.SetRetryAfter(w)
 		writePublicError(w, http.StatusServiceUnavailable, "lookup failed", err)
 		return
 	}
 	if errors.Is(err, sidecar.ErrLookupUnavailable) {
-		w.Header().Set("Retry-After", "3")
 		writeError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
 		return
 	}
 	writePublicError(w, http.StatusBadRequest, "lookup failed", err)
+}
+
+func setLookupRetryAfter(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, routeguard.ErrBusy):
+		routeguard.SetRetryAfter(w)
+	case errors.Is(err, sidecar.ErrLookupUnavailable):
+		w.Header().Set("Retry-After", "3")
+	}
 }

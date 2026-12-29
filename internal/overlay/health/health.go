@@ -42,6 +42,7 @@ type Registry struct {
 	mu               sync.Mutex
 	topics           map[string]*topicStat
 	reindexSuggested map[string]struct{}
+	indexIncomplete  bool
 	quotaSource      func() []TopicQuota
 }
 
@@ -107,6 +108,13 @@ type Snapshot struct {
 	Total                    int64                  `json:"lookup_errors_total"`
 	SelfTestOK               bool                   `json:"self_test_ok"`
 	DeclaredReindexSuggested []string               `json:"declared_reindex_suggested,omitempty"`
+	LookupIndexIncomplete    bool                   `json:"-"`
+}
+
+func (r *Registry) SetLookupIndexIncomplete(incomplete bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.indexIncomplete = incomplete
 }
 
 // SetDeclaredReindexSuggested replaces the boot-time namespace warnings.
@@ -229,7 +237,7 @@ func (r *Registry) Snapshot() Snapshot {
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := Snapshot{SelfTestOK: true}
+	out := Snapshot{SelfTestOK: true, LookupIndexIncomplete: r.indexIncomplete}
 	if len(r.reindexSuggested) != 0 {
 		out.DeclaredReindexSuggested = make([]string, 0, len(r.reindexSuggested))
 		for topic := range r.reindexSuggested {
@@ -263,4 +271,5 @@ func (r *Registry) Reset() {
 	defer r.mu.Unlock()
 	r.topics = make(map[string]*topicStat)
 	r.reindexSuggested = nil
+	r.indexIncomplete = false
 }

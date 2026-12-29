@@ -132,12 +132,13 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
 		overlayConfig := &v3engine.Config{
-			Storage:      anvilStore,
-			HeadersStore: headerStore,
-			LookupDB:     overlayDir.DB(),
-			HostingURL:   cfg.Node.PublicURL,
-			SHIPStorage:  shipStore,
-			SLAPStorage:  slapStore,
+			Storage:              anvilStore,
+			HeadersStore:         headerStore,
+			LookupDB:             overlayDir.DB(),
+			LookupIndexMarkerDir: ovDir,
+			HostingURL:           cfg.Node.PublicURL,
+			SHIPStorage:          shipStore,
+			SLAPStorage:          slapStore,
 			// Structured admission diagnostics — canonical topic managers
 			// narrate per-output skip reasons (Debug) + no-op admits
 			// (Warn) so a bounced token is diagnosable operator-side.

@@ -13,6 +13,8 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/iterator"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -94,10 +96,14 @@ func deleteItem(db *leveldb.DB, key []byte) (bool, error) {
 	return true, nil
 }
 
+type prefixIterator interface {
+	NewIterator(*util.Range, *opt.ReadOptions) iterator.Iterator
+}
+
 // scanPrefix collects every key matching prefix and feeds them to fn.
 // The slice returned from fn determines whether iteration continues:
 // returning a non-nil error stops the scan and propagates the error.
-func scanPrefix(db *leveldb.DB, prefix []byte, fn func(key, value []byte) error) error {
+func scanPrefix(db prefixIterator, prefix []byte, fn func(key, value []byte) error) error {
 	iter := db.NewIterator(util.BytesPrefix(prefix), nil)
 	defer iter.Release()
 	for iter.Next() {

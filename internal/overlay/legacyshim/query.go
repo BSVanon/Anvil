@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -20,6 +21,11 @@ import (
 // then reconstructs the legacy output metadata from each bounded BEEF.
 func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	s.writeSyncHeaders(w)
+	complete := lookupguard.WantsComplete(r)
+	if complete && !lookupguard.ValidComplete(r) {
+		writeCompleteRefusal(w, v3engine.BadComplete())
+		return
+	}
 	t, body, ok := s.readGuarded(w, r, routeguard.LookupRoute, true)
 	if !ok {
 		return
@@ -27,7 +33,9 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	defer t.Close()
 	var q legacyLookupQuestion
 	if err := json.Unmarshal(body, &q); err != nil {
-		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay query JSON is invalid", err)
+		if !complete {
+			logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay query JSON is invalid", err)
+		}
 		writeLegacyError(w, http.StatusBadRequest, "invalid query")
 		return
 	}
@@ -35,7 +43,11 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		writeLegacyError(w, http.StatusBadRequest, "service required")
 		return
 	}
-	cursor, err := lookupguard.ParseCursor(r)
+	var cursor int
+	var err error
+	if !complete {
+		cursor, err = lookupguard.ParseCursor(r)
+	}
 	if err != nil {
 		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay query cursor is invalid", err)
 		writeLegacyError(w, http.StatusBadRequest, "invalid cursor")
@@ -44,7 +56,23 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 
 	topicSync := s.TopicSync.HeaderValue(q.Service)
 	question := &lookup.LookupQuestion{Service: q.Service, Query: q.Query}
-	result, err := s.lookup(r.WithContext(t.LookupContext(r.Context())), question, cursor)
+	lookupRequest := r.WithContext(t.LookupContext(r.Context()))
+	var selection *lookupguard.Selection
+	if complete {
+		lookupRequest = lookupRequest.WithContext(lookupguard.WithFixedDiagnostics(lookupRequest.Context()))
+		if eng, ok := s.Engine.(*engine.Engine); ok {
+			selection, err = lookupguard.SelectComplete(overlayctx.ReadOnly(lookupRequest.Context()), eng, question)
+			if err != nil {
+				writeCompleteRefusal(w, v3engine.CompleteLookupRefusal(err, true))
+				return
+			}
+			if selection != nil {
+				s.writeCompleteLookup(w, lookupRequest, t, eng, question.Service, topicSync, selection)
+				return
+			}
+		}
+	}
+	result, err := s.lookup(lookupRequest, question, cursor)
 	if err != nil {
 		if errors.Is(err, routeguard.ErrBusy) {
 			writeLegacyGuardError(w, r, err)
@@ -53,6 +81,10 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, sidecar.ErrLookupUnavailable) {
 			w.Header().Set("Retry-After", "3")
 			writeLegacyError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
+			return
+		}
+		if complete {
+			writeCompleteRefusal(w, v3engine.CompleteLookupRefusal(err, false))
 			return
 		}
 		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay lookup failed", err)
@@ -73,19 +105,27 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		var legacy *legacyLookupAnswer
 		legacy, err = s.canonicalToLegacyAnswer(r.Context(), q.Service, result)
 		if err != nil {
-			logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer conversion failed", err)
+			if !complete {
+				logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer conversion failed", err)
+			}
 			writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
 			return
 		}
 		encoded, err = capLegacyAnswer(legacy, &result, cursor)
 	}
 	if err != nil {
-		logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer encoding failed", err)
+		if !complete {
+			logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer encoding failed", err)
+		}
 		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
 	if topicSync != "" {
 		w.Header().Set(gaspstatus.TopicSyncDoneHeader, topicSync)
+	}
+	if complete {
+		result.Truncated = false
+		selection.WriteCompleteHeaders(w, 0, false)
 	}
 	lookupguard.WriteHeaders(w, result)
 	t.Close()

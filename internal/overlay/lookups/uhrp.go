@@ -21,7 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"strconv"
 	"strings"
 	"time"
@@ -124,7 +124,7 @@ func (s *UHRPLookupService) Lookup(ctx context.Context, question *lookup.LookupQ
 	// inspected — UHRPLookupService.ts's lookup() returns on this path
 	// first, so Anvil's does too.
 	if q.Outpoint != "" {
-		return s.lookupByOutpoint(q.Outpoint)
+		return s.lookupByOutpoint(ctx, q.Outpoint)
 	}
 
 	// Canonical @bsv/sdk StorageDownloader clients resolve content by its
@@ -218,7 +218,7 @@ func (s *UHRPLookupService) Lookup(ctx context.Context, question *lookup.LookupQ
 // one path (outpoint) where canonical's behavior is unambiguous and
 // directly comparable; it leaves the other, already-divergent paths
 // exactly as they were.
-func (s *UHRPLookupService) lookupByOutpoint(raw string) (*lookup.LookupAnswer, error) {
+func (s *UHRPLookupService) lookupByOutpoint(ctx context.Context, raw string) (*lookup.LookupAnswer, error) {
 	op, err := parseUHRPOutpointQuery(raw)
 	if err != nil {
 		return nil, fmt.Errorf("uhrp lookup: invalid outpoint %q: %w", raw, err)
@@ -233,7 +233,7 @@ func (s *UHRPLookupService) lookupByOutpoint(raw string) (*lookup.LookupAnswer, 
 			// failure for the one query shape that names it directly,
 			// while the same corruption is already silently skipped by a
 			// content_hash, uhrpUrl, or list=all query over the same data.
-			slog.Warn("uhrp lookup: skipping corrupt record in outpoint lookup",
+			lookupguard.WarnLookup(ctx, "uhrp lookup: skipping corrupt record in outpoint lookup",
 				"error_class", netguard.ErrorClass(err))
 			return &lookup.LookupAnswer{Type: lookup.AnswerTypeFormula, Formulas: []lookup.LookupFormula{}}, nil
 		}

@@ -163,6 +163,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 		{ID: DeclaredAdvertRetentionID, Status: StatusWarn, Summary: "retention fixture",
 			Fields: map[string]any{"topic": "tm_neutral", "refusal_code": "invalid"}},
 		{ID: "content.scoped_empty", Status: StatusSkipped, Summary: "skip fixture"},
+		{ID: lookupIndexIncompleteID, Status: StatusWarn, Code: codeLookupIndexIncomplete},
 		{ID: NodePostID, Status: StatusFail, Code: "journal_blocked"},
 		{ID: CertGatePaymentsID, Status: StatusOK, Fields: map[string]any{"paths": 1, "ready": true}},
 		{ID: RestartScheduledID, Status: StatusOK, Fields: map[string]any{"due_at": "2026-12-23T03:00:00Z"}},
@@ -187,7 +188,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 	for id, want := range map[string]Status{
 		"api.reachable": StatusOK, "api.cors": StatusWarn,
 		"config.declared_topic": StatusFail, "content.scoped_empty": StatusSkipped, NodePostID: StatusFail,
-		DeclaredAdvertRetentionID: StatusWarn, GatewaySiteConfigID: StatusWarn,
+		DeclaredAdvertRetentionID: StatusWarn, GatewaySiteConfigID: StatusWarn, lookupIndexIncompleteID: StatusWarn,
 	} {
 		if got := byID[id][0].Status; got != want {
 			t.Errorf("%s status = %s, want %s", id, got, want)

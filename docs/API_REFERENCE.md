@@ -1383,6 +1383,10 @@ Version 3.10.x refuses `mode` as an unknown member and names outside its
 grammar with `bad_name`. Wait until every host runs v3.11.0 before using
 either feature. Remove `mode` before downgrading.
 
+For the listed service `ls_users`, complete mode lists the node's indexed
+candidates and reports `X-Overlay-Complete: false` in v3.11.0. Certification
+is planned for v3.12.0.
+
 `POST /lookup` and `POST /overlay/query` include the Anvil response header
 `X-Overlay-Gasp-Topic-Sync-Done` when the answering lookup service has a known
 topic binding. The header is `true` once every bound topic has completed a GASP
@@ -1408,6 +1412,55 @@ output.
 `X-Overlay-Omitted` is the number of outputs skipped because one output could
 not fit in the 8 MiB response allowance. It may be present with either a final
 or a truncated page.
+
+### Complete lookup answers
+
+Send `X-Overlay-Want-Complete: 1` on `POST /lookup` or
+`POST /overlay/query`. Successful responses carry `X-Overlay-Complete`
+and, when the service knows the exact number of eligible matches,
+`X-Overlay-Total`. These headers also apply to binary aggregation.
+The daemon allows the request header and exposes both response headers
+through CORS. Front ends must pass through the headers and the CORS lists.
+
+Clients should count decoded outputs that resolve to their selected
+outpoints. Treat an answer as complete only when
+`X-Overlay-Complete: true` is explicit and the count equals
+`X-Overlay-Total`. Before acting on an absence, also require the relevant
+readiness headers to show settled sync. Missing completeness, count, or
+readiness evidence is insufficient to establish absence.
+
+`ls_users` complete mode enumerates every indexed candidate the node holds
+for the selector. In v3.11.0, all three selectors report
+`X-Overlay-Complete: false`. Certification is planned for v3.12.0.
+A `presentationHash` or `recoveryHash` can match several candidates, which
+the host enumerates oldest first by admission time, then transaction ID
+and numeric output index. The total describes one local indexed view.
+An indexed candidate that cannot be hydrated or written still contributes
+to the total.
+The host attempts at most 10,000 hydrations and limits the final hash
+answer to 2 MiB. An `outpoint` query keeps the legacy budget and reports
+a total of zero or one. The other built-in services return their usual
+answers with `X-Overlay-Complete: false` and no total. Declared services
+provide complete enumeration only after declared lookup support is added.
+
+- HTTP 400 `bad_complete` covers any opt-in value other than a single
+  `1`, or an integer `X-Overlay-Cursor` supplied with the opt-in.
+- HTTP 503 `lookup_incomplete` means the host could not finish enumeration.
+- HTTP 503 `candidates_over_limit` means the query exceeded the candidate limit.
+
+O-C1 records that this release omits host-side hash ownership and reservation
+from BRC-188 §§9.2–9.3. O-C2 is the complete-answer extension to BRC-24
+and BRC-188 §10, comprising the HTTP headers and oldest-first enumeration.
+Hosts that omit the headers provide no completeness evidence.
+
+BRC-188 §10 alignment is deferred to v3.12.0. The current lookup applies
+selector precedence without validating every supplied selector against the
+§10 rules. Ordinary Go JSON encodes BEEF as base64, while §10 specifies a
+byte array. Go JSON also omits an empty `outputs` member. A hash query
+without the opt-in returns at most one result, the newest indexed match.
+§10 specifies up to 100 of the newest indexed matches. See
+[BRC-188](https://github.com/bitcoin-sv/BRCs/blob/c2cfa5d78d4588fa4c794025eb9de0185af3fee9/wallet/0188.md)
+and [BRC-24](https://github.com/bitcoin-sv/BRCs/blob/c2cfa5d78d4588fa4c794025eb9de0185af3fee9/overlays/0024.md).
 
 ### SHIP and SLAP discovery lookups
 
@@ -2428,6 +2481,7 @@ unchanged.
 | `overlay.declared_quota` | at least one declared topic is loaded | `topic:string`, `used_percent:integer` | warn for each topic at or over overlay.topic_quota_warn_percent, with a distinct refusal warning at overlay.topic_max_bytes; unavailable for a topic with no stored-size count |
 | `overlay.declared_advert_retention` | a declaration is retained or retention storage is unavailable | `topic:string`, `refusal_code:string` | warn when advertisements are retained or withdrawal is paused |
 | `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
+| `overlay.lookup_index_incomplete` | overlay runtime state is available | — | warn when a built-in lookup index may be incomplete |
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |

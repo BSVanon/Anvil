@@ -331,8 +331,8 @@ func (s *Storage) ReconcileMerkleRoot(
 // when this returns an error (engine.go:772,852,1286), so an ancillary BEEF
 // that cannot be parsed or merged is logged and skipped, with out.Beef left
 // as it was before that merge (ancillaryMerge); so is the one snapshot
-// ancillaryMerge takes to do that, if even it fails. Only a failed read of
-// the store is returned.
+// ancillaryMerge takes to do that, if even it fails. Complete-mode hydration
+// returns these errors because it requires every ancillary.
 func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -369,7 +369,7 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 		}
 		blob, err := s.db.Get(beefKey(h), nil)
 		if err != nil {
-			if errors.Is(err, leveldb.ErrNotFound) {
+			if errors.Is(err, leveldb.ErrNotFound) && !overlayctx.RequiresAncillaryBEEF(ctx) {
 				continue
 			}
 			return fmt.Errorf("storage: load ancillary beef %s: %w", h.String(), err)
@@ -378,11 +378,17 @@ func (s *Storage) LoadAncillaryBeef(ctx context.Context, out *engine.Output) err
 			var merr error
 			if merge, merr = newAncillaryMerge(&out.Beef); merr != nil {
 				slog.Warn("storage: skipping every ancillary BEEF; its subject could not be copied before merging them in")
+				if overlayctx.RequiresAncillaryBEEF(ctx) {
+					return merr
+				}
 				return nil
 			}
 		}
 		if err := merge.merge(blob, h); err != nil {
 			slog.Warn("storage: skipping an ancillary BEEF that cannot be merged")
+			if overlayctx.RequiresAncillaryBEEF(ctx) {
+				return err
+			}
 		}
 	}
 	return nil

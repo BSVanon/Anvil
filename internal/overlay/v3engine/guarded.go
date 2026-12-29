@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/publicerr"
@@ -34,7 +35,12 @@ func (h *Handlers) readJSON(w http.ResponseWriter, r *http.Request, route routeg
 	body, err := t.ReadBody(w, r, route.WithMaxBody(h.MaxBodyBytes))
 	if err != nil {
 		t.Close()
-		writeGuardError(w, r, err, "read body: ")
+		if route == routeguard.LookupRoute && lookupguard.WantsComplete(r) &&
+			!errors.Is(err, routeguard.ErrBusy) && !errors.Is(err, routeguard.ErrReadTimeout) {
+			writeError(w, http.StatusBadRequest, "failed to read body")
+		} else {
+			writeGuardError(w, r, err, "read body: ")
+		}
 		return nil, nil, false
 	}
 	return t, body, true

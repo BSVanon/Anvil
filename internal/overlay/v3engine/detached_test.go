@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -306,6 +308,16 @@ func TestNew_EngineSeesOnlyDetachedViews(t *testing.T) {
 	}
 	for name := range services {
 		svc, _ := eng.GetLookupService(name)
+		if name == topics.UMPLookupServiceName {
+			view, ok := svc.(detachedCompleteLookup)
+			if !ok || view.detachedLookup.inner != view.complete {
+				t.Errorf("%s is registered as %T, want detached complete lookup over counted lookup", name, svc)
+			}
+			continue
+		}
+		if _, ok := svc.(lookupguard.CompleteService); ok {
+			t.Errorf("%s advertises unsupported complete lookup", name)
+		}
 		view, ok := svc.(detachedLookup)
 		if !ok {
 			t.Errorf("%s is registered as %T, want detachedLookup", name, svc)

@@ -196,6 +196,7 @@ func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {
 	results = append(results, s.adminDoctorDeclaredQuotaResults()...)
 	results = append(results, s.adminDoctorStoredBEEFResults()...)
 	overlayHealth := health.Default.Snapshot()
+	results = append(results, doctor.LookupIndexWarnings(overlayHealth.LookupIndexIncomplete)...)
 	lookupStatus := doctor.StatusOK
 	if overlayHealth.RecentTotal > 0 {
 		lookupStatus = doctor.StatusWarn
