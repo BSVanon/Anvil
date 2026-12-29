@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -153,9 +154,9 @@ func (n *faultNetwork) serveARC(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(reply.body)
 }
 
-func (n *faultNetwork) peer(t *testing.T, page func(gasp.InitialRequest) gasp.InitialResponse, nodes map[transaction.Outpoint]*gasp.Node) *httptest.Server {
+func (n *faultNetwork) peer(t *testing.T, page func(gasp.InitialRequest) gasp.InitialResponse, nodes map[transaction.Outpoint]*gasp.Node, wrap ...func(string, http.Handler) http.Handler) *httptest.Server {
 	t.Helper()
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var handler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var answer any
 		switch r.URL.Path {
 		case "/requestSyncResponse", "/member/requestSyncResponse":
@@ -180,19 +181,29 @@ func (n *faultNetwork) peer(t *testing.T, page func(gasp.InitialRequest) gasp.In
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(answer)
-	}))
+	})
+	s := httptest.NewUnstartedServer(handler)
+	for _, middleware := range wrap {
+		s.Config.Handler = middleware("http://"+s.Listener.Addr().String(), s.Config.Handler)
+	}
+	s.Start()
 	t.Cleanup(s.Close)
 	return s
 }
 
-func faultAwait(t *testing.T, entered <-chan struct{}) {
-	t.Helper()
+type faultTripwireError struct{ cause error }
+
+func (e faultTripwireError) Error() string { return "fault harness tripwire: " + e.cause.Error() }
+func (e faultTripwireError) Unwrap() error { return e.cause }
+
+func faultAwait(ctx context.Context, entered <-chan struct{}) error {
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	select {
 	case <-entered:
-	case <-t.Context().Done():
-		t.Fatal("case context ended before tripwire")
-	case <-time.After(5 * time.Second):
-		t.Fatal("tripwire was not reached")
+		return nil
+	case <-wait.Done():
+		return faultTripwireError{cause: wait.Err()}
 	}
 }
 
@@ -249,12 +260,17 @@ func (n *faultNetwork) shipServer(t *testing.T, topic string, admit func(string,
 		}
 	}))
 	url := "http://" + peer.Listener.Addr().String()
-	wallet := newFederationTestWallet(t)
-	answers = map[string]*lookup.OutputListItem{
-		"ls_slap": syncTestAdvert(t, wallet, overlay.ProtocolSLAP, url, "ls_ship"),
-		"ls_ship": syncTestAdvert(t, wallet, overlay.ProtocolSHIP, url, topic),
-	}
+	answers = faultSHIPAnswers(t, url, topic)
 	peer.Start()
 	t.Cleanup(peer.Close)
 	return peer.URL
+}
+
+func faultSHIPAnswers(t *testing.T, url, topic string) map[string]*lookup.OutputListItem {
+	t.Helper()
+	wallet := newFederationTestWallet(t)
+	return map[string]*lookup.OutputListItem{
+		"ls_slap": syncTestAdvert(t, wallet, overlay.ProtocolSLAP, url, "ls_ship"),
+		"ls_ship": syncTestAdvert(t, wallet, overlay.ProtocolSHIP, url, topic),
+	}
 }

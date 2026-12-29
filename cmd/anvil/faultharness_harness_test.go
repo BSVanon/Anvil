@@ -28,15 +28,17 @@ import (
 )
 
 type faultNode struct {
-	t       *testing.T
-	dir     string
-	net     *faultNetwork
-	rt      *nodeRuntime
-	api     *api.Server
-	handler http.Handler
-	mempool *txrelay.Mempool
-	journal *faultJournal
-	logs    faultLogBuffer
+	t         *testing.T
+	dir       string
+	net       *faultNetwork
+	rt        *nodeRuntime
+	api       *api.Server
+	handler   http.Handler
+	mempool   *txrelay.Mempool
+	journal   *faultJournal
+	logs      faultLogBuffer
+	passDone  <-chan struct{}
+	configure func(*nodeRuntime)
 }
 
 func newFaultNode(t *testing.T, dir string, net *faultNetwork, defaultOpen bool) *faultNode {
@@ -51,14 +53,20 @@ func newFaultNode(t *testing.T, dir string, net *faultNetwork, defaultOpen bool)
 func newFaultNodeWithJournal(t *testing.T, dir string, net *faultNetwork, journal *faultJournal) *faultNode {
 	t.Helper()
 	n := &faultNode{t: t, dir: dir, net: net, journal: journal}
-	t.Cleanup(n.close)
-	t.Cleanup(func() { health.Default.SetDeclaredQuotaSource(nil) })
-	n.boot()
+	n.start()
 	return n
+}
+
+func (n *faultNode) start() {
+	n.t.Helper()
+	n.t.Cleanup(n.close)
+	n.t.Cleanup(func() { health.Default.SetDeclaredQuotaSource(nil) })
+	n.boot()
 }
 
 func (n *faultNode) boot() {
 	n.t.Helper()
+	n.passDone = nil
 	hs, err := headers.NewTestStore(filepath.Join(n.dir, "headers"))
 	require.NoError(n.t, err)
 	if hs.Tip() == 0 {
@@ -89,6 +97,9 @@ func (n *faultNode) boot() {
 		})
 	}
 	n.rt.anvilStore.SetClock(func() time.Time { return time.Unix(1_700_000_000, 0) })
+	if n.configure != nil {
+		n.configure(n.rt)
+	}
 	n.api = api.NewServer(api.ServerConfig{Logger: logger})
 	n.rt.v3Handlers.Register(n.api.Mux(), n.api.CorsWrap)
 	n.rt.legacyShim.Register(n.api.Mux(), n.api.CorsWrap)

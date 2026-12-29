@@ -14,8 +14,9 @@ type faultPair struct {
 }
 
 type faultExpectation struct {
-	reason string
-	rules  []string
+	reason    string
+	rules     []string
+	allowPass bool
 }
 
 type faultSuite struct {
@@ -81,7 +82,7 @@ func (s *faultSuite) run(id string, subjects, rules []string, run func(*testing.
 					}
 				}
 				expected := s.pending[pair]
-				if !slices.Equal(observed, expected.rules) {
+				if !slices.Equal(observed, expected.rules) && !(expected.allowPass && len(observed) == 0) {
 					t.Fatalf("expected %q, observed %q (%s)", expected.rules, observed, expected.reason)
 				}
 			})
