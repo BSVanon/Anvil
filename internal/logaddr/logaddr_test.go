@@ -59,3 +59,28 @@ func TestArgsFollowMode(t *testing.T) {
 		t.Fatalf("args=%v", a)
 	}
 }
+
+func TestURLHost(t *testing.T) {
+	before := Current()
+	t.Cleanup(func() { SetMode(before) })
+	const withDetails = "wss://user:password@203.0.113.77:5555/seed?key=private#frag"
+	for _, tc := range []struct {
+		mode Mode
+		url  string
+		want string
+	}{
+		{Off, withDetails, ""},
+		{Prefix, withDetails, "203.0.113.0/24"},
+		{Full, withDetails, "203.0.113.77:5555"},
+		{Full, "ws://[2001:db8::1]:5555/seed", "[2001:db8::1]:5555"},
+		{Full, "wss://seed.example/seed", "seed.example"},
+		{Prefix, "wss://seed.example/seed", ""},
+		{Full, "wss://seed.example:invalid/seed", ""},
+		{Full, "/seed?key=private", ""},
+	} {
+		SetMode(tc.mode)
+		if got := URLHost(tc.url); got != tc.want {
+			t.Errorf("URLHost in %s mode for %q = %q, want %q", tc.mode, tc.url, got, tc.want)
+		}
+	}
+}

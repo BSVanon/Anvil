@@ -299,7 +299,7 @@ func (w *Watcher) Run(ctx context.Context) {
 		w.polls.Add(1)
 		if err != nil {
 			w.pollErrors.Add(1)
-			w.logger.Debug("spend poll failed", "outpoint", key, "error", err)
+			w.logger.Debug("spend poll failed", "error_class", netguard.ErrorClass(err))
 			continue
 		}
 		w.remember(key, ans)

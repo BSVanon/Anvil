@@ -310,10 +310,10 @@ func (d *Directory) CleanupOnBoot(localDomains map[string]string, topics []strin
 			continue
 		}
 		if logger != nil && expired {
-			logger.Info("overlay cleanup: expired entry", "domain", entry.Domain, "identity", truncID(entry.IdentityPub), "last_seen", seen.Format(time.RFC3339))
+			logger.Info("overlay cleanup: expired entry", "last_seen_unix", seen.Unix())
 		}
 		if logger != nil && staleLocal {
-			logger.Info("overlay cleanup: stale local entry", "domain", entry.Domain, "old_identity", truncID(entry.IdentityPub), "current_identity", truncID(currentID))
+			logger.Info("overlay cleanup: stale local entry")
 		}
 		deleteSHIPBatch(batch, append([]byte{}, iter.Key()...))
 		removed++

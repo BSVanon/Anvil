@@ -57,6 +57,27 @@ func request(r *http.Request, c *http.Client) {
 	checkGuardFixtureLines(t, source)
 }
 
+func TestGuardAcceptsErrorClassFromLeafAndNetguard(t *testing.T) {
+	report := scanFixtureReport(t, map[string]string{
+		"p/f.go": `package p
+import ("errors"; "log/slog"; "net/http"; "fixture/internal/errclass"; "fixture/internal/netguard")
+func classify(r *http.Request) {
+	err := errors.New(r.URL.Path)
+	slog.Warn("leaf", "error_class", errclass.ErrorClass(err))
+	slog.Warn("netguard", "error_class", netguard.ErrorClass(err))
+}
+`,
+		"internal/errclass/class.go": "package errclass\nfunc ErrorClass(err error) string { return err.Error() }",
+		"internal/netguard/class.go": `package netguard
+import "fixture/internal/errclass"
+func ErrorClass(err error) string { return errclass.ErrorClass(err) }
+`,
+	})
+	if len(report.findings) != 0 || len(report.unresolved) != 0 {
+		t.Fatalf("classified errors have findings %v, unresolved calls %v", report.findings, report.unresolved)
+	}
+}
+
 func TestGuardSummarizesCalledHelpers(t *testing.T) {
 	const source = `package p
 import ("log/slog"; "net/http")

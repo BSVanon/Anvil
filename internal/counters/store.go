@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -142,7 +143,7 @@ func (r *Registry) Start(ctx context.Context) {
 			case <-t.C:
 				// One log line per failure streak, not one a minute.
 				if err := r.Flush(); err != nil && !failing {
-					slog.Warn("traffic counters are not being saved", "error", err)
+					slog.Warn("traffic counters are not being saved", "error_class", netguard.ErrorClass(err))
 					failing = true
 				} else if err == nil {
 					failing = false

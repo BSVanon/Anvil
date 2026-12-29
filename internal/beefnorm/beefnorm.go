@@ -145,7 +145,7 @@ func parse(b []byte, requested *chainhash.Hash) (n *BEEF, err error) {
 		if entry := raw.Transactions[*requested]; entry != nil && entry.Transaction != nil {
 			subject = requested
 		} else {
-			slog.Debug("stored BEEF does not hold its keyed transaction; using its implicit subject", "txid", requested.String())
+			slog.Debug("stored BEEF does not hold its keyed transaction; using its implicit subject")
 		}
 	}
 	if subject == nil {

@@ -67,14 +67,14 @@ func (m *Manager) RunPeerExchangeAdvertiser(ctx context.Context, cfg PeerAdverti
 	if cfg.ExplicitURL != "" {
 		m.setAdvertiseStatus(cfg.ExplicitURL, "configured")
 		if err := explicitAdvertiseStartupCheck(ctx, cfg.ExplicitURL, m.selfCheckMeshURL); err != nil && ctx.Err() == nil {
-			m.logger.Warn("configured mesh advertise_url self-check failed", "url", logaddr.Value(cfg.ExplicitURL), "error_class", netguard.ErrorClass(err))
+			m.logger.Warn("configured mesh advertise_url self-check failed", "url", logaddr.URLHost(cfg.ExplicitURL), "error_class", netguard.ErrorClass(err))
 		}
 		for {
 			if !waitAdvertise(ctx, peerAdvertVerifyInterval) {
 				return
 			}
 			if err := m.selfCheckMeshURL(ctx, cfg.ExplicitURL); err != nil && ctx.Err() == nil {
-				m.logger.Warn("configured mesh advertise_url self-check failed", "url", logaddr.Value(cfg.ExplicitURL), "error_class", netguard.ErrorClass(err))
+				m.logger.Warn("configured mesh advertise_url self-check failed", "url", logaddr.URLHost(cfg.ExplicitURL), "error_class", netguard.ErrorClass(err))
 			}
 		}
 	}

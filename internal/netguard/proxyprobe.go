@@ -8,13 +8,14 @@ import (
 	"net"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/netguard/proxyconf"
 )
 
 // ErrProxyNotAnswering is wrapped by ProbeProxy when the proxy does not
 // accept a connection or does not answer a SOCKS5 greeting with "no
 // authentication required".
-var ErrProxyNotAnswering = errors.New("netguard: the proxy does not answer as SOCKS5")
+var ErrProxyNotAnswering = errclass.ErrProxyNotAnswering
 
 // ProbeProxy checks that the proxy in a net.proxy URL answers: it connects
 // and sends a SOCKS5 greeting offering no authentication, and wants the

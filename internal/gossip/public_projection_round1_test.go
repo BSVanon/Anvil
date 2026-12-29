@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
 
@@ -87,6 +88,9 @@ func TestPublicPeerExchangeAndSlashCountsUseProjection(t *testing.T) {
 }
 
 func TestRecentPublicConnectionsCorrelateByConnection(t *testing.T) {
+	previous := logaddr.Current()
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(previous) })
 	_, published := projectionIdentity(t)
 	_, private := projectionIdentity(t)
 	log, err := NewConnectionLog(t.TempDir()+"/connections.jsonl", 20)
@@ -114,7 +118,7 @@ func TestRecentPublicConnectionsCorrelateByConnection(t *testing.T) {
 	if strings.Contains(string(encoded), "peer_count") || strings.Contains(string(encoded), private) {
 		t.Fatalf("public connection JSON leaked count or private identity: %s", encoded)
 	}
-	want := `[{"timestamp":"2026-01-02T03:04:05Z","direction":"outbound","event":"connected","endpoint":"wss://same.invalid/mesh"},{"timestamp":"2026-01-02T03:04:05Z","direction":"outbound","event":"identified","endpoint":"wss://same.invalid/mesh","identity":"` + published + `"}]`
+	want := `[{"timestamp":"2026-01-02T03:04:05Z","direction":"outbound","event":"connected","endpoint":"same.invalid"},{"timestamp":"2026-01-02T03:04:05Z","direction":"outbound","event":"identified","endpoint":"same.invalid","identity":"` + published + `"}]`
 	if string(encoded) != want {
 		t.Fatalf("open public history shape changed:\n got %s\nwant %s", encoded, want)
 	}

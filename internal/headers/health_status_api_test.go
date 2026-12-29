@@ -17,7 +17,7 @@ import (
 // reads of its checkpoint block and of a header in the rules' window fail
 // with a real file-system error, whose text names a file and its path.
 // /status and /stats report both only in fixed text, in the fields and in
-// the warnings, and the log keeps the full error. It lives here rather than
+// the warnings, and the log records fixed error classes. It lives here rather than
 // in package api because only this package's tests can make a store's reads
 // fail.
 func TestStatusShowsNoStorageErrorText(t *testing.T) {
@@ -86,8 +86,15 @@ func TestStatusShowsNoStorageErrorText(t *testing.T) {
 		}
 	}
 
-	// The log keeps the full error, file name and path included.
-	if out := logs.String(); strings.Count(out, fileName) < 2 || !strings.Contains(out, dir) {
-		t.Fatalf("the log lacks the full read error for the checkpoint and the damage:\n%s", out)
+	out := logs.String()
+	for _, field := range []string{"height=976000 kind=unreadable error_class=other", "height=976050 kind=unreadable error_class=other"} {
+		if !strings.Contains(out, field) {
+			t.Errorf("the log lacks %q:\n%s", field, out)
+		}
+	}
+	for _, leak := range []string{dir, fileName, "no such file"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("the log shows %q:\n%s", leak, out)
+		}
 	}
 }

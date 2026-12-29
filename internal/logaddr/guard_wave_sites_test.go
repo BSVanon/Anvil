@@ -128,12 +128,15 @@ func checkLogSites(t *testing.T, sites []logSite, check func(*testing.T, *ast.Ca
 }
 
 func fixtureLogMessageIndex(call *ast.CallExpr) int {
+	if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "logf" {
+		return 0
+	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return -1
 	}
 	switch sel.Sel.Name {
-	case "Debug", "Info", "Warn", "Error", "Printf", "debug", "warn":
+	case "Debug", "Info", "Warn", "Error", "Printf", "debug", "warn", "warnf":
 		return 0
 	case "DebugContext", "InfoContext", "WarnContext", "ErrorContext":
 		return 1

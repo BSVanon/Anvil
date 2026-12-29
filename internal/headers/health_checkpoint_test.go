@@ -2,6 +2,7 @@ package headers
 
 import (
 	"bytes"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -101,7 +102,7 @@ func readErrorNamingAFile(t *testing.T) (error, string) {
 // TestCheckpointUnreadableIsUnknown: a block at the checkpoint height that
 // cannot be read or decoded is reported as unreadable, with ok unknown
 // (null), never as a mismatch, and is logged at ERROR once. Sync goes on.
-// /status shows the reason only in fixed text; the log has the full error.
+// /status uses fixed text, and the log carries the error class.
 func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 	c := loadRealChain(t)
 	cp := uint32(mainnetCheckpointHeight)
@@ -110,12 +111,11 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 		name   string
 		damage func(s *Store) error
 		public string // CheckpointStatus.Error
-		logged string // in the ERROR line
 	}{
 		{"undecodable", func(s *Store) error { return s.db.Put(heightToKey(prefixHeader, cp), make([]byte, 79), nil) },
-			"stored header cannot be decoded", "79 bytes stored, a header is 80"},
+			"stored header cannot be decoded"},
 		{"missing", func(s *Store) error { return s.db.Delete(heightToKey(prefixHeader, cp), nil) },
-			"no header stored at this height", "no header stored at this height"},
+			"no header stored at this height"},
 		{"read error", func(s *Store) error {
 			s.failHeaderRead = func(h uint32) error {
 				if h == cp {
@@ -124,7 +124,7 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 				return nil
 			}
 			return nil
-		}, "storage read error (see the node log)", fileName},
+		}, "storage read error (see the node log)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLog(t)
@@ -145,8 +145,8 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 			if got := strings.Count(out, logCheckpointUnreadable); got != 1 || strings.Contains(out, logCheckpointMismatch) {
 				t.Fatalf("logged unreadable %d times (want 1) or as a mismatch:\n%s", got, out)
 			}
-			if !strings.Contains(out, tc.logged) {
-				t.Fatalf("the log lacks the full error (%q):\n%s", tc.logged, out)
+			if !strings.Contains(out, fmt.Sprintf("height=%d kind=unreadable error_class=other", cp)) || strings.Contains(out, fileName) {
+				t.Fatalf("want checkpoint height, unreadable kind and fixed class without the file name:\n%s", out)
 			}
 			if err := s.AddHeaders(976101, c.span(976101, 976101)); err != nil {
 				t.Fatalf("the real block 976101: %v", err)

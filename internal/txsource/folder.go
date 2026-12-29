@@ -153,6 +153,6 @@ func (s *FolderSource) Stat(txid string) (os.FileInfo, error) {
 func (s *FolderSource) logOversize(txid string, size int64) {
 	if s.oversize.allow(txid) {
 		s.logger.Warn("txsource: local tx file exceeds the configured size cap, refusing to read it",
-			"txid", txid, "size", size, "max", s.maxBytes)
+			"size", size, "max", s.maxBytes)
 	}
 }

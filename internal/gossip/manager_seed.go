@@ -58,7 +58,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 		if err != nil {
 			switch {
 			case errors.Is(err, errSelfConnection):
-				m.logger.Warn("[mesh] seeds entry is this node itself; not dialing it again", "endpoint", logaddr.Value(endpoint))
+				m.logger.Warn("[mesh] seeds entry is this node itself; not dialing it again", "endpoint", logaddr.URLHost(endpoint))
 				return
 			case errors.Is(err, errDuplicateConnection):
 				if !waitSeedInterval(ctx, interval) {
@@ -72,7 +72,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 					delay = maxRefusalBackoff
 				}
 				m.logger.Warn("seed peer refused by allowed_peers, backing off",
-					"endpoint", logaddr.Value(endpoint), "peer", truncate(identity), "retry_in", delay)
+					"endpoint", logaddr.URLHost(endpoint), "retry_in", delay)
 				if !waitSeedInterval(ctx, delay) {
 					return
 				}
@@ -93,7 +93,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 
 		consecutiveFails = 0
 		consecutiveRefusals = 0
-		m.logger.Info("seed peer connected", "endpoint", logaddr.Value(endpoint), "peer", truncate(identity))
+		m.logger.Info("seed peer connected")
 		select {
 		case <-transport.Done():
 			reason := transport.CloseReason()
@@ -102,7 +102,7 @@ func (m *Manager) ConnectSeedWithReconnect(ctx context.Context, endpoint string,
 			}
 			m.removeMeshPeerWithReason(mp, reason)
 			forceEndpointRedial = m.needsCompatibilityRedial(mp, knownIdentity)
-			m.logger.Warn("seed peer disconnected, reconnecting", "endpoint", logaddr.Value(endpoint), "retry_in", interval)
+			m.logger.Warn("seed peer disconnected, reconnecting", "endpoint", logaddr.URLHost(endpoint), "retry_in", interval)
 		case <-ctx.Done():
 			m.removeMeshPeerWithReason(mp, "context_cancelled")
 			return

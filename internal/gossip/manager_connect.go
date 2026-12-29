@@ -111,17 +111,17 @@ func (m *Manager) handlePeerMessage(ctx context.Context, mp *MeshPeer, transport
 	defer func() {
 		if recover() != nil {
 			// One peer's frame must never stop the process or other peers. The
-			// line is fixed text: no frame body, no panic value, and the peer
-			// only through the address redaction mode.
+			// The warning records the connection direction.
 			//
 			// Known limit: the locks are not touched here. A panic while a
 			// handler holds presenceMu or m.mu can still stall the node, so a
 			// crash becomes a stall, never a silent continue.
-			m.logger.With(peerEndpointLogArgs(mp)...).Warn("mesh peer frame handler panicked; frame dropped and peer closed")
+			inbound := mp.Direction == "inbound"
+			m.logger.Warn("mesh peer frame handler panicked; frame dropped and peer closed", "inbound", inbound)
 			func() {
 				defer func() {
 					if recover() != nil {
-						m.logger.With(peerEndpointLogArgs(mp)...).Warn("mesh peer detach after handler panic also panicked")
+						m.logger.Warn("mesh peer detach after handler panic also panicked", "inbound", inbound)
 					}
 				}()
 				m.removeMeshPeerWithReason(mp, "handler_panic")

@@ -117,6 +117,51 @@ func constantStringExpr(expr ast.Expr, pkg string, local map[string]bool, catalo
 	}
 }
 
+func checkBRC121Wording(pkg string, fn *ast.FuncDecl, constants map[string]bool, catalog *scanCatalog, add func(ast.Expr)) {
+	fixed := func(expr ast.Expr) bool { return constantStringExpr(expr, pkg, constants, catalog) }
+	results := make(map[*ast.Object]bool)
+	if fn.Type.Results != nil {
+		for _, field := range fn.Type.Results.List {
+			for _, name := range field.Names {
+				results[name.Obj] = true
+			}
+		}
+	}
+	var assignments []ast.Expr
+	bareReturn := false
+	ast.Inspect(fn.Body, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			bareReturn = bareReturn || len(n.Results) == 0
+			for _, result := range n.Results {
+				if !fixed(result) {
+					add(result)
+				}
+			}
+		case *ast.AssignStmt:
+			for i, target := range n.Lhs {
+				id, ok := target.(*ast.Ident)
+				if !ok || id.Obj == nil || !results[id.Obj] || len(n.Rhs) == 0 {
+					continue
+				}
+				if len(n.Rhs) == 1 && len(n.Lhs) > 1 {
+					assignments = append(assignments, n.Rhs[0])
+				} else if i < len(n.Rhs) && ((n.Tok != token.ASSIGN && n.Tok != token.DEFINE) || !fixed(n.Rhs[i])) {
+					assignments = append(assignments, n.Rhs[i])
+				}
+			}
+		}
+		return true
+	})
+	if bareReturn {
+		for _, assignment := range assignments {
+			add(assignment)
+		}
+	}
+}
+
 func invalidPublicErrNew(pkg string, call *ast.CallExpr, local map[string]bool, catalog *scanCatalog) bool {
 	name, packageName := callName(call.Fun, catalog)
 	return name == "New" && packageName == "publicerr" && len(call.Args) == 1 &&

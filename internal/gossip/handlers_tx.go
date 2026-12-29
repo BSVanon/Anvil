@@ -113,7 +113,7 @@ func (m *Manager) onTxResponse(senderPKHex string, raw json.RawMessage) error {
 		}
 	}
 
-	m.logger.Info("mesh tx received", "txid", resp.TxID[:16]+"...", "size", len(rawTx), "from", truncate(senderPKHex))
+	m.logger.Info("mesh tx received", "size", len(rawTx), "from", truncate(senderPKHex))
 
 	// Call the onTx callback if registered (feeds into address watcher, etc.)
 	if m.onTxCallback != nil {

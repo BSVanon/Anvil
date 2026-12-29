@@ -134,7 +134,7 @@ func (m *Manager) checkAllowedPeer(pkHex, direction, endpoint string) bool {
 		m.logger.Warn("peer identity refused: not in [mesh] allowed_peers",
 			"peer", truncate(pkHex),
 			"direction", direction,
-			"endpoint", logaddr.Value(endpoint))
+			"endpoint", logaddr.URLHost(endpoint))
 	}
 	m.removePeerWithReason(pkHex, "not_allowed")
 	return false
@@ -175,8 +175,7 @@ func (m *Manager) establishAndAuthorizePeer(ctx context.Context, peer *auth.Peer
 	senderPK := session.PeerIdentityKey
 	pkHex = fmt.Sprintf("%x", senderPK.Compressed())
 	if mp.expectedIdentity != "" && pkHex != mp.expectedIdentity {
-		m.logger.Debug("mesh peer identity did not match advertisement",
-			"endpoint", logaddr.Value(endpoint), "received", truncate(pkHex))
+		m.logger.Debug("mesh peer identity did not match advertisement")
 		m.removeMeshPeerWithReason(mp, "identity_mismatch")
 		return pkHex, errIdentityMismatch
 	}

@@ -1,12 +1,13 @@
 package netguard
 
 import (
-	"errors"
 	"net"
 	"net/netip"
 	"net/url"
 	"strings"
 	"syscall"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // ErrRefused is wrapped by every refusal of a Public client's destination:
@@ -14,11 +15,11 @@ import (
 // scheme, or a redirect to any of those. Its messages name the class
 // refused, never the destination, so a caller that logs the error does not
 // log a user-supplied address.
-var ErrRefused = errors.New("netguard: refused destination")
+var ErrRefused = errclass.ErrRefused
 
 // ErrOnionNeedsProxy is returned for a .onion host when no proxy carries it:
 // net.proxy_mode is off, or it is onion with no net.proxy set.
-var ErrOnionNeedsProxy = errors.New("netguard: a .onion host needs net.proxy with net.proxy_mode onion or all")
+var ErrOnionNeedsProxy = errclass.ErrOnionNeedsProxy
 
 // refusedError is a refusal: it names the class refused, never the
 // destination, and errors.Is finds ErrRefused in it.

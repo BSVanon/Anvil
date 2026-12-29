@@ -124,6 +124,7 @@ func TestDamagedWindowHeaderDoesNotWedgeSync(t *testing.T) {
 // the height and the kind.
 func TestWindowDamageKinds(t *testing.T) {
 	c := loadRealChain(t)
+	readErr, fileName := readErrorNamingAFile(t)
 	for _, tc := range []struct {
 		kind   string
 		damage func(t *testing.T, s *Store)
@@ -133,17 +134,29 @@ func TestWindowDamageKinds(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
-		{damageUnreadable, func(t *testing.T, s *Store) { failReadAt(s, 976450) }},
+		{damageUnreadable, func(t *testing.T, s *Store) {
+			s.failHeaderRead = func(h uint32) error {
+				if h == 976450 {
+					return readErr
+				}
+				return nil
+			}
+		}},
 		{damageUndecodable, func(t *testing.T, s *Store) { putStored(t, s, 976450, make([]byte, 79)) }},
 		{damageUnlinked, func(t *testing.T, s *Store) { putStored(t, s, 976450, headerBytes(t, c.at(976449))) }},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
+			logs := captureLog(t)
 			s := openSeededStore(t, productionStore, c.first, c.span(c.first, 976500))
 			tc.damage(t, s)
 			if err := s.AddHeaders(976501, c.span(976501, 976501)); err != nil {
 				t.Fatalf("the real block 976501: %v", err)
 			}
 			wantDamage(t, s, 976450, tc.kind)
+			out := logs.String()
+			if !strings.Contains(out, "height=976450 kind="+tc.kind+" error_class=other") || strings.Contains(out, fileName) {
+				t.Fatalf("want damage height, kind and fixed class without storage detail:\n%s", out)
+			}
 		})
 	}
 }

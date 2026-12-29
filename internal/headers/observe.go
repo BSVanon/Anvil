@@ -81,11 +81,13 @@ func (o *difficultyObserver) record(obs []bitsObservation) {
 		}
 		o.mismatches++
 		hash := ob.hdr.BlockHash()
+		expectedBits := fmt.Sprintf("0x%08x", ob.want)
+		actualBits := fmt.Sprintf("0x%08x", ob.hdr.Bits)
 		o.last = &DifficultyMismatch{
 			Height:       ob.height,
 			Hash:         hash.String(),
-			ExpectedBits: fmt.Sprintf("0x%08x", ob.want),
-			ActualBits:   fmt.Sprintf("0x%08x", ob.hdr.Bits),
+			ExpectedBits: expectedBits,
+			ActualBits:   actualBits,
 			At:           now.UTC().Format(time.RFC3339),
 		}
 		if !o.lastLog.IsZero() && now.Sub(o.lastLog) < mismatchLogInterval {
@@ -93,8 +95,8 @@ func (o *difficultyObserver) record(obs []bitsObservation) {
 			continue
 		}
 		logArgs = []any{
-			"height", ob.height, "hash", o.last.Hash,
-			"expected_bits", o.last.ExpectedBits, "actual_bits", o.last.ActualBits,
+			"height", ob.height,
+			"expected_bits", expectedBits, "actual_bits", actualBits,
 			"mismatches", o.mismatches, "not_logged_since_last", o.suppressed,
 		}
 		o.lastLog = now

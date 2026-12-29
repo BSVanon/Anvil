@@ -17,13 +17,17 @@ client_addresses = "off"   # off | prefix | full
 
 The setting covers the connecting address of any client or inbound mesh peer and any address a proxy header names (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`). It takes effect at start. An unparsable address is dropped under `prefix` rather than logged whole. An `X-Forwarded-For` list is truncated entry by entry.
 
+Seed and mesh advertise URL diagnostics record an empty address in `off` mode, the IP network when available in `prefix` mode, and the host and optional port in `full` mode. They omit the scheme, user info, path, query and fragment in every mode.
+
+New events in `<data_dir>/mesh/connections.jsonl` and the in-memory `recent_connections` status views follow the same policy. The `endpoint` field is omitted when the filtered address is empty. Existing journal lines are kept until rotation removes them.
+
 ## What each family logs
 
 | Family | Logs | Never logs |
 |---|---|---|
 | Chain access, overlay, content, payment, auth, admin | route, status, reason, counts, durations, txids and other public chain data | request bodies, tokens, keys; a client address unless the setting allows it |
 | Route guards and abuse limits (refusals, per-client limits) | route, status, reason, how many refusals were suppressed; the client address only as the setting allows | anything beyond that |
-| Mesh (node to node) | peer identity keys; endpoints this node dialed (configured seeds, advertised endpoints), which are operator config or published | the socket address of an inbound peer, unless the setting allows it (it goes through the same helper) |
+| Mesh (node to node) | peer identity keys; mode-filtered addresses in seed and mesh advertise URL diagnostics and connection history | full dial URLs in these diagnostics and the journal; inbound socket addresses unless the setting allows them |
 | Messaging, queue, feed, claim, push, relay, OHTTP | counts, sizes, durations, error classes | **a client address or a destination, whatever the setting says** |
 
 Rate-limit and abuse code may hold an address in memory to count it. The rule is about what reaches a log.

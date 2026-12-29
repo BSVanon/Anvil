@@ -15,7 +15,7 @@ import (
 // The guard follows typed syntax across non-test code in the module. It
 // tracks local assignments and calls resolved by type. Reflection, channels,
 // package state, unresolved function values and dependency bodies are outside
-// its analysis.
+// its flow analysis. Unresolved callable bindings are reported separately.
 // addressHeaders are the request headers that name a client.
 var addressHeaders = map[string]bool{
 	"x-forwarded-for": true, "x-real-ip": true, "forwarded": true,
@@ -93,6 +93,7 @@ type scanner struct {
 	pkg     *packages.Package
 	tainted map[types.Object]flow
 	graph   *callGraph
+	scope   *functionSummary
 }
 
 type scanReport struct {
@@ -127,9 +128,10 @@ func scanModule(pkgs []*packages.Package, localOnly bool) scanReport {
 	}
 	if !localOnly {
 		graph.indexWriterArguments(pkgs)
+		graph.indexLogBindings(pkgs)
 		graph.summarize()
 	}
-	graph.report(&report)
+	graph.report(pkgs, &report)
 	for _, entries := range [][]finding{report.findings, report.unresolved} {
 		sort.Slice(entries, func(i, j int) bool { return entries[i].String() < entries[j].String() })
 	}
@@ -193,7 +195,7 @@ func (s *scanner) propagate(body *ast.BlockStmt) {
 func (s *scanner) assign(lhs, rhs []ast.Expr) bool {
 	changed := false
 	for i, l := range lhs {
-		changed = s.mark(l, s.component(rhs, i)) || changed
+		changed = s.mark(l, s.assignedComponent(s.pkg.TypesInfo.TypeOf(l), rhs, i)) || changed
 	}
 	return changed
 }
@@ -238,7 +240,7 @@ func (s *scanner) mark(e ast.Expr, t flow) bool {
 	// A designated peer field is a source at the read. Reassigning that
 	// field does not make unrelated fields of its containing record addresses.
 	if sel, ok := e.(*ast.SelectorExpr); ok && s.peerAddressField(sel) {
-		t = t.keep(allTaint &^ peerAddr)
+		t = t.keep(allTaint &^ (addr | peerAddr))
 	}
 	if t = t.keep(flowMask(s.pkg.TypesInfo.TypeOf(e))); len(t) == 0 {
 		return false
@@ -345,10 +347,10 @@ func (s *scanner) isLogCall(c *ast.CallExpr) bool {
 		}
 		switch fn.Pkg().Path() {
 		case "log":
-			return true
+			return standardLogWrites(fn.Name())
 		case "log/slog":
 			switch fn.Name() {
-			case "Any", "Group", "GroupAttrs":
+			case "Any", "AnyValue", "Group", "GroupAttrs", "GroupValue":
 				return false
 			default:
 				return true
@@ -370,4 +372,12 @@ func (s *scanner) isLogCall(c *ast.CallExpr) bool {
 		return true
 	}
 	return strings.HasSuffix(name, "logf")
+}
+
+func standardLogWrites(name string) bool {
+	switch name {
+	case "Print", "Println", "Printf", "Fatal", "Fatalln", "Fatalf", "Panic", "Panicln", "Panicf", "Output", "New", "SetPrefix":
+		return true
+	}
+	return false
 }

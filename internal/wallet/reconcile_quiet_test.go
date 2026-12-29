@@ -1,7 +1,9 @@
 package wallet
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -18,11 +20,11 @@ import (
 
 // TestReconcileCycleLogsNoTxidAtInfoOrWarn is R-I: a cycle whose spend check
 // meets a provider's claimed spend that does not verify, through a real spend
-// watcher, puts no txid or outpoint into an info or warn line. Called by
-// anything else, the same claim is a warning naming the outpoint.
+// watcher, logs the claim at Debug without spending its warning slot.
+// An unmarked caller gets the provider-labelled Warn. Neither exposes a txid.
 func TestReconcileCycleLogsNoTxidAtInfoOrWarn(t *testing.T) {
 	logs := &lockedBuffer{}
-	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	previous := slog.Default()
 	slog.SetDefault(logger)
 	t.Cleanup(func() { slog.SetDefault(previous) })
@@ -58,16 +60,46 @@ func TestReconcileCycleLogsNoTxidAtInfoOrWarn(t *testing.T) {
 	if !strings.Contains(logs.String(), "wallet reconcile cycle") {
 		t.Fatal("no cycle line logged")
 	}
-	requireNo64Hex(t, logs.String())
+	checkClaim := func(capture string, level slog.Level) {
+		t.Helper()
+		const message = "spend watch: a provider's claimed spend did not verify, so it counts as no answer from that provider"
+		count := 0
+		scanner := bufio.NewScanner(strings.NewReader(capture))
+		for scanner.Scan() {
+			var record struct {
+				Message  string `json:"msg"`
+				Level    string `json:"level"`
+				Provider string `json:"provider"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+				t.Fatal(err)
+			}
+			if record.Message == message {
+				count++
+				if record.Level != level.String() || record.Provider != txsource.WhatsOnChain {
+					t.Errorf("unverifiable claim record = %s, want %s for %s", scanner.Bytes(), level, txsource.WhatsOnChain)
+				}
+			}
+		}
+		if err := scanner.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if count != 1 {
+			t.Fatalf("unverifiable claim records = %d, want one %s record", count, level)
+		}
+	}
 
-	// The same claim met by an unmarked caller is a warning naming it.
+	marked := logs.String()
+	checkClaim(marked, slog.LevelDebug)
+
+	// The unmarked call can still spend the provider's warning slot.
 	other := source.TxID().String() + "_0"
 	if _, err := watcher.CheckDetailedFresh(context.Background(), other); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logs.String(), source.TxID().String()) {
-		t.Fatal("an unmarked caller's unverifiable claim is not warned")
-	}
+	capture := logs.String()
+	checkClaim(capture[len(marked):], slog.LevelWarn)
+	requireNo64Hex(t, capture)
 }
 
 // TestReconcileRepostLogsNoTxidAtInfoOrWarn: a cycle whose sweep re-post is

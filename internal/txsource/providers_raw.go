@@ -62,13 +62,12 @@ func (p *Providers) fetchRawTx(ctx context.Context, txid string, maxHexBytes, ma
 		}
 		if verr := verifyBytes(candidate, txid); verr != nil {
 			if logquiet.Quiet(ctx) {
-				// A log-quiet caller's line names the txid: debug, and no
-				// warning slot spent (internal/logquiet).
-				p.logger.DebugContext(ctx, "txsource: provider's raw tx bytes did not hash to the requested txid",
-					"provider", c.name, "txid", txid, "err", verr)
+				// Log quiet callers use debug and spend no warning slot.
+				p.logger.Debug("txsource: provider's raw tx bytes did not hash to the requested txid",
+					"provider", ProviderLabel(c.name), "code", "hash_mismatch")
 			} else if p.mismatch.allow(c.name) {
 				p.logger.Warn("txsource: provider's raw tx bytes did not hash to the requested txid",
-					"provider", c.name, "txid", txid, "err", verr)
+					"provider", ProviderLabel(c.name), "code", "hash_mismatch")
 			}
 			return false, nil, nil
 		}

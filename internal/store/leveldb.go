@@ -3,6 +3,7 @@ package store
 import (
 	"log/slog"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/errors"
 	"github.com/syndtr/goleveldb/leveldb/opt"
@@ -29,14 +30,14 @@ func OpenWithRecoveryStatus(path string, o *opt.Options) (*leveldb.DB, bool, err
 		return nil, false, err
 	}
 
-	slog.Warn("leveldb corrupted, attempting recovery", "path", path, "error", err)
+	slog.Warn("leveldb corrupted, attempting recovery", "error_class", errclass.ErrorClass(err))
 
 	db, err = leveldb.RecoverFile(path, o)
 	if err != nil {
-		slog.Error("leveldb recovery failed", "path", path, "error", err)
+		slog.Error("leveldb recovery failed", "error_class", errclass.ErrorClass(err))
 		return nil, false, err
 	}
 
-	slog.Info("leveldb recovered successfully", "path", path)
+	slog.Info("leveldb recovered successfully")
 	return db, true, nil
 }

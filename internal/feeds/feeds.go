@@ -12,6 +12,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 )
 
@@ -53,7 +54,7 @@ func (p *Publisher) publishAt(topic, payload string, ttl int, origin envelope.Or
 	env.Sign(p.key)
 
 	if err := p.store.IngestFrom(env, origin); err != nil {
-		p.logger.Warn("feed publish failed", "topic", topic, "error", err)
+		p.logger.Warn("feed publish failed", "error_class", netguard.ErrorClass(err))
 		return
 	}
 	if p.broadcast != nil {

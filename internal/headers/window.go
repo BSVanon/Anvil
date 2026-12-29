@@ -123,10 +123,8 @@ func (s *Store) loadRuleWindow(start uint32, n int, top chainhash.Hash) (*ruleWi
 	for h := start; h > lo; {
 		h--
 		hdr, kind, err := s.readStoredHeader(h)
-		if err == nil {
-			if got := hdr.BlockHash(); got != want {
-				kind, err = damageUnlinked, fmt.Errorf("%w: stored block %s, the chain above it links to %s", errUnlinked, got, want)
-			}
+		if err == nil && hdr.BlockHash() != want {
+			kind, err = damageUnlinked, errUnlinked
 		}
 		if err != nil {
 			damage = &storeDamage{height: h, kind: kind, err: err}
@@ -145,8 +143,7 @@ func (s *Store) loadRuleWindow(start uint32, n int, top chainhash.Hash) (*ruleWi
 
 // readStoredHeader reads and decodes the stored header at height h, for the
 // rule window and the checkpoint check, or returns the kind of damage that
-// stops it. A database error is returned as it is, for the log; /status
-// shows only publicErrorText of it.
+// stops it. The log classifies the error and /status uses publicErrorText.
 func (s *Store) readStoredHeader(h uint32) (*wire.BlockHeader, string, error) {
 	var raw []byte
 	var err error

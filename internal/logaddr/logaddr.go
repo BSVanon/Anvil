@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 )
@@ -65,6 +66,15 @@ func Current() Mode { return Mode(mode.Load()) }
 // Value is addr as the current mode lets a log line carry it, or "" when
 // nothing may be logged. addr may be host:port, a bare IP or a bracketed IPv6.
 func Value(addr string) string { return Format(Current(), addr) }
+
+// URLHost applies Value to the host and optional port of a WebSocket URL.
+func URLHost(endpoint string) string {
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") {
+		return ""
+	}
+	return Value(u.Host)
+}
 
 // Args is the slog key/value pair for addr under key, or nil when the mode
 // logs no address, so a caller appends it: args = append(args, logaddr.Args(k, a)...).

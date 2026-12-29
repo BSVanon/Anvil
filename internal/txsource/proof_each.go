@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // FetchProofEach asks each configured provider's proof endpoint for txid's
@@ -60,7 +62,7 @@ func (p *Providers) fetchProofEach(ctx context.Context, txid string, accept func
 			if errors.As(err, &refusal) && !refusal.DailyCap && !refusal.Cooldown {
 				return false, refusal, nil
 			}
-			p.logger.Debug("txsource: provider gave no usable proof", "provider", c.name, "txid", txid, "err", err)
+			p.logger.Debug("txsource: provider gave no usable proof", "provider", ProviderLabel(c.name), "error_class", netguard.ErrorClass(err))
 			reasons[i] = append(reasons[i], proofFetchFailure(err))
 			return false, nil, nil
 		}

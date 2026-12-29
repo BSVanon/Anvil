@@ -198,13 +198,6 @@ func shipKey(topic, identityPub string) []byte {
 	return append(append([]byte{}, prefixSHIP...), []byte(topic+":"+prefix)...)
 }
 
-func truncID(s string) string {
-	if len(s) > 16 {
-		return s[:16]
-	}
-	return s
-}
-
 func slapKey(domain, identityPub string) []byte {
 	prefix := identityPub
 	if len(prefix) > 16 {

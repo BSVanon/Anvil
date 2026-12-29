@@ -179,8 +179,10 @@ func TestExchangeDialWrongIdentityImmediateDataIsNotIngestedOrDispatched(t *test
 		t.Fatal("remote data send did not return")
 	}
 	logs := capture.Finish().AnvilLog
-	if !strings.Contains(logs, "mesh peer identity did not match advertisement") || !strings.Contains(logs, "received=") || strings.Contains(logs, endpoint) {
-		t.Errorf("identity mismatch log missing or disclosed the learned endpoint: %s", logs)
+	receivedPrefix := identityHex(remoteKey)[:16]
+	if !strings.Contains(logs, "mesh peer identity did not match advertisement") ||
+		strings.Contains(logs, "received=") || strings.Contains(logs, receivedPrefix) || strings.Contains(logs, endpoint) {
+		t.Errorf("identity mismatch log missing or disclosed the received identity or endpoint: %s", logs)
 	}
 
 }

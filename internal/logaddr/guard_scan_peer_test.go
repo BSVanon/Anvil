@@ -80,40 +80,11 @@ func (s *scanner) compositeFlow(e *ast.CompositeLit) flow {
 		}
 		value := s.expr(el)
 		if slices.Contains(addressFields, name) {
-			value = value.keep(allTaint &^ peerAddr)
+			value = value.keep(allTaint &^ (addr | peerAddr))
 		}
 		f = f.join(value)
 	}
 	return f
-}
-
-// Inspect the argument as written. A typed record includes its address
-// fields, while a projection from it follows the usual field rules.
-func (s *scanner) isPeerRecord(arg ast.Expr) bool {
-	return len(s.peerAddressFields(s.pkg.TypesInfo.TypeOf(arg))) > 0
-}
-
-// Formatting, boxing and structured-log attributes preserve a whole record.
-func (s *scanner) wrapsPeerRecord(call *ast.CallExpr, fn *types.Func) bool {
-	if tv := s.pkg.TypesInfo.Types[call.Fun]; !tv.IsType() {
-		switch methodPath(fn) {
-		case "log/slog":
-			switch fn.Name() {
-			case "Any", "Group", "GroupAttrs":
-			default:
-				return false
-			}
-		case "fmt":
-			switch fn.Name() {
-			case "Sprint", "Sprintf", "Sprintln", "Errorf":
-			default:
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return slices.ContainsFunc(call.Args, s.isPeerRecord)
 }
 
 // An authenticated session's identity is established by its key. The

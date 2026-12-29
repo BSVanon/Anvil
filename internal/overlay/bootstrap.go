@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/pkg/brc"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -38,7 +39,7 @@ func Bootstrap(
 	for _, topic := range topics {
 		scriptBytes, _, err := brc.BuildSHIPScript(identityKey, domain, topic)
 		if err != nil {
-			logger.Error("failed to build SHIP script", "topic", topic, "error", err)
+			logger.Error("failed to build SHIP script", "error_class", netguard.ErrorClass(err))
 			continue
 		}
 
@@ -54,15 +55,11 @@ func Bootstrap(
 		}
 
 		if err := dir.AddSHIPPeer(entry, scriptBytes); err != nil {
-			logger.Error("failed to register SHIP", "topic", topic, "error", err)
+			logger.Error("failed to register SHIP", "error_class", netguard.ErrorClass(err))
 			continue
 		}
 
-		logger.Info("overlay: self-registered SHIP",
-			"topic", topic,
-			"domain", domain,
-			"identity", identityPubHex[:16],
-		)
+		logger.Info("overlay: self-registered SHIP")
 	}
 
 	return nil

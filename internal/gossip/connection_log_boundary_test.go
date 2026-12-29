@@ -13,7 +13,7 @@ import (
 const boundaryTimestamp = "2026-01-01T00:00:00Z"
 
 func boundaryEvent() ConnectionEvent {
-	return ConnectionEvent{Timestamp: boundaryTimestamp, Event: "connected", Endpoint: "wss://peer.example/mesh"}
+	return ConnectionEvent{Timestamp: boundaryTimestamp, Event: "connected"}
 }
 
 func boundaryLineLen(t *testing.T) int64 {

@@ -94,7 +94,6 @@ var logLeakKnown = map[string][]testlog.Known{
 	"GT-4/beef":     {knownLogLeak("panic", "BEEF refresh recovery value", "G2b")},
 	"GT-10/submit":  {knownLogLeak("txid", "pinned engine submit read failure", "G2b"), knownLogLeak("query", "pinned engine submit topic", "G2b")},
 	"GT-9/resolver": {knownLogLeak("upstream", "SDK resolver read error", "G2b")},
-	"GT-9/raw":      {knownLogLeak("txid", "raw transaction hash mismatch", "G2a"), knownLogLeak("txid", "raw transaction hash mismatch", "G2a")},
 	"GT-15":         {{Finding: testlog.Finding{Surface: "body", Kind: "upstream"}, Detail: "planted opted-in public detail", Owner: "1.1"}},
 
 	"GT-10/lookup load child": {

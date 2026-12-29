@@ -1,8 +1,10 @@
 package v3engine
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -52,18 +54,18 @@ func TestCountingLookupRecordsErrors(t *testing.T) {
 	}
 }
 
-func TestSubmitLookupFailureLogsRawDetailOnce(t *testing.T) {
+func TestSubmitLookupFailureWarnsOnceWithErrorClassOnly(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
 	eng, lookupDB := newTestEngine(t)
 	if err := lookupDB.Close(); err != nil {
 		t.Fatal(err)
 	}
 	health.Default.Reset()
 	t.Cleanup(health.Default.Reset)
-
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(previous) })
 
 	tagged := buildUHRPTaggedBEEF(t, strings.Repeat("a", 64), "https://example.test/log", "text/plain", true)
 	req := httptest.NewRequest(http.MethodPost, "/submit", bytes.NewReader(tagged.Beef))
@@ -74,10 +76,31 @@ func TestSubmitLookupFailureLogsRawDetailOnce(t *testing.T) {
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("submit = %d %s", response.Code, response.Body.String())
 	}
-	if got := strings.Count(logs.String(), "overlay lookup indexing failed"); got != 1 {
-		t.Fatalf("lookup warn records = %d, want 1: %s", got, logs.String())
+	if strings.Contains(logs.String(), "leveldb: closed") {
+		t.Fatalf("raw lookup error reached the log: %s", logs.String())
 	}
-	if strings.Count(logs.String(), "leveldb: closed") != 1 {
-		t.Fatalf("raw lookup detail was not logged exactly once: %s", logs.String())
+	count := 0
+	scanner := bufio.NewScanner(&logs)
+	for scanner.Scan() {
+		var record struct {
+			Message    string `json:"msg"`
+			Level      string `json:"level"`
+			ErrorClass string `json:"error_class"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Message == "overlay lookup indexing failed" {
+			count++
+			if record.Level != "WARN" || record.ErrorClass != "other" {
+				t.Errorf("lookup failure record = %s, want WARN with error_class other", scanner.Bytes())
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("lookup failure records = %d, want 1", count)
 	}
 }

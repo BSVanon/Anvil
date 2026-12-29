@@ -32,7 +32,6 @@ var errorBodyAllowlist = map[string]string{
 	"wallet/reconcile_persist_runtime.go:readPersistenceGeneration":                        "the generation read error stays in the reconciler's internal read result, which only decides restore or invalidation and is logged; no route or snapshot serializes it",
 	"api/brc121.go:startBRC121":                                                            "setup detail is shown only in the operator-authenticated BRC-121 stats view; no public route serializes it",
 	"api/private_home_reconcile.go:ReconcilePrivateHomeAdmissions":                         "startup reconciliation errors are returned to the daemon logger; no public route serializes them",
-	"headers/health.go:groupViolations":                                                    "the full violation text is log-only; public header health serializes the separately mapped fixed text",
 	"headers/window.go:loadRuleWindow":                                                     "the internal storeDamage error is mapped by recordDamage before public status serialization",
 	"headers/sync.go:recordFailure":                                                        "raw sync detail is internal state; public status maps a copy through headers.PublicErrorText before serialization",
 	"messaging/privatehome_store.go:ApplyBatch":                                            "per-record errors are consumed by gossip admission and no public route serializes them",
@@ -190,6 +189,7 @@ func (r *brc121Refusal) wording() (string, string) {
 	}
 	return code, "fixed"
 }
+
 `, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -198,5 +198,26 @@ func (r *brc121Refusal) wording() (string, string) {
 	sites := unsafePublicMessageSites("api", file.Decls[1].(*ast.FuncDecl), catalog)
 	if len(sites) != 1 || fset.Position(sites[0].Pos()).Line != 5 {
 		t.Fatalf("expected the error-derived wording to be the only finding: %v", sites)
+	}
+}
+
+func TestBRC121BareReturnRequiresFixedResults(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "refusal.go", `package api
+func (r *brc121Refusal) wording() (code, description string) {
+	code, description = "PAYMENT_KEPT", "fixed"
+	if r.cause != nil {
+		description = r.cause.Error()
+	}
+	return
+}
+`, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog := buildScanCatalog([]scannedSource{{pkg: "api", file: file}})
+	sites := unsafePublicMessageSites("api", file.Decls[0].(*ast.FuncDecl), catalog)
+	if len(sites) != 1 || fset.Position(sites[0].Pos()).Line != 5 {
+		t.Fatalf("expected the error assignment to the named description to be the only finding: %v", sites)
 	}
 }

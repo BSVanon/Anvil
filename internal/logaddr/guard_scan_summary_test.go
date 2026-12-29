@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -32,6 +33,7 @@ func (s *scanner) callee(c *ast.CallExpr) *types.Func {
 }
 
 const maxImplementations = 32
+const unresolvedFunctionField = "call through a function-valued field"
 
 type functionSummary struct {
 	pkg          *packages.Package
@@ -52,13 +54,16 @@ type interfaceMethod struct {
 }
 
 type callGraph struct {
-	localOnly  bool
-	functions  map[*types.Func]*functionSummary
-	ordered    []*functionSummary
-	concrete   map[string][]*types.Named
-	calls      map[*ast.CallExpr]callResolution
-	interfaces map[interfaceMethod]callResolution
-	writers    map[*types.Var][]writerArgument
+	localOnly   bool
+	functions   map[*types.Func]*functionSummary
+	ordered     []*functionSummary
+	concrete    map[string][]*types.Named
+	calls       map[*ast.CallExpr]callResolution
+	interfaces  map[interfaceMethod]callResolution
+	writers     map[*types.Var][]writerArgument
+	logBindings map[*types.Var][]logBinding
+	boundLogs   map[*types.Var]boundLogCall
+	logClosures []*functionSummary
 }
 
 func newCallGraph() *callGraph {
@@ -149,7 +154,7 @@ func (s *scanner) resolution(c *ast.CallExpr) callResolution {
 		if target := s.graph.blockDownloadTarget(selection); target != nil {
 			result.targets = []*functionSummary{target}
 		} else {
-			result.unresolved = "call through a function-valued field"
+			result.unresolved = unresolvedFunctionField
 		}
 	case selection != nil && fn != nil && types.IsInterface(selection.Recv()):
 		result = s.graph.interfaceTargets(selection.Recv(), fn)
@@ -157,9 +162,26 @@ func (s *scanner) resolution(c *ast.CallExpr) callResolution {
 		if target := s.graph.functions[fn.Origin()]; target != nil {
 			result.targets = []*functionSummary{target}
 		}
+	default:
+		result.unresolved = s.unresolvedFunctionValue(c)
 	}
 	s.graph.calls[c] = result
 	return result
+}
+
+func (s *scanner) unresolvedFunctionValue(c *ast.CallExpr) string {
+	// A well-typed call with a value in function position is an invocation.
+	// Builtins and type conversions have their own go/types modes.
+	if !s.pkg.TypesInfo.Types[c.Fun].IsValue() {
+		return ""
+	}
+	if _, literal := ast.Unparen(c.Fun).(*ast.FuncLit); literal || !s.boundLogCall(c).unresolved {
+		return ""
+	}
+	if v, ok := functionObject(s.pkg.TypesInfo, c.Fun).(*types.Var); ok && v.Kind() == types.ParamVar {
+		return "call through a function parameter"
+	}
+	return "call through a function value with an unknown binding"
 }
 
 func (s *scanner) selection(c *ast.CallExpr) (*ast.SelectorExpr, *types.Selection) {
@@ -225,15 +247,27 @@ func (s *scanner) call(c *ast.CallExpr, result int) flow {
 	}
 	fn := s.callee(c)
 	path := methodPath(fn)
-	if strings.HasSuffix(path, "/internal/netguard") && fn.Name() == "ErrorClass" ||
+	if (strings.HasSuffix(path, "/internal/netguard") || strings.HasSuffix(path, "/internal/errclass")) && fn.Name() == "ErrorClass" ||
 		strings.HasSuffix(path, "/internal/publicerr") && fn.Name() == "Message" {
 		return nil
 	}
 	if strings.HasSuffix(path, "/internal/clientkey") {
-		// Preserve the original address-source rule for text from clientkey.
-		return flow{0: addr}
+		// Key passes a non-IP string through. Address redaction downstream
+		// cannot clear request, upstream or diagnostic text in that string.
+		f := flow{0: addr}
+		if fn.Name() == "Key" && len(c.Args) == 1 {
+			f = f.join(s.expr(c.Args[0]))
+		}
+		return f.keep(flowMask(t))
 	}
 
+	if rendersArguments(path, fn) {
+		f := s.renderedArguments(c, fn)
+		if !s.graph.localOnly && privateDiagnosticType(t) {
+			f = f.join(flow{0: privateDiagnostic})
+		}
+		return f.keep(flowMask(t))
+	}
 	inputs := s.actualInputs(c)
 	targets := s.resolution(c).targets
 	var f flow
@@ -245,6 +279,12 @@ func (s *scanner) call(c *ast.CallExpr, result int) flow {
 		for _, input := range inputs {
 			f = f.join(input.keep(allTaint &^ (addr | peerAddr)))
 		}
+	case path == "net/http" && fn.Name() == "WithContext":
+		// The request copy preserves its fields. A diagnostic stored in the
+		// replacement context does not become a value in those fields.
+		f = f.join(inputs[1]).join(inputs[2].keep(allTaint &^ privateDiagnostic))
+	case s.pkg.TypesInfo.Types[c.Fun].IsType() && types.IsInterface(t) && len(c.Args) == 1:
+		f = f.join(s.rendered(c.Args[0], true))
 	case len(targets) == 0:
 		for _, input := range inputs {
 			f = f.join(input)
@@ -263,7 +303,7 @@ func (s *scanner) call(c *ast.CallExpr, result int) flow {
 }
 
 func (f *functionSummary) scanner(g *callGraph) *scanner {
-	s := &scanner{pkg: f.pkg, tainted: make(map[types.Object]flow), graph: g}
+	s := &scanner{pkg: f.pkg, tainted: make(map[types.Object]flow), graph: g, scope: f}
 	if recv := f.signature.Recv(); recv != nil && flowMask(recv.Type()) != 0 {
 		s.tainted[recv] = flow{1: flowMask(recv.Type())}
 	}
@@ -278,9 +318,10 @@ func (f *functionSummary) scanner(g *callGraph) *scanner {
 }
 
 func (g *callGraph) summarize() {
+	functions := slices.Concat(g.ordered, g.logClosures)
 	for changed := true; changed; {
 		changed = false
-		for _, f := range g.ordered {
+		for _, f := range functions {
 			s := f.scanner(g)
 			ast.Inspect(f.body, func(n ast.Node) bool {
 				switch n := n.(type) {
@@ -295,7 +336,7 @@ func (g *callGraph) summarize() {
 					return false
 				case *ast.ReturnStmt:
 					for i, old := range f.taintsResult {
-						value := s.component(n.Results, i)
+						value := s.assignedComponent(f.signature.Results().At(i).Type(), n.Results, i)
 						if len(n.Results) == 0 {
 							value = s.tainted[f.signature.Results().At(i)]
 						}
@@ -314,11 +355,14 @@ func (g *callGraph) summarize() {
 
 func (s *scanner) summarizeLogs(f *functionSummary, c *ast.CallExpr) bool {
 	changed := false
-	s.logFlows(c, func(sink token.Position, value flow) {
-		old := f.logsParam[sink]
+	merge := func(target *functionSummary, sink token.Position, value flow) {
+		old := target.logsParam[sink]
 		merged := old.join(value)
 		changed = !maps.Equal(old, merged) || changed
-		f.logsParam[sink] = merged
-	})
+		target.logsParam[sink] = merged
+	}
+	s.logFlows(c, func(sink token.Position, value flow) {
+		merge(f, sink, value)
+	}, merge)
 	return changed
 }

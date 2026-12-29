@@ -412,10 +412,12 @@ up to 15 seconds and proceeds when a place frees. A thirty-seventh gets 503
 offer, is returned when the shared payment replay set is full. An ambiguous
 network or wallet outcome remains 503 `PAYMENT_KEPT`, also with no new offer.
 
-Only a conclusive refusal or an already-used payment answers 402 with the
-offer headers. An ambiguous failure answers 503 without inviting another
-payment. This differs from BRC-121's rule that every failed validation
-answers 402.
+On an eligible route, a 402 refusal repeats the BRC-121 offer headers. This
+includes malformed headers, a stale payment time, unsupported Atomic BEEF,
+a missing or underpaid output, an output paying the wrong key, unverifiable
+inputs or proofs, a replay, and a conclusive rejection. An ambiguous failure
+answers 503 and tells the caller to retry the same request. BRC-121 specifies
+402 for every failed validation.
 
 **What it unlocks.** An accepted payment is node coverage of what its output
 paid, and nothing else. It unlocks unmonetized and `free`-model envelopes.

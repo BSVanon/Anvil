@@ -83,10 +83,10 @@ func Connect(endpoint string) (PeerSession, error) { return PeerSession{}, nil }
 		"internal/doctor/inputs.go": `package doctor
 type Inputs struct { MeshSeeds []string; DataDir string }`,
 		"internal/gossip/gossip.go": `package gossip
-import ("fmt"; "log/slog"; "fixture/internal/logaddr"; "fixture/internal/config"; "fixture/internal/doctor"; "github.com/bsv-blockchain/go-sdk/auth")
+import ("fmt"; "log/slog"; "net/http"; "fixture/internal/logaddr"; "fixture/internal/config"; "fixture/internal/doctor"; "github.com/bsv-blockchain/go-sdk/auth")
 type MeshPeer struct { Endpoint string; Label string }
 type unrelated struct { Endpoint string }
-func report(peer *MeshPeer, configuration config.MeshConfig, unrelated unrelated) {
+func report(peer *MeshPeer, configuration config.MeshConfig, unrelated unrelated, r *http.Request) {
 	slog.Warn("peer", "endpoint", peer.Endpoint) // want
 	peer.Endpoint = peer.Endpoint + "/mesh"
 	slog.Warn("label", "label", peer.Label)
@@ -99,6 +99,14 @@ func report(peer *MeshPeer, configuration config.MeshConfig, unrelated unrelated
 	slog.Warn("positional seeds", "seeds", positional.Seeds) // want
 	slog.Warn("whole config", "config", positional) // want
 	slog.Warn("whole peer", "peer", peer) // want
+	forwarded := config.MeshConfig{[]string{r.Header.Get("X-Forwarded-For")}, "fixed"}
+	slog.Warn("forwarded positional name", "name", forwarded.Name)
+	slog.Warn("forwarded positional seeds", "seeds", forwarded.Seeds) // want
+	var boxedConfig any = forwarded
+	slog.Warn("boxed config", "config", boxedConfig) // want
+	var boxedPeer any = peer
+	slog.Warn("boxed peer", "peer", boxedPeer) // want
+	slog.Warn(fmt.Sprintf("%T", configuration))
 	slog.Warn("wrapped peer", slog.Any("peer", peer)) // want
 	slog.Warn("wrapped label", slog.Any("label", peer.Label))
 	formatted := fmt.Sprintf("%+v", peer)

@@ -55,10 +55,14 @@ func flowMask(t types.Type) taint {
 	if carriesText(t) {
 		return allTaint
 	}
+	var mask taint
 	if t != nil {
 		if scalar, ok := t.Underlying().(*types.Basic); ok && scalar.Info()&types.IsNumeric != 0 {
-			return payment
+			mask = payment
 		}
 	}
-	return 0
+	if privateDiagnosticType(t) {
+		mask |= privateDiagnostic
+	}
+	return mask
 }

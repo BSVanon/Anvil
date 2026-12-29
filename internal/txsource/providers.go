@@ -22,6 +22,20 @@ const (
 	Bitails      = "bitails"
 )
 
+// ProviderLabel returns the fixed diagnostic label for a supported provider.
+func ProviderLabel(name string) string {
+	switch name {
+	case WhatsOnChain:
+		return WhatsOnChain
+	case BananaBlocks:
+		return BananaBlocks
+	case Bitails:
+		return Bitails
+	default:
+		return "unknown"
+	}
+}
+
 // DefaultOrder is the order Anvil tries providers in when [providers].
 // order is unset: WhatsOnChain (already integrated elsewhere in this
 // codebase, the most complete), then BananaBlocks, then Bitails.

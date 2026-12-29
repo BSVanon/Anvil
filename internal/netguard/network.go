@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/netguard/dialhook"
 	"github.com/BSVanon/Anvil/internal/netguard/proxyconf"
 	"golang.org/x/net/proxy"
@@ -45,7 +46,7 @@ func (k Kind) String() string {
 // ErrProxyRequired is returned for a dial that must use the proxy when
 // none is configured. Settings validation refuses mode all without a
 // proxy, so this is a backstop.
-var ErrProxyRequired = errors.New("netguard: net.proxy_mode needs net.proxy")
+var ErrProxyRequired = errclass.ErrProxyRequired
 
 // Resolver looks up a host's addresses. *net.Resolver satisfies it.
 type Resolver interface {

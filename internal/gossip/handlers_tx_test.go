@@ -1,8 +1,11 @@
 package gossip
 
 import (
+	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -154,12 +157,14 @@ func TestTxRequestMissingTx(t *testing.T) {
 
 func TestTxResponseStoresAndCallsBack(t *testing.T) {
 	pool := newMockMempool()
+	var logs bytes.Buffer
 	var callbackTxID string
 	var callbackMu sync.Mutex
 
 	m := NewManager(ManagerConfig{
 		MaxSeen:   100,
 		TxMempool: pool,
+		Logger:    slog.New(slog.NewTextHandler(&logs, nil)),
 		OnTx: func(txid string, rawTx []byte) {
 			callbackMu.Lock()
 			callbackTxID = txid
@@ -183,6 +188,9 @@ func TestTxResponseStoresAndCallsBack(t *testing.T) {
 	// Verify tx was stored in mempool
 	if !pool.Has(txid) {
 		t.Fatal("tx should be in mempool after response")
+	}
+	if out := logs.String(); !strings.Contains(out, "mesh tx received") || strings.Contains(out, txid[:16]) {
+		t.Fatalf("want receipt log without the peer-supplied transaction identifier:\n%s", out)
 	}
 
 	// Verify callback was called

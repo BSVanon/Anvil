@@ -235,6 +235,9 @@ func TestObserveCounterRisesAndNeverRejects(t *testing.T) {
 	if st.LastMismatch == nil || *st.LastMismatch != want {
 		t.Fatalf("last mismatch %+v, want %+v", st.LastMismatch, want)
 	}
+	if got := logArg(logs[0], "hash"); got != nil {
+		t.Fatalf("difficulty warning included a block hash: %v", got)
+	}
 
 	clock = clock.Add(30 * time.Second)
 	add(synthLen+2, 1)

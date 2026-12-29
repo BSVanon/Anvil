@@ -206,6 +206,6 @@ func (m *Manager) expireNetworkProof(mp *MeshPeer, identity string) {
 	if m.afterProofCheck != nil {
 		m.afterProofCheck()
 	}
-	m.logger.Warn("mesh peer closed: it did not prove its BSV network in time", "peer", truncate(identity), "reason", networkProofReason)
+	m.logger.Warn("mesh peer closed: it did not prove its BSV network in time", "reason", networkProofReason)
 	m.removeMeshPeerWithReason(mp, networkProofReason)
 }

@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // ConnectionEvent is a persistent record of a mesh peer lifecycle transition.
@@ -113,6 +117,16 @@ func (l *ConnectionLog) appendFile(line []byte) {
 }
 
 func (l *ConnectionLog) Record(event ConnectionEvent) {
+	endpoint := event.Endpoint
+	if event.Direction == "inbound" {
+		// Inbound peers supply a socket address, whose host follows the
+		// same logging policy as a dial URL's host.
+		if _, _, err := net.SplitHostPort(endpoint); err == nil {
+			endpoint = (&url.URL{Scheme: "ws", Host: endpoint}).String()
+		}
+	}
+	event.Endpoint = logaddr.URLHost(endpoint)
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !event.publicHidden && event.Identity == "" && event.connectionID != 0 {
@@ -146,7 +160,7 @@ func (l *ConnectionLog) Record(event ConnectionEvent) {
 }
 
 // HideIdentity permanently marks retained public history for identity and its
-// endpoint. Recent still returns the unchanged operator records.
+// connection IDs. Recent still returns the operator records.
 func (l *ConnectionLog) HideIdentity(identity string) {
 	if l == nil {
 		return

@@ -12,6 +12,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 type loggedLookupError struct{ cause error }
@@ -66,7 +68,7 @@ func (r *Registry) RecordLookupError(topic string, err error) {
 	if r == nil || err == nil {
 		return
 	}
-	slog.Warn("overlay lookup indexing failed", "topic", topic, "error", err)
+	slog.Warn("overlay lookup indexing failed", "error_class", netguard.ErrorClass(err))
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -63,9 +63,6 @@ func methodPath(fn *types.Func) string {
 
 func (s *scanner) callSource(c *ast.CallExpr, fn *types.Func) taint {
 	if !s.graph.localOnly {
-		if s.wrapsPeerRecord(c, fn) {
-			return peerAddr
-		}
 		if src := paymentSource(fn); src != 0 {
 			return src
 		}

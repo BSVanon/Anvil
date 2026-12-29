@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/envelope"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/withheld"
 	"github.com/bsv-blockchain/go-sdk/auth"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -164,7 +165,7 @@ func (m *Manager) BroadcastACMEChallenge(key string, value []byte, expires time.
 		Expires: expires.Unix(),
 	})
 	if err != nil {
-		m.logger.Warn("failed to encode ACME challenge for replication", "error", err)
+		m.logger.Warn("failed to encode ACME challenge for replication", "error_class", netguard.ErrorClass(err))
 		return 0
 	}
 

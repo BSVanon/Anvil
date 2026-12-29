@@ -3074,9 +3074,12 @@ The `headers` object in `/status` and `/stats` carries, beside `height`,
   logged at ERROR once per height, and `anvil doctor` offers a header
   rebuild. Counts start at zero when the node starts.
 
-The `error` in `checkpoint`, `last_violation` and `damage`, and the warnings
-that quote it, is a fixed vocabulary, never the raw error, so a storage error
-never shows a file name or path; the node log has the full error.
+The `error` in `checkpoint`, `last_violation` and `damage`, and the status
+warnings that quote it, use a fixed vocabulary. Damaged-header and unreadable
+checkpoint logs record the height, damage kind and fixed `error_class`.
+A competing checkpoint log records the height and both block hashes.
+Observe-mode validation logs name the height and failing rules. The
+exact-difficulty observer logs the expected and actual bits and the height.
 `last_violation.error` is `target out of range`, `checkpoint mismatch` or
 `work below the difficulty floor`, or several of them joined by `; ` when the
 header broke more than one rule. `checkpoint.error` and `damage.error` are

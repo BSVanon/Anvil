@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -36,8 +38,7 @@ const (
 	damageUnlinked    = "unlinked"    // the header is not the one the header above it links to
 )
 
-// The errors a damaged stored header is reported with (window.go). The log
-// shows the full error; /status shows only this fixed text (publicErrorText).
+// These errors identify the damage in fixed /status text (publicErrorText).
 var (
 	errNotStored   = errors.New("no header stored at this height")
 	errUndecodable = errors.New("stored header cannot be decoded")
@@ -114,7 +115,7 @@ type RuleViolation struct {
 	// they are checked: "target_range", "checkpoint", "difficulty_floor".
 	Rule string `json:"rule"`
 	// Error is the fixed text (publicErrorText) of each rule in Rule, joined
-	// by "; "; the log has the full errors.
+	// by "; ".
 	Error string `json:"error"`
 	At    string `json:"at"`
 }
@@ -201,7 +202,7 @@ func (m *healthMonitor) recordDamage(d storeDamage) {
 	m.mu.Unlock()
 	if logIt {
 		m.errorf("header store damaged: the header rules skip a stored header they cannot use; run anvil doctor to rebuild the header store",
-			"height", d.height, "kind", d.kind, "error", d.err.Error())
+			"height", d.height, "kind", d.kind, "error_class", errclass.ErrorClass(d.err))
 	}
 }
 
@@ -212,7 +213,6 @@ type violatingHeader struct {
 	hash   chainhash.Hash
 	rules  []string
 	public []string // publicErrorText of each error, for /status
-	full   []string // each full error, for the log
 }
 
 // groupViolations folds a batch's violations into one entry per header, in
@@ -230,7 +230,6 @@ func groupViolations(vs []ruleViolation) []violatingHeader {
 		}
 		out[i].rules = append(out[i].rules, v.rule)
 		out[i].public = append(out[i].public, publicerr.Message(v.err, publicErrorText(v.err)))
-		out[i].full = append(out[i].full, v.err.Error())
 	}
 	return out
 }
@@ -256,9 +255,14 @@ func (m *healthMonitor) recordViolations(vs []ruleViolation) {
 	m.mu.Unlock()
 	if logIt {
 		first := hs[0]
+		var rules []string
+		for _, rule := range [...]string{ruleTargetRange, ruleCheckpoint, ruleFloor} {
+			if slices.Contains(first.rules, rule) {
+				rules = append(rules, rule)
+			}
+		}
 		m.warnf("header broke a header rule and was kept (observe mode: [bsv] header_rules_enforce = false)",
-			"height", first.height, "hash", first.hash.String(), "rule", strings.Join(first.rules, ","),
-			"error", strings.Join(first.full, "; "), "in_batch", len(hs), "violations", total)
+			"height", first.height, "rule", strings.Join(rules, ","), "in_batch", len(hs), "violations", total)
 	}
 }
 
@@ -284,7 +288,7 @@ func (m *healthMonitor) noteCheckpoint(st CheckpointStatus, readErr error) {
 			"height", st.Height, "stored_hash", st.StoredHash, "checkpoint_hash", st.Hash)
 	default:
 		m.errorf("header store cannot read its block at the checkpoint height, so it cannot be compared with the checkpoint; run anvil doctor to rebuild the header store",
-			"height", st.Height, "error", readErr)
+			"height", st.Height, "kind", damageUnreadable, "error_class", errclass.ErrorClass(readErr))
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -159,14 +160,14 @@ func Migrate(ctx context.Context, db *leveldb.DB, opts MigrateOptions) (MigrateS
 		topic, txid, vout, ok := parseLegacyOutputKey(iter.Key())
 		if !ok {
 			stats.UnparseableKey++
-			logf("migrate: skipping unparseable legacy key %q", string(iter.Key()))
+			logf("migrate: skipping unparseable legacy key")
 			continue
 		}
 
 		var legacy legacyAdmittedOutput
 		if err := json.Unmarshal(iter.Value(), &legacy); err != nil {
 			stats.UnparseableLegacy++
-			logf("migrate: skipping unparseable legacy value at %q: %v", string(iter.Key()), err)
+			logf("migrate: skipping unparseable legacy value: %s", netguard.ErrorClass(err))
 			continue
 		}
 
@@ -252,7 +253,7 @@ func Migrate(ctx context.Context, db *leveldb.DB, opts MigrateOptions) (MigrateS
 		if opts.LookupBackfiller != nil && len(legacy.Metadata) > 0 {
 			if err := opts.LookupBackfiller(topic, op, legacy.Metadata); err != nil {
 				stats.LookupBackfillErrors++
-				logf("migrate: lookup backfill failed for %s.%d (topic=%s): %v", txid.String(), vout, topic, err)
+				logf("migrate: lookup backfill failed: %s", netguard.ErrorClass(err))
 				continue
 			}
 			stats.LookupBackfilled++

@@ -65,9 +65,9 @@ func TestObserveModeKeepsFloorViolation(t *testing.T) {
 	if v := s.RulesStatus().LastViolation; v.Hash != forgedHash976501 || !strings.Contains(v.Error, ErrDifficultyFloor.Error()) {
 		t.Fatalf("violation %+v, want the forged header's floor error", v)
 	}
-	// The log keeps the full error, which names the work and the floor.
+	// The warning names the failing rule without disclosing the block hash.
 	if out := logs.String(); strings.Count(out, logRuleKept) != 1 || !strings.Contains(out, "rule="+ruleFloor) ||
-		!strings.Contains(out, ErrDifficultyFloor.Error()+": ") {
+		strings.Contains(out, "hash=") || strings.Contains(out, "error=") {
 		t.Fatalf("want one WARN line for the kept header:\n%s", out)
 	}
 }

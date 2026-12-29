@@ -13,6 +13,8 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 	"golang.org/x/net/websocket"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // A panic in the OnData callback on one connection's handshake frame is
@@ -91,6 +93,8 @@ func TestTransportDispatchPanicClosesOnlyThatConnection(t *testing.T) {
 
 // A detach that itself panics inside the frame recover is logged, not swallowed.
 func TestPeerFramePanicLogsDetachPanic(t *testing.T) {
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(logaddr.Off) })
 	logs := &syncLogBuffer{}
 	m := NewManager(ManagerConfig{
 		Wallet: wallet.NewTestWalletForRandomKey(t),
@@ -106,8 +110,13 @@ func TestPeerFramePanicLogsDetachPanic(t *testing.T) {
 	}
 	out := logs.String()
 	for _, want := range []string{"mesh peer frame handler panicked", "mesh peer detach after handler panic also panicked"} {
-		if !strings.Contains(out, want) {
+		_, rest, found := strings.Cut(out, want)
+		if !found {
 			t.Fatalf("missing %q in log: %s", want, out)
+		}
+		fields, _, _ := strings.Cut(rest, "\n")
+		if strings.Contains(fields, "203.0.113.8") || !strings.Contains(fields, "inbound=true") {
+			t.Fatalf("unexpected peer diagnostics for %q: %s", want, fields)
 		}
 	}
 	if strings.Contains(out, "detach failure") || strings.Contains(out, "handler failure") {

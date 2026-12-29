@@ -273,7 +273,7 @@ func (w *Watcher) CheckTx(txHash chainhash.Hash, raw []byte) {
 			Timestamp: now,
 		}
 		w.hits.Add(1)
-		w.logger.Info("watch hit", "address", addr, "txid", txid, "vout", vout, "sats", out.Value)
+		w.logger.Info("watch hit")
 
 		// Track UTXO for spend detection
 		utxoKey := fmt.Sprintf("%s:%d", txid, vout)
@@ -299,7 +299,7 @@ func (w *Watcher) CheckTx(txHash chainhash.Hash, raw []byte) {
 		}
 
 		w.spends.Add(1)
-		w.logger.Info("watch spend", "address", addr, "spent_utxo", utxoKey, "spent_by", txid)
+		w.logger.Info("watch spend")
 
 		// Remove from tracking
 		w.utxoMu.Lock()

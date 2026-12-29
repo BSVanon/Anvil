@@ -101,7 +101,7 @@ func (a *Advertiser) warnOrphan(protocol overlay.Protocol, output AdvertisementO
 		outpoint transaction.Outpoint
 	}{protocol, output.Outpoint}
 	if _, alreadyWarned := a.warnedOrphans.LoadOrStore(key, struct{}{}); !alreadyWarned {
-		slog.Warn("federation: advertiser: skipped advertisement record whose output is gone", "protocol", protocol, "outpoint", output.Outpoint.String())
+		slog.Warn("federation: advertiser: skipped advertisement record whose output is gone", "protocol", protocol)
 	}
 }
 
