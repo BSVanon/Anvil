@@ -53,9 +53,9 @@ func TestDeclaredTopicQuotaCountsPerOutputRecordsAndIndexes(t *testing.T) {
 		t.Fatalf("size=%+v err=%v", size, err)
 	}
 	// The BEEF is a few hundred bytes; the outputs' records and indexes are
-	// tens of kilobytes. A quota several times the BEEF but below the outputs'
-	// disk must refuse.
-	quota := int64(size.Bytes) * 10
+	// tens of kilobytes. Leave room for the rebuilt lookup index to isolate
+	// refusal by the separate stored-output quota.
+	quota := int64(size.Bytes) * 20
 	if uint64(quota) >= size.Outputs*measuredDiskPerOutput {
 		t.Fatalf("test setup: quota %d is not below the outputs' allowance", quota)
 	}

@@ -77,26 +77,33 @@ func TestDeclaredNamespacesSeparateManagersAndFingerprints(t *testing.T) {
 	}
 }
 
-func TestDeclaredNamespaceHasKeysRequiresPrimaryRecord(t *testing.T) {
-	db, err := leveldb.OpenFile(t.TempDir(), nil)
+func TestDeclaredBootClearsOrphansWithoutStoredOutputs(t *testing.T) {
+	dir := t.TempDir()
+	writeDeclaration(t, dir, "tm_alpha", "ls_alpha")
+	loaded, refused := declared.LoadDir(dir, nil)
+	if len(loaded) != 1 || len(refused) != 0 {
+		t.Fatalf("loaded=%v refused=%v", loaded, refused)
+	}
+	db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "db"), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	namespace := DeclaredNamespace("tm_alpha", strings.Repeat("a", 64))
-	for _, key := range []string{namespace + "\x00u", namespace + "\x00i:orphan"} {
-		if err := db.Put([]byte(key), []byte("value"), nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if found, err := declaredNamespaceHasKeys(db, namespace); err != nil || found {
-		t.Fatalf("usage and orphan index found=%t error=%v, want empty", found, err)
-	}
-	if err := db.Put([]byte(namespace+"\x00p:record"), []byte("value"), nil); err != nil {
+	namespace := DeclaredNamespace("tm_alpha", loaded[0].Fingerprint)
+	orphan := []byte(namespace + "\x00i:orphan")
+	if err := db.Put(orphan, []byte("value"), nil); err != nil {
 		t.Fatal(err)
 	}
-	if found, err := declaredNamespaceHasKeys(db, namespace); err != nil || !found {
-		t.Fatalf("primary record found=%t error=%v, want nonempty", found, err)
+	cfg := &Config{Storage: anvilstorage.New(db), LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{}}
+	services := make(map[string]engine.LookupService)
+	if err := addConfiguredTopics(cfg, nilLogger(), make(map[string]engine.TopicManager), services); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Get(orphan, nil); !errors.Is(err, leveldb.ErrNotFound) {
+		t.Fatalf("orphan survived the empty rebuild: %v", err)
+	}
+	if complete, err := services["ls_alpha"].(*declaredlookup.LookupService).IsComplete(); err != nil || !complete {
+		t.Fatalf("complete=%t err=%v", complete, err)
 	}
 }
 
@@ -298,7 +305,7 @@ func TestUsageKeyWithoutPrimaryRecordsSuggestsReindex(t *testing.T) {
 			if err := addConfiguredTopics(cfg, logger, make(map[string]engine.TopicManager), make(map[string]engine.LookupService)); err != nil {
 				t.Fatal(err)
 			}
-			if !suggested["tm_alpha"] || !strings.Contains(logs.String(), "declared topic index is empty") {
+			if !suggested["tm_alpha"] || !strings.Contains(logs.String(), "code=declared_rebuild_incomplete") {
 				t.Fatalf("suggestions=%v logs=%q", suggested, logs.String())
 			}
 			if _, err := db.Get(usageKey, nil); !errors.Is(err, leveldb.ErrNotFound) {

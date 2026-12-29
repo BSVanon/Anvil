@@ -15,6 +15,7 @@ import (
 	sdklookup "github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -134,8 +135,11 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 		return errBadEvent
 	}
 	captures, ok, err := s.extractor.Extract(ctx, tx, payload.OutputIndex)
-	if err != nil || !ok {
+	if err != nil {
 		return err
+	}
+	if !ok {
+		return errBadEvent
 	}
 	var seconds int64
 	if s.admissionTime == nil {
@@ -156,13 +160,15 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 
 // MarkDirty records that storage committed an output whose declared index
 // notification did not complete. Only a completed rebuild clears this marker.
-func (s *LookupService) MarkDirty() error { return s.db.Put(s.dirtyKey, []byte{1}, nil) }
+func (s *LookupService) MarkDirty() error {
+	return s.db.Put(s.dirtyKey, []byte{1}, &opt.WriteOptions{Sync: true})
+}
 
 // DeclaredManager identifies the namespace owner to the consistency wrapper.
 func (s *LookupService) DeclaredManager() string { return s.declaration.Manager }
 
-// IsComplete reports whether this namespace has a completion marker and no
-// later failed index notification.
+// IsComplete reports whether a rebuild finished and no later notification
+// marked the index dirty. LookupAll checks the marker's coverage version.
 func (s *LookupService) IsComplete() (bool, error) {
 	dirty, err := s.IsDirty()
 	if err != nil || dirty {
@@ -177,7 +183,9 @@ func (s *LookupService) IsDirty() (bool, error) { return s.db.Has(s.dirtyKey, ni
 
 // MarkComplete records that an empty namespace or a finished rebuild is
 // current. It does not clear a dirty marker; rebuild removes that first.
-func (s *LookupService) MarkComplete() error { return s.db.Put(s.completeKey, []byte{1}, nil) }
+func (s *LookupService) MarkComplete() error {
+	return s.db.Put(s.completeKey, []byte{completeCoverageVersion}, &opt.WriteOptions{Sync: true})
+}
 
 func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
 	if err := ctx.Err(); err != nil {

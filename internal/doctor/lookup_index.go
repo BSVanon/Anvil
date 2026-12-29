@@ -18,3 +18,13 @@ func LookupIndexWarnings(incomplete bool) []Result {
 	return []Result{{ID: lookupIndexIncompleteID, Status: StatusWarn, Code: codeLookupIndexIncomplete,
 		Summary: "a built-in lookup index may be incomplete"}}
 }
+
+// CodeDeclaredReindexRequired reports a declared index that needs rebuilding.
+const CodeDeclaredReindexRequired Code = "declared_reindex_required"
+
+func declaredReindexCheck() Definition {
+	def := check("overlay", "overlay.declared_reindex", "at least one declared topic is loaded",
+		"warn for each topic that needs reindexing", stringField("topic"))
+	def.ReasonCodes = append(def.ReasonCodes, CodeDeclaredReindexRequired)
+	return def
+}

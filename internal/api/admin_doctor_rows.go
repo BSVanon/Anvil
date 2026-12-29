@@ -25,8 +25,8 @@ func (s *Server) adminDoctorDeclaredReindexResults() []doctor.Result {
 	results := make([]doctor.Result, 0, len(topics))
 	for _, topic := range topics {
 		results = append(results, doctor.Result{
-			ID: "overlay.declared_reindex", Status: doctor.StatusWarn, Summary: "a declared topic needs reindexing",
-			Fields: map[string]any{"topic": topic},
+			ID: "overlay.declared_reindex", Status: doctor.StatusWarn, Code: doctor.CodeDeclaredReindexRequired,
+			Summary: "a declared topic needs reindexing", Fields: map[string]any{"topic": topic},
 		})
 	}
 	return results

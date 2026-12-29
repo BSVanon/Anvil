@@ -93,8 +93,9 @@ func TestDeclaredTopicStillAdmitsAfterTheUpgrade(t *testing.T) {
 	}
 	storedBeforeTheAllowance(t, db, "tm_alpha")
 
-	// Under the quota by BEEF, over it once every output carries the allowance.
-	quota := int64(size.Bytes) + 100
+	// Keep both the BEEF and rebuilt lookup index under the quota, while going
+	// over it if every stored output receives the new storage allowance.
+	quota := int64(size.Bytes + outputs*anvilstorage.OutputOverheadBytes("tm_alpha")/2)
 	if int64(size.Bytes+outputs*anvilstorage.OutputOverheadBytes("tm_alpha")) < quota {
 		t.Fatalf("test setup: bytes %d plus the allowance for %d outputs is under the quota %d", size.Bytes, outputs, quota)
 	}

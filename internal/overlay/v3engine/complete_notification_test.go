@@ -2,13 +2,16 @@ package v3engine
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 type notifyingCompleteLookup struct {
@@ -83,4 +86,18 @@ func TestCompleteLookupNotificationInFlight(t *testing.T) {
 		t.Fatalf("settled after notification: %t, %v", settled, err)
 	}
 	assertComplete(t, completeLookupRequest(NewHandlers(eng), completeHashQuery, false, "1"), 0, false)
+}
+
+func TestCompleteDeclaredUntrackedAdmissionRequiresDurableDirtyMarker(t *testing.T) {
+	fixture := newStallingEngine(t)
+	t.Cleanup(health.Default.Reset)
+	if err := fixture.lookupDB.SetReadOnly(); err != nil {
+		t.Fatal(err)
+	}
+	coordinator := newIntentCoordinator(fixture.store, nil)
+	txid := chainhash.Hash{1}
+	err := coordinator.prepare(fixture.declaredService)(t.Context(), &txid, []uint32{0}, nil)
+	if !errors.Is(err, leveldb.ErrReadOnly) {
+		t.Fatalf("untracked admission preparation returned %v, want read-only refusal", err)
+	}
 }

@@ -85,14 +85,7 @@ func installDeclaredFault(t *testing.T, eng *engine.Engine, callback string, fai
 	if !ok {
 		t.Fatal("declared lookup is not registered")
 	}
-	detached, ok := registered.(detachedLookup)
-	if !ok {
-		t.Fatalf("registered lookup type %T", registered)
-	}
-	counted, ok := detached.inner.(countingLookup)
-	if !ok {
-		t.Fatalf("counted lookup type %T", detached.inner)
-	}
+	counted := declaredCountingFixture(t, registered)
 	service, ok := counted.inner.(*declaredlookup.LookupService)
 	if !ok {
 		t.Fatalf("declared lookup type %T", counted.inner)
@@ -173,8 +166,7 @@ func TestEngineNormalSubmitLeavesNoPendingIntent(t *testing.T) {
 func TestEngineIntentCountIsBoundedByInFlightAdmissions(t *testing.T) {
 	fixture := newStallingEngine(t)
 	registered, _ := fixture.eng.GetLookupService(commitDeclaredService)
-	detached := registered.(detachedLookup)
-	counted := detached.inner.(countingLookup)
+	counted := declaredCountingFixture(t, registered)
 	service := counted.inner.(*declaredlookup.LookupService)
 	blocker := &blockingLookup{
 		LookupService: service, entered: make(chan struct{}), release: make(chan struct{}),
@@ -237,11 +229,19 @@ func TestCrashAfterStorageBeforeIndexFlagsNamespaceAtNextBoot(t *testing.T) {
 	}
 }
 
+func declaredCountingFixture(t *testing.T, registered engine.LookupService) countingLookup {
+	t.Helper()
+	view, ok := registered.(detachedCompleteLookup)
+	if !ok {
+		t.Fatalf("registered lookup type %T, want detached complete lookup", registered)
+	}
+	return view.complete.countingLookup
+}
+
 func registeredDeclaredService(t *testing.T, eng *engine.Engine) *declaredlookup.LookupService {
 	t.Helper()
 	registered, _ := eng.GetLookupService(commitDeclaredService)
-	detached := registered.(detachedLookup)
-	counted := detached.inner.(countingLookup)
+	counted := declaredCountingFixture(t, registered)
 	return counted.inner.(*declaredlookup.LookupService)
 }
 

@@ -32,8 +32,12 @@ func BadComplete() CompleteRefusal {
 func CompleteLookupRefusal(err error, enumerating bool) CompleteRefusal {
 	var queryErr *declaredlookup.Error
 	switch {
+	case errors.As(err, &queryErr) && queryErr.Code == declaredlookup.CodePagingConflict:
+		return CompleteRefusal{http.StatusBadRequest, string(declaredlookup.CodePagingConflict), declaredlookup.PagingConflictText}
 	case errors.As(err, &queryErr) && queryErr.Code == declaredlookup.CodeQueryTooBroad:
 		return CompleteRefusal{http.StatusServiceUnavailable, "candidates_over_limit", "query exceeds the candidate limit"}
+	case queryErr != nil && queryErr.Code == declaredlookup.CodeInvalidQuery:
+		return CompleteRefusal{Status: http.StatusBadRequest, Text: "lookup failed"}
 	case errors.Is(err, engine.ErrUnknownTopic):
 		return CompleteRefusal{Status: http.StatusBadRequest, Text: "unknown lookup service"}
 	case errors.Is(err, routeguard.ErrBusy), errors.Is(err, sidecar.ErrLookupUnavailable):

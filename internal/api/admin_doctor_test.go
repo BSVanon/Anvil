@@ -204,7 +204,7 @@ func TestAdminDoctorReportsDeclaredReindexFromOverlayHealth(t *testing.T) {
 		LocalResults: srv.adminDoctorDeclaredReindexResults(),
 	})
 	result := doctorResultByID(t, report.Results, "overlay.declared_reindex")
-	if result.Status != doctor.StatusWarn || result.Fields["topic"] != "tm_alpha" {
+	if result.Status != doctor.StatusWarn || result.Code != doctor.CodeDeclaredReindexRequired || result.Fields["topic"] != "tm_alpha" {
 		t.Fatalf("declared reindex result=%#v", result)
 	}
 	if !report.Healthy {

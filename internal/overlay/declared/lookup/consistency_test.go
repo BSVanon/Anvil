@@ -75,3 +75,27 @@ func TestCompletedReindexClearsDirtyMarker(t *testing.T) {
 	}
 	assertPendingCount(t, service, 0)
 }
+
+type cancellingReindexEOF struct {
+	cancel context.CancelFunc
+}
+
+func (s cancellingReindexEOF) Next(context.Context) (ReindexItem, bool, error) {
+	s.cancel()
+	return ReindexItem{}, false, nil
+}
+
+func TestCompleteDeclaredReindexCancellationAtEOF(t *testing.T) {
+	db, _ := fixtureDB(t)
+	defer db.Close()
+	service := fixtureService(t, db, fixtureDeclaration(), Options{Namespace: "cancelled-rebuild"})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := service.Reindex(ctx, cancellingReindexEOF{cancel: cancel}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled rebuild returned %v", err)
+	}
+	complete, err := service.IsComplete()
+	if err != nil || complete {
+		t.Fatalf("complete=%v error=%v", complete, err)
+	}
+}

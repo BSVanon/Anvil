@@ -10,6 +10,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -87,12 +88,6 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
 		}
-		hasIndex, seekErr := declaredNamespaceHasKeys(cfg.LookupDB, namespace)
-		if seekErr != nil {
-			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
-			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
-			continue
-		}
 		service, err := newDeclaredLookup(item.Decl, cfg.LookupDB, manager, declaredlookup.Options{
 			Namespace: namespace, TopicMaxBytes: cfg.TopicMaxBytes,
 			AdmissionTime: cfg.Storage.StoredOutputAdmissionTime,
@@ -116,35 +111,13 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		manager.SetAdmissionCheck(admit)
 		manager.SetNetworkCheck(cfg.NetworkCheck)
 		manager.SetSidecar(cfg.Sidecars)
-		dirty, stateErr := service.IsDirty()
-		complete := false
-		if stateErr == nil {
-			complete, stateErr = service.IsComplete()
-		}
-		if stateErr != nil {
-			logger.Warn("declared topic reindex check failed", "manager", item.Decl.Manager)
+		// New has not published the engine yet. Reindex clears the index and
+		// its intents, so it must finish before any writer can use the engine.
+		if !rebuildUnknownDeclaredCoverage(context.Background(), cfg, logger, item, service) {
 			reindexSuggested[item.Decl.Manager] = true
-		} else if dirty {
+		} else if dirty, err := service.IsDirty(); err != nil || dirty {
 			reindexSuggested[item.Decl.Manager] = true
-			logger.Warn("declared topic index is dirty; run anvil topic reindex", "manager", item.Decl.Manager, "command", "anvil topic reindex "+item.Decl.Manager)
-		} else if !complete && cfg.Storage != nil {
-			hasOutputs, storageErr := cfg.Storage.HasTopicOutputs(context.Background(), item.Decl.Manager)
-			if storageErr != nil {
-				logger.Warn("declared topic reindex check failed", "manager", item.Decl.Manager)
-				reindexSuggested[item.Decl.Manager] = true
-			} else if !hasIndex && !hasOutputs {
-				if err := service.MarkComplete(); err != nil {
-					reindexSuggested[item.Decl.Manager] = true
-					logger.Warn("declared topic completion cannot be recorded", "manager", item.Decl.Manager)
-				}
-			} else {
-				reindexSuggested[item.Decl.Manager] = true
-				message := "declared topic index needs a rebuild; run anvil topic reindex"
-				if !hasIndex {
-					message = "declared topic index is empty; run anvil topic reindex"
-				}
-				logger.Warn(message, "manager", item.Decl.Manager, "command", "anvil topic reindex "+item.Decl.Manager)
-			}
+			logger.Warn("declared topic index needs reindexing", "manager", item.Decl.Manager, "code", "declared_reindex_required")
 		}
 		managers[item.Decl.Manager] = manager
 		services[item.Decl.Service] = service
@@ -164,6 +137,31 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		cfg.OnDeclaredLoad(accepted, refused, declaredServices, reindexSuggested)
 	}
 	return nil
+}
+
+func rebuildUnknownDeclaredCoverage(ctx context.Context, cfg *Config, logger *slog.Logger, item declared.Loaded, service *declaredlookup.LookupService) bool {
+	current, err := service.HasCurrentCoverage()
+	if current {
+		return true
+	}
+	started := time.Now()
+	if err == nil {
+		var source *operations.ReindexSource
+		source, err = operations.NewReindexSource(cfg.Storage, item.Decl)
+		if err == nil {
+			err = service.Reindex(ctx, source)
+		}
+		if err == nil {
+			current, err = service.HasCurrentCoverage()
+		}
+	}
+	duration := time.Since(started)
+	if err != nil || !current {
+		logger.Warn("declared topic boot rebuild incomplete", "manager", item.Decl.Manager, "code", "declared_rebuild_incomplete", "duration_ms", duration.Milliseconds())
+		return false
+	}
+	logger.Info("declared topic boot rebuild complete", "manager", item.Decl.Manager, "duration_ms", duration.Milliseconds())
+	return true
 }
 
 // ReservedTopicNames includes every compiled manager and lookup service, even

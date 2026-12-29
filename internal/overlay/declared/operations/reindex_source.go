@@ -38,7 +38,11 @@ func (s *ReindexSource) Next(ctx context.Context) (declaredlookup.ReindexItem, b
 		if s.next < len(s.page) {
 			output := s.page[s.next]
 			s.next++
-			if output == nil || (output.Spent && !s.retainSpent) {
+			if output == nil {
+				s.skipped++
+				continue
+			}
+			if output.Spent && !s.retainSpent {
 				continue
 			}
 			if output.Beef == nil {

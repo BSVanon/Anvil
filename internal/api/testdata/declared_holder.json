@@ -1,0 +1,127 @@
+{
+  "anvil_topic": 1,
+  "manager": "tm_wallet_holder",
+  "service": "ls_wallet_holder",
+  "version": "1.0.0",
+  "documentation": "Wallet holder chain (BRC-249 holding state as a chain of tokens). Each output is a PushDrop token with five fields: the marker 'holder.v1', a 32-byte tag naming the account (the same for every product that holds the account's root), the sequence number, a sealed holder record the node cannot read, and a signature by the locking key over the other fields. Admission is structural only. This version has no ownership rule: the node does not verify the signature, the lineage or the sequence number, and a tag can list several tokens. Clients keep only tokens whose locking key is their own derived key and whose signature verifies, then find the live tip by following the spends in the returned BEEF (a token consumed by another returned token is not live). Spent tokens are retained and stay in lookup answers, unmarked. Lookup by tag and locking key. This topic is a Strict Overlay (BRC-183): hosts serving it are expected to derive the same set of holder tokens per tag under these rules at a common chain checkpoint, and lookup answers are intended to be equivalent across hosts.",
+  "metadata": {
+    "name": "Wallet holder",
+    "shortDescription": "Wallet holder chain by tag"
+  },
+  "admission": {
+    "scan": "single_match",
+    "admit_on": "network_accepted",
+    "max_tx_beef_bytes": 2097152,
+    "rules": [
+      {
+        "name": "holder_token",
+        "satoshis": {
+          "min": 1,
+          "max": 100000
+        },
+        "script": {
+          "pushdrop": {
+            "fields_min": 5,
+            "fields_max": 5
+          }
+        },
+        "captures": {
+          "marker": {
+            "from": {
+              "field": 0
+            },
+            "type": "utf8",
+            "len_min": 9,
+            "len_max": 9
+          },
+          "tag": {
+            "from": {
+              "field": 1
+            },
+            "type": "bytes",
+            "len": 32
+          },
+          "sealed": {
+            "from": {
+              "field": 3
+            },
+            "type": "bytes",
+            "len_min": 48,
+            "len_max": 4096
+          },
+          "signature": {
+            "from": {
+              "field": -1
+            },
+            "type": "bytes",
+            "len_min": 8,
+            "len_max": 73
+          },
+          "owner_key": {
+            "from": {
+              "locking_key": true
+            },
+            "type": "pubkey",
+            "len": 33
+          }
+        },
+        "checks": [
+          {
+            "op": "eq",
+            "a": "marker",
+            "str": "holder.v1"
+          }
+        ],
+        "admit": {
+          "output": "self"
+        }
+      }
+    ],
+    "spent_inputs": "retain"
+  },
+  "lookup": {
+    "record": [
+      "tag",
+      "owner_key"
+    ],
+    "indexes": [
+      {
+        "name": "by_tag",
+        "capture": "tag",
+        "mode": "exact"
+      },
+      {
+        "name": "by_owner_key",
+        "capture": "owner_key",
+        "mode": "exact"
+      }
+    ],
+    "selectors": [
+      {
+        "field": "tag",
+        "type": "string",
+        "index": "by_tag"
+      },
+      {
+        "field": "owner_key",
+        "type": "string",
+        "index": "by_owner_key"
+      }
+    ],
+    "combine": "and",
+    "require_selector": true,
+    "exclusive": [],
+    "order": {
+      "mode": "admitted_asc"
+    },
+    "paging": {
+      "limit_field": "limit",
+      "offset_field": "offset",
+      "default": 100,
+      "max": 1000
+    },
+    "legacy": {
+      "metadata": "omit"
+    }
+  }
+}

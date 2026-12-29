@@ -8,13 +8,17 @@ import (
 )
 
 func (s *LookupService) parseQuery(body json.RawMessage) (parsedQuery, error) {
+	return s.parseLookupQuery(body, false)
+}
+
+func (s *LookupService) parseLookupQuery(body json.RawMessage, complete bool) (parsedQuery, error) {
 	query := parsedQuery{values: make(map[string]queryValue), order: s.declaration.Lookup.Order.Mode}
 	if len(body) > maxQueryBytes {
 		return query, invalidQuery()
 	}
 	trimmed := bytes.TrimSpace(body)
 	if len(body) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return s.finishQuery(query)
+		return s.finishQuery(query, complete)
 	}
 	if len(trimmed) == 0 {
 		return query, invalidQuery()
@@ -25,6 +29,11 @@ func (s *LookupService) parseQuery(body json.RawMessage) (parsedQuery, error) {
 		return query, invalidQuery()
 	}
 	fields := s.queryFields()
+	type member struct {
+		field, typ string
+		raw        json.RawMessage
+	}
+	var members []member
 	for dec.More() {
 		nameToken, tokenErr := dec.Token()
 		name, ok := nameToken.(string)
@@ -36,6 +45,14 @@ func (s *LookupService) parseQuery(body json.RawMessage) (parsedQuery, error) {
 			return query, invalidQuery()
 		}
 		field, typ, found := s.matchQueryField(name, fields)
+		if complete {
+			if paging := s.declaration.Lookup.Paging; found && paging != nil &&
+				(field == paging.LimitField || field == paging.OffsetField) {
+				return query, &Error{Code: CodePagingConflict, Message: PagingConflictText}
+			}
+			members = append(members, member{field, typ, raw})
+			continue
+		}
 		if !found {
 			if s.declaration.Lookup.UnknownFields == "refuse" {
 				return query, invalidQuery()
@@ -52,7 +69,18 @@ func (s *LookupService) parseQuery(body json.RawMessage) (parsedQuery, error) {
 	if token, err = dec.Token(); err != io.EOF || token != nil {
 		return query, invalidQuery()
 	}
-	return s.finishQuery(query)
+	for _, member := range members {
+		if member.field == "" {
+			if s.declaration.Lookup.UnknownFields == "refuse" {
+				return query, invalidQuery()
+			}
+			continue
+		}
+		if err := applyQueryValue(query.values, member.field, member.typ, member.raw); err != nil {
+			return query, err
+		}
+	}
+	return s.finishQuery(query, complete)
 }
 
 func (s *LookupService) queryFields() map[string]string {
@@ -147,7 +175,7 @@ func queryString(value queryValue) (string, bool) {
 	return text, true
 }
 
-func (s *LookupService) finishQuery(query parsedQuery) (parsedQuery, error) {
+func (s *LookupService) finishQuery(query parsedQuery, complete bool) (parsedQuery, error) {
 	if order := s.declaration.Lookup.OrderField; order != nil {
 		if value, ok := queryString(query.values[order.Field]); ok {
 			mode, exists := order.Values[value]
@@ -158,7 +186,7 @@ func (s *LookupService) finishQuery(query parsedQuery) (parsedQuery, error) {
 		}
 	}
 	paging := s.declaration.Lookup.Paging
-	if paging == nil {
+	if paging == nil || complete {
 		return query, nil
 	}
 	limit := int64(paging.Default)

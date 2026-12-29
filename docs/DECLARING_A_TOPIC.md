@@ -10,7 +10,8 @@ and `manager` must agree. The node reads direct regular files only; it does not
 follow a symlink or recurse into a directory.
 
 The [complete lookup answer API](API_REFERENCE.md#complete-lookup-answers)
-describes the HTTP opt-in and how clients check completeness.
+describes the HTTP opt-in for declared lookups, the paging-member conflict,
+and how clients check completeness.
 
 ## Install and check
 
@@ -265,13 +266,14 @@ Configuration is separate from fixed caps.
 
 | Setting | Default and bounds | Effect |
 |---|---|---|
-| `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic quota for the declared index and, separately, for stored-output bytes; restart-only. The stored-bytes side counts each transaction's BEEF once per topic plus an allowance for every stored output's record and index entries (780 bytes plus 6 per byte of the topic name), so a transaction with many small outputs counts what it writes. Outputs stored before v3.10.2 count by their BEEF alone, as before, so an upgrade refuses nothing. At or over either, new admissions to the topic are refused and nothing is deleted. Concurrent submits can each overshoot by one transaction. |
+| `overlay.topic_max_bytes` | 256 MiB; 16 MiB through 1 TiB | Per-topic quota for the declared index and, separately, for stored-output bytes; restart-only. The stored-bytes side counts each transaction's BEEF once per topic plus an allowance for every stored output's record and index entries (780 bytes plus 6 per byte of the topic name), so a transaction with many small outputs counts what it writes. Before v3.10.2, the stored-bytes quota counted only BEEF. Outputs from those releases keep that stored-bytes charge after upgrade. At or over either, new admissions to the topic are refused and nothing is deleted. Concurrent submits can each overshoot by one transaction. |
 
 ## Index currency and recovery
 
-A declared lookup namespace is current only after a completed seed or
-`anvil topic reindex`. Each canonical submit, GASP graph commit, or
-advertisement sync is one attempt with its own token. Before that attempt can
+A declared lookup namespace gains current coverage when a seed, boot rebuild,
+or offline `anvil topic reindex` accounts for all applicable stored outputs.
+Each canonical submit, GASP graph commit, or advertisement sync is one attempt
+with its own token. Before that attempt can
 store an admitted output or apply a declared removal, the node persists a
 pending namespace/outpoint intent with the attempt token. A completed index
 mutation retires only the intent with the matching transition kind,
@@ -308,9 +310,9 @@ topic's data; if prune is interrupted, run it again before adding that topic.
 
 Each accepted file has a lowercase SHA-256 fingerprint of its exact bytes.
 Adding or changing `mode` changes that fingerprint. At the next boot the
-node opens a new index generation. If stored outputs need to be indexed
-there, the node reports `reindex_suggested`. Stop the daemon and run
-`sudo anvil topic reindex MANAGER` to rebuild the index from stored outputs.
+node rebuilds the new index generation from stored outputs before serving
+overlay traffic. If the rebuild cannot cover all applicable outputs, the node
+reports `reindex_suggested` and retries at the next start.
 Version 3.10.x refuses a declaration containing `mode` as an unknown member
 and names outside its grammar with `bad_name`. Wait until all nodes hosting
 the topic run v3.11.0 before adding `mode` or using the expanded name grammar.

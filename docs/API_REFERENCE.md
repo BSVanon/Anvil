@@ -1440,11 +1440,22 @@ to the total.
 The host attempts at most 10,000 hydrations and limits the final hash
 answer to 2 MiB. An `outpoint` query keeps the legacy budget and reports
 a total of zero or one. The other built-in services return their usual
-answers with `X-Overlay-Complete: false` and no total. Declared services
-provide complete enumeration only after declared lookup support is added.
+answers with `X-Overlay-Complete: false` and no total.
+
+Declared lookups enumerate matches from one index snapshot in the declared
+order, ignoring the default paging window. They attempt at most 10,000
+hydrations and limit the final answer to 2 MiB. A dirty, rebuilding, or
+otherwise unsettled index returns `X-Overlay-Complete: false`. At startup the
+node automatically rebuilds indexes with a missing or outdated coverage
+marker from stored outputs. A partial or failed rebuild leaves completeness
+false, appears in doctor, and is retried at the next start. Sidecar-bound
+lookups keep their usual answers and budget with `X-Overlay-Complete: false`
+and no total.
 
 - HTTP 400 `bad_complete` covers any opt-in value other than a single
   `1`, or an integer `X-Overlay-Cursor` supplied with the opt-in.
+- HTTP 400 `paging_conflict` means a complete-mode declared query supplied
+  a declared paging member. Custom names, aliases, and null values count.
 - HTTP 503 `lookup_incomplete` means the host could not finish enumeration.
 - HTTP 503 `candidates_over_limit` means the query exceeded the candidate limit.
 

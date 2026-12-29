@@ -14,7 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 )
 
-func TestWriteToRetiredLookupPrefixInvalidatesMigratedCompletion(t *testing.T) {
+func TestWriteToRetiredLookupPrefixRebuildsMigratedCompletion(t *testing.T) {
 	fixture := newSeedFixture(t)
 	declarations := migrationDeclarations(t)
 	declaration := declarations["offer"]
@@ -29,9 +29,32 @@ func TestWriteToRetiredLookupPrefixInvalidatesMigratedCompletion(t *testing.T) {
 	if err != nil || !result.DowngradeWrite {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
-	if warnings := bootSuggested(t, fixture); !warnings[declaration.Manager] {
-		t.Fatalf("reindex_suggested=%v", warnings)
+	loaded, refused := declared.LoadDir(filepath.Join(fixture.dataDir, "topics"), v3engine.ReservedTopicNames())
+	if len(refused) != 0 {
+		t.Fatalf("refused declarations: %v", refused)
 	}
+	var marker []byte
+	for _, item := range loaded {
+		if item.Decl.Manager == declaration.Manager {
+			marker = declaredlookup.CompletionMarkerKey(v3engine.DeclaredNamespace(declaration.Manager, item.Fingerprint))
+		}
+	}
+	if len(marker) == 0 {
+		t.Fatal("migrated declaration was not installed")
+	}
+	if complete, err := fixture.db.Has(marker, nil); err != nil || complete {
+		t.Fatalf("invalidated completion=%t error=%v", complete, err)
+	}
+	bootEngine(t, fixture, func(_ []declared.Loaded, _ []declared.Refused, services map[string]*declaredlookup.LookupService, warnings map[string]bool) {
+		if warnings[declaration.Manager] {
+			t.Fatalf("reindex_suggested=%v", warnings)
+		}
+		service := services[declaration.Service]
+		assertQueryCount(t, service, declaration.Service, `{"list":"all"}`, 1)
+		if current, err := service.HasCurrentCoverage(); err != nil || !current {
+			t.Fatalf("rebuilt coverage=%t error=%v", current, err)
+		}
+	})
 }
 
 func TestConflictingDeclarationIsRefusedWithoutStoppingOtherSeeds(t *testing.T) {

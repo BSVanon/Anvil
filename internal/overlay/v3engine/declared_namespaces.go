@@ -25,15 +25,6 @@ func DeclaredManagerNamespace(manager string) string {
 	return declaredNamespacePrefix + manager + ":"
 }
 
-func declaredNamespaceHasKeys(db *leveldb.DB, namespace string) (bool, error) {
-	records := append(append([]byte(namespace), 0), 'p', ':')
-	iter := db.NewIterator(util.BytesPrefix(records), nil)
-	found := iter.First()
-	err := iter.Error()
-	iter.Release()
-	return found, err
-}
-
 // InvalidateDeclaredNamespaceCompletions makes retained generations other
 // than keepFingerprint ineligible to report themselves as current.
 func InvalidateDeclaredNamespaceCompletions(db *leveldb.DB, manager, keepFingerprint string) error {

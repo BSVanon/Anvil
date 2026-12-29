@@ -26,6 +26,9 @@ const (
 
 var ErrIncomplete = errors.New("lookup could not enumerate all matches")
 
+// ErrCompleteUnsupported selects the existing answer path for this request.
+var ErrCompleteUnsupported = errors.New("complete enumeration is unavailable for this lookup")
+
 // CompleteService enumerates the eligible set in answer order. A successful
 // enumeration returns its exact size and whether the selection was settled.
 type CompleteService interface {
@@ -84,6 +87,9 @@ func SelectComplete(ctx context.Context, eng *engine.Engine, question *lookup.Lo
 		return nil, nil
 	}
 	formulas, total, settled, err := all.LookupAll(ctx, question)
+	if errors.Is(err, ErrCompleteUnsupported) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

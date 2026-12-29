@@ -102,8 +102,7 @@ func TestIndexPanicRetiresStoredSubmitIntent(t *testing.T) {
 	defer health.Default.Reset()
 	fixture := newStallingEngine(t)
 	registered, _ := fixture.eng.GetLookupService(commitDeclaredService)
-	detached := registered.(detachedLookup)
-	counted := detached.inner.(countingLookup)
+	counted := declaredCountingFixture(t, registered)
 	service := counted.inner.(*lookup.LookupService)
 	counted.inner = panickingLookup{LookupService: service}
 	fixture.eng.RegisterLookupService(commitDeclaredService, detachedLookup{inner: counted})
@@ -145,8 +144,7 @@ func TestStoragePanicRetiresStoredSubmitIntent(t *testing.T) {
 func TestIntentCountTracksOnlyBlockedSubmits(t *testing.T) {
 	fixture := newStallingEngine(t)
 	registered, _ := fixture.eng.GetLookupService(commitDeclaredService)
-	detached := registered.(detachedLookup)
-	counted := detached.inner.(countingLookup)
+	counted := declaredCountingFixture(t, registered)
 	service := counted.inner.(*lookup.LookupService)
 	const submits = 8
 	barrier := admissionBarrier{

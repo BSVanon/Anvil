@@ -21,8 +21,8 @@ func (c *intentCoordinator) prepare(service *declaredlookup.LookupService) func(
 		}
 		token, ok := declaredlookup.IntentTokenFromContext(ctx)
 		if !ok || !c.owns(token) {
-			markDeclaredDirty(service.DeclaredManager(), service)
-			return nil
+			health.Default.SuggestDeclaredReindex(service.DeclaredManager())
+			return service.MarkDirty()
 		}
 		return service.PrepareTransitions(txid, token, outputs, removals)
 	}

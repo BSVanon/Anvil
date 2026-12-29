@@ -2,8 +2,6 @@ package v3engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"os"
@@ -15,7 +13,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
-	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 )
@@ -31,23 +28,17 @@ func TestConfiguredDeclaredManagerChecksQuotaBeforeReturningOutputs(t *testing.T
 		t.Fatal(err)
 	}
 	defer db.Close()
-	sum := sha256.Sum256(data)
-	namespace := DeclaredNamespace("tm_alpha", hex.EncodeToString(sum[:]))
-	if err := db.Put([]byte(namespace+"\x00p:at-quota"), []byte("record"), nil); err != nil {
+	store := anvilstorage.New(db)
+	storedBeef, storedTx := quotaTestBeef(t, 1)
+	if err := store.InsertOutputs(context.Background(), "tm_alpha", storedTx.TxID(), []uint32{0}, nil, storedBeef, nil); err != nil {
 		t.Fatal(err)
 	}
 	managers := make(map[string]engine.TopicManager)
-	cfg := &Config{Storage: anvilstorage.New(db), LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{}, TopicMaxBytes: 1}
+	cfg := &Config{Storage: store, LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{}, TopicMaxBytes: 1}
 	if err := addConfiguredTopics(cfg, nilLogger(), managers, make(map[string]engine.LookupService)); err != nil {
 		t.Fatal(err)
 	}
-	tx := transaction.NewTransaction()
-	locking := script.Script{script.OpTRUE}
-	tx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: &locking})
-	beef, err := transaction.NewBeefFromTransaction(tx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	beef, tx := quotaTestBeef(t, 2)
 	instructions, err := managers["tm_alpha"].IdentifyAdmissibleOutputs(context.Background(), beef, tx.TxID(), nil)
 	if !errors.Is(err, declaredlookup.ErrQuotaExceeded) || len(instructions.OutputsToAdmit) != 0 {
 		t.Fatalf("instructions=%+v error=%v", instructions, err)
@@ -178,8 +169,14 @@ func TestFingerprintFlipInvalidatesRetainedGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, warnings = boot()
-	if !warnings["tm_alpha"] {
+	if warnings["tm_alpha"] {
 		t.Fatalf("restored A warnings=%v", warnings)
+	}
+	if complete, err := db.Has(declaredlookup.CompletionMarkerKey(namespaceA), nil); err != nil || !complete {
+		t.Fatalf("rebuilt A complete=%v error=%v", complete, err)
+	}
+	if _, err := db.Get([]byte(namespaceA+"\x00p:old"), nil); !errors.Is(err, leveldb.ErrNotFound) {
+		t.Fatalf("obsolete row survived the rebuild: %v", err)
 	}
 }
 
@@ -196,14 +193,16 @@ func TestDirtyEmptyNamespaceStillSuggestsReindex(t *testing.T) {
 	}
 	defer db.Close()
 	namespace := DeclaredNamespace("tm_alpha", loaded[0].Fingerprint)
+	cfg := &Config{Storage: anvilstorage.New(db), LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{}}
+	if err := addConfiguredTopics(cfg, nilLogger(), make(map[string]engine.TopicManager), make(map[string]engine.LookupService)); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Put([]byte(namespace+"\x00d"), []byte{1}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var suggested map[string]bool
-	cfg := &Config{Storage: anvilstorage.New(db), LookupDB: db, DeclaredDir: dir, BuiltinTopics: []string{},
-		OnDeclaredLoad: func(_ []declared.Loaded, _ []declared.Refused, _ map[string]*declaredlookup.LookupService, got map[string]bool) {
-			suggested = got
-		},
+	cfg.OnDeclaredLoad = func(_ []declared.Loaded, _ []declared.Refused, _ map[string]*declaredlookup.LookupService, got map[string]bool) {
+		suggested = got
 	}
 	if err := addConfiguredTopics(cfg, nilLogger(), make(map[string]engine.TopicManager), make(map[string]engine.LookupService)); err != nil {
 		t.Fatal(err)

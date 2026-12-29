@@ -209,7 +209,9 @@ func TestCompleteLookupUnwiredServicesKeepLegacyAnswers(t *testing.T) {
 		}
 	}
 	for _, tc := range legacyLookupQueries[1:] {
-		check(tc.service, tc.query)
+		if tc.service != goldenDeclaredService {
+			check(tc.service, tc.query)
+		}
 	}
 	bind(nil)
 	check(goldenDeclaredService, `{"list":"all"}`)

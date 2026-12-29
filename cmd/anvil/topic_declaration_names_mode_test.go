@@ -103,9 +103,9 @@ func TestDeclarationModeListingsAcrossRestarts(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !slices.ContainsFunc(admin.Active, func(entry operations.Entry) bool {
-				return entry.Manager == "tm_neutral" && entry.ReindexSuggested
+				return entry.Manager == "tm_neutral" && !entry.ReindexSuggested
 			}) {
-				t.Fatal("mode edit with stored outputs must report the new index needs a rebuild")
+				t.Fatal("mode edit with stored outputs must finish the new index rebuild at boot")
 			}
 		}
 	}

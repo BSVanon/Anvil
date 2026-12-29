@@ -3,9 +3,11 @@ package storage
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -47,8 +49,23 @@ func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after 
 			continue
 		}
 		output := record.toEngineOutput()
-		if err := s.hydrate(output, true); err != nil {
+		if record.Topic != topic || record.TxidHex != output.Outpoint.Txid.String() ||
+			!bytes.Equal(iter.Key(), outputKey(topic, &output.Outpoint)) {
+			skipped++
+			valid = iter.Next()
+			continue
+		}
+		blob, err := s.db.Get(beefKey(&output.Outpoint.Txid), nil)
+		if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
 			return nil, nil, skipped, err
+		}
+		if err == nil {
+			// The source counts absent or unreadable subjects without logging
+			// their outpoints or the decoder's error.
+			output.Beef, err = normalizedBeefFromBytes(blob, &output.Outpoint.Txid)
+			if err != nil {
+				s.noteUnreadableBEEF(&output.Outpoint.Txid)
+			}
 		}
 		outputs = append(outputs, output)
 		valid = iter.Next()

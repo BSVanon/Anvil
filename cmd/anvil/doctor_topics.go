@@ -54,7 +54,7 @@ func doctorDeclaredReindexSuggestions(overlayHealth map[string]interface{}) int 
 	if topics, ok := overlayHealth["declared_reindex_suggested"].([]interface{}); ok {
 		for _, topic := range topics {
 			if name, ok := topic.(string); ok {
-				warn("declared topic %s needs reindexing — run: anvil topic reindex %s", name, name)
+				warn("declared topic %s needs reindexing (%s)", name, doctor.CodeDeclaredReindexRequired)
 				issues++
 			}
 		}

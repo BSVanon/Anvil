@@ -9,6 +9,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -87,7 +88,8 @@ func (s *LookupService) PrepareTransitions(txid *chainhash.Hash, attempt IntentT
 	if batch.Len() == 0 {
 		return nil
 	}
-	return s.db.Write(batch, nil)
+	// The output store may commit separately after this returns.
+	return s.db.Write(batch, &opt.WriteOptions{Sync: true})
 }
 
 func pendingRecord(kind byte, txid *chainhash.Hash, attempt IntentToken) []byte {
@@ -276,7 +278,7 @@ func (s *LookupService) PendingIntentCount() (int, error) {
 	return count, iter.Error()
 }
 
-func (s *LookupService) finishReindex() error {
+func (s *LookupService) finishReindex(ctx context.Context, covered bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch := new(leveldb.Batch)
@@ -290,6 +292,13 @@ func (s *LookupService) finishReindex() error {
 		return err
 	}
 	batch.Delete(s.dirtyKey)
-	batch.Put(s.completeKey, []byte{1})
-	return s.db.Write(batch, nil)
+	version := byte(1)
+	if covered {
+		version = completeCoverageVersion
+	}
+	batch.Put(s.completeKey, []byte{version})
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.db.Write(batch, &opt.WriteOptions{Sync: true})
 }

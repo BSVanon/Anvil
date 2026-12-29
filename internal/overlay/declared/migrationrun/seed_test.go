@@ -159,7 +159,7 @@ func TestSeedInterruptedBeforeMarkerRepeatsToIdenticalState(t *testing.T) {
 	}
 }
 
-func TestSeedUnreadableOutputIsSkippedAndIndexCompletes(t *testing.T) {
+func TestSeedUnreadableOutputIsSkippedAndBootReportsIncompleteIndex(t *testing.T) {
 	fixture := newSeedFixture(t)
 	declaration := migrationDeclarations(t)["offer"]
 	tx := transaction.NewTransaction()
@@ -176,7 +176,7 @@ func TestSeedUnreadableOutputIsSkippedAndIndexCompletes(t *testing.T) {
 		t.Fatal(err)
 	}
 	suggested := bootSuggested(t, fixture)
-	if suggested[declaration.Manager] {
+	if !suggested[declaration.Manager] {
 		t.Fatalf("reindex_suggested=%v", suggested)
 	}
 }

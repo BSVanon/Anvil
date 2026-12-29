@@ -156,6 +156,11 @@ func (r *Registry) HasAdmissionBinding(topic string) bool {
 	return r.binding(admissionBinding, topic) != nil
 }
 
+// HasLookupBinding includes reserved bindings whose sidecar is unavailable.
+func (r *Registry) HasLookupBinding(service string) bool {
+	return r.binding(lookupBinding, service) != nil
+}
+
 type admissionSnapshotKey struct{}
 
 // WithAdmissionSnapshot fixes the admission bindings for one engine submit.

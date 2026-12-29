@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	sdklookup "github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -120,6 +121,12 @@ func (b *candidateBudget) fetched(primary []byte) error {
 
 func (s *LookupService) probeCandidates(selectors []resolvedSelector) (map[string][]byte, error) {
 	budget := candidateBudget{seen: make(map[string]struct{}), onFetch: s.testCandidateFetched}
+	return s.combineCandidates(selectors, &budget, s.probeIndex)
+}
+
+func (s *LookupService) combineCandidates(selectors []resolvedSelector, budget *candidateBudget,
+	probe func(resolvedSelector, *candidateBudget) (map[string][]byte, error),
+) (map[string][]byte, error) {
 	var combined map[string][]byte
 	for _, selector := range selectors {
 		if selector.selector.Match != "exact" {
@@ -136,7 +143,7 @@ func (s *LookupService) probeCandidates(selectors []resolvedSelector) (map[strin
 			}
 		} else {
 			var err error
-			set, err = s.probeIndex(selector, &budget)
+			set, err = probe(selector, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -171,20 +178,25 @@ func (s *LookupService) probeIndex(selector resolvedSelector, budget *candidateB
 		if err != nil {
 			return nil, err
 		}
-		if result == nil {
-			result = one
-		} else if selector.multi == "all" {
-			result = intersectPrimarySets(result, one)
-		} else {
-			for id, primary := range one {
-				result[id] = primary
-			}
-		}
+		result = combineIndexProbes(result, one, selector.multi)
 	}
 	if result == nil {
 		result = make(map[string][]byte)
 	}
 	return result, nil
+}
+
+func combineIndexProbes(result, one map[string][]byte, multi string) map[string][]byte {
+	if result == nil {
+		return one
+	}
+	if multi == "all" {
+		return intersectPrimarySets(result, one)
+	}
+	for id, primary := range one {
+		result[id] = primary
+	}
+	return result
 }
 
 func intersectPrimarySets(left, right map[string][]byte) map[string][]byte {
@@ -223,10 +235,19 @@ func (s *LookupService) expired(record storedRecord) bool {
 		return false
 	}
 	value, present := captureValue(record, policy.Capture)
-	if !present {
+	return present && expiredValueAt(value, s.now().UTC().Unix())
+}
+
+func (s *LookupService) expiredAt(record storedRecord, now int64) bool {
+	policy := s.declaration.Lookup.HideExpired
+	if policy == nil {
 		return false
 	}
-	now := s.now().UTC().Unix()
+	value, present := captureValue(record, policy.Capture)
+	return present && expiredValueAt(value, now)
+}
+
+func expiredValueAt(value declared.ConvertedValue, now int64) bool {
 	if value.Int != nil {
 		return *value.Int <= now
 	}

@@ -21,6 +21,10 @@ const (
 	maxQueryBytes  = 16 << 10
 	maxCandidates  = 100_000
 	maxQueryValues = 256
+
+	// Older completion markers could be set by rebuilds that skipped outputs.
+	// Bump this version when capture rules change how stored outputs are indexed.
+	completeCoverageVersion byte = 2
 )
 
 // Extractor returns the captures belonging to the declaration match that
@@ -43,8 +47,10 @@ type Options struct {
 type Code string
 
 const (
-	CodeInvalidQuery  Code = "invalid_query"
-	CodeQueryTooBroad Code = "query_too_broad"
+	CodeInvalidQuery   Code = "invalid_query"
+	CodeQueryTooBroad  Code = "query_too_broad"
+	CodePagingConflict Code = "paging_conflict"
+	PagingConflictText      = "paging members cannot be used with complete lookup"
 )
 
 // Error is a fixed-text query refusal. Its message never contains declaration,

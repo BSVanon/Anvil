@@ -6,6 +6,7 @@ import (
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -29,19 +30,23 @@ func (s *LookupService) Reindex(ctx context.Context, source ReindexIterator) err
 	if source == nil {
 		return errBadEvent
 	}
-	if err := s.db.Delete(s.completeKey, nil); err != nil && !isNotFound(err) {
+	if err := s.db.Delete(s.completeKey, &opt.WriteOptions{Sync: true}); err != nil && !isNotFound(err) {
 		return err
 	}
 	if err := s.clear(ctx); err != nil {
 		return err
 	}
+	covered := true
 	for {
 		item, ok, err := source.Next(ctx)
 		if err != nil {
 			return err
 		}
 		if !ok {
-			return s.finishReindex()
+			if report, ok := source.(interface{ Skipped() int }); ok && report.Skipped() != 0 {
+				covered = false
+			}
+			return s.finishReindex(ctx, covered)
 		}
 		if item.Transaction == nil || int(item.Vout) >= len(item.Transaction.Outputs) {
 			return errBadEvent
@@ -51,6 +56,7 @@ func (s *LookupService) Reindex(ctx context.Context, source ReindexIterator) err
 			return err
 		}
 		if !admitted {
+			covered = false
 			continue
 		}
 		if err := s.storeCaptures(item.Transaction.TxID(), item.Vout, captures, item.AdmissionTime); err != nil {
