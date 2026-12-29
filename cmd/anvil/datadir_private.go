@@ -3,6 +3,8 @@ package main
 import (
 	"log"
 	"os"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // tightenDataDirsAtStart makes the data directory and its immediate child
@@ -12,7 +14,7 @@ import (
 func tightenDataDirsAtStart(dataDir string) {
 	report, err := privateDataDirs(dataDir, os.Geteuid(), true, 0o077)
 	if err != nil {
-		log.Printf("WARNING: could not make the data directory private: %v", err)
+		log.Printf("WARNING: could not make the data directory private: %s", netguard.ErrorClass(err))
 	}
 	if report.RootForeign {
 		log.Printf("WARNING: the data directory is not owned by the node user and other accounts can access it; set the data directory's owner to the node user, then restart")

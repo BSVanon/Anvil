@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/BSVanon/Anvil/internal/txsource"
@@ -32,7 +33,7 @@ func contentOperationalOptions(cfg config.ContentConfig) (cacheTTL, fetchTimeout
 func ensureContentFolder(cfg *config.Config, logger *slog.Logger) {
 	if cfg.Content.TxFolder != "" && cfg.Node.DataDir != "" {
 		if err := txsource.EnsureFolder(cfg.Content.TxFolder, cfg.Node.DataDir); err != nil {
-			logger.Error("content transaction folder setup failed", "error", err)
+			logger.Error("content transaction folder setup failed", "error_class", netguard.ErrorClass(err))
 		}
 	}
 }
@@ -43,8 +44,8 @@ func ensureContentFolder(cfg *config.Config, logger *slog.Logger) {
 // scopeAny skips the scope check entirely). Empty when serve is not
 // narrowing anything ("" or "all"), content_scope is not "any", or there are
 // no sites yet to name. Shared by gatewayHandler (the startup warning) and
-// doctorGatewayChecksWithAPI (the doctor warning), so the two can never say
-// different things.
+// doctorGatewayChecksWithAPI (the detailed warning), so both warn under
+// the same condition.
 func contentScopeAnyWarning(serve, contentScope string, entries []sitesfile.Entry) string {
 	if serve == "" || serve == config.ContentServeAll {
 		return ""

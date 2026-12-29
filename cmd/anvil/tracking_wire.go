@@ -14,6 +14,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/gateway"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	"github.com/BSVanon/Anvil/internal/migrationmarker"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
@@ -104,7 +105,7 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 		CredentialCacheTTL:  cfg.Content.CredentialCacheTTLDuration(),
 	})
 	if err != nil {
-		logger.Error("version tracking not started", "error", err)
+		logger.Error("version tracking not started", "error_class", netguard.ErrorClass(err))
 		return nil, func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -161,7 +162,7 @@ func tipPublisher(srv *api.Server, d trackingDeps, logger *slog.Logger) func(*en
 	return func(env *envelope.Envelope) {
 		if d.envelopes != nil {
 			if err := d.envelopes.Ingest(env); err != nil {
-				logger.Debug("tip envelope not published", "error", err)
+				logger.Debug("tip envelope not published", "error_class", netguard.ErrorClass(err))
 				return
 			}
 		}

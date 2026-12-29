@@ -135,7 +135,7 @@ func fixtureLogMessageIndex(call *ast.CallExpr) int {
 		return -1
 	}
 	switch sel.Sel.Name {
-	case "Debug", "Info", "Warn", "Error", "Printf", "debug", "warn", "warnf":
+	case "Debug", "Info", "Warn", "Error", "Printf", "logf", "debug", "warn", "warnf":
 		return 0
 	case "DebugContext", "InfoContext", "WarnContext", "ErrorContext":
 		return 1

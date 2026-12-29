@@ -68,7 +68,7 @@ func (rt *nodeRuntime) wireHeader() {
 	log.Printf("  data_dir:   %s", cfg.Node.DataDir)
 	log.Printf("  mesh:       %s", cfg.Node.Listen)
 	log.Printf("  api:        %s", cfg.Node.APIListen)
-	log.Printf("  bsv nodes:  %v", cfg.BSV.Nodes)
+	log.Printf("  bsv nodes:  %d configured", len(cfg.BSV.Nodes))
 	log.Printf("  arc:        enabled=%v", cfg.ARC.Enabled)
 	log.Printf("  overlay:    enabled=%v topics=%v gasp_sync=%v",
 		cfg.Overlay.Enabled, cfg.Overlay.Topics, cfg.Overlay.EnableGASPSync)
@@ -99,8 +99,8 @@ func (rt *nodeRuntime) wireHeader() {
 	// validation, so an insecure (plaintext, non-loopback) peer would be a MITM
 	// header-authority risk — reject those loudly and trust only https URLs.
 	validHeaderPeers, rejectedHeaderPeers := config.FilterTrustedHeaderPeers(cfg.BSV.HeaderFallbackPeers)
-	for _, r := range rejectedHeaderPeers {
-		log.Printf("WARNING: ignoring header_fallback_peer %q — must be an https:// URL (or http://localhost for dev)", r)
+	for range rejectedHeaderPeers {
+		log.Printf("WARNING: ignoring header_fallback_peer — must be an https:// URL (or http://localhost for dev)")
 	}
 	if len(validHeaderPeers) > 0 {
 		log.Printf("header self-heal: %d trusted fallback peer(s) available (used when BSV P2P is down or the stored tip is stale)", len(validHeaderPeers))
@@ -109,10 +109,10 @@ func (rt *nodeRuntime) wireHeader() {
 		syncOnce := func() {
 			before := headerStore.Tip()
 			p2pOK := false
-			for _, node := range cfg.BSV.Nodes {
+			for i, node := range cfg.BSV.Nodes {
 				tip, err := syncer.SyncFrom(node)
 				if err != nil {
-					log.Printf("header sync from %s failed: %v", node, err)
+					log.Printf("header sync from BSV peer %d failed: %s", i+1, netguard.ErrorClass(err))
 					continue
 				}
 				p2pOK = true
@@ -134,11 +134,11 @@ func (rt *nodeRuntime) wireHeader() {
 				tipHeight := headerStore.Tip()
 				raw, err := headerStore.HeaderAtHeight(tipHeight)
 				if err != nil {
-					log.Printf("header self-heal: read stored tip %d: %v", tipHeight, err)
+					log.Printf("header self-heal: read stored tip %d: %s", tipHeight, netguard.ErrorClass(err))
 				} else {
 					var tipHeader wire.BlockHeader
 					if err := tipHeader.Deserialize(bytes.NewReader(raw)); err != nil {
-						log.Printf("header self-heal: decode stored tip %d: %v", tipHeight, err)
+						log.Printf("header self-heal: decode stored tip %d: %s", tipHeight, netguard.ErrorClass(err))
 					} else {
 						tipStale = tipIsStale(tipHeader.Timestamp.Unix(), time.Now().Unix(), cfg.BSV.HeaderStaleAfterSecs)
 					}

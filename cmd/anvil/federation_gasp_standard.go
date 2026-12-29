@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -72,7 +73,7 @@ func syncStandardTopic(ctx context.Context, eng *engine.Engine, client util.HTTP
 	if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
 		skip, err := gate.skip(topic, logger)
 		if err != nil {
-			logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
+			logger.Warn("GASP topic quota check failed", "topic", topic, "error_class", netguard.ErrorClass(err))
 			return err, false
 		}
 		if skip {
@@ -84,7 +85,7 @@ func syncStandardTopic(ctx context.Context, eng *engine.Engine, client util.HTTP
 	if cfg.Type == engine.SyncConfigurationSHIP {
 		discovered, err := discoverSHIPSyncPeers(ctx, eng, topic)
 		if err != nil {
-			logger.Warn("GASP peer discovery failed", "topic", topic, "error", err)
+			logger.Warn("GASP peer discovery failed", "topic", topic, "error_class", netguard.ErrorClass(err))
 			return err, false
 		}
 		peers = discovered
@@ -129,20 +130,20 @@ func syncStandardTopic(ctx context.Context, eng *engine.Engine, client util.HTTP
 // ahead of this one) says nothing about the peer and is not recorded.
 func runBackedOffGASPPull(ctx context.Context, backoff *peerhygiene.SyncBackoff, logger *slog.Logger, peer, topic string, pull func() (bool, error)) (skipped bool, err error) {
 	if !backoff.Allow(peer, topic) {
-		logger.Debug("GASP sync skipped; peer is backing off", "peer", peer, "topic", topic)
+		logger.Debug("GASP sync skipped; peer is backing off", "peer", gaspLogPeer(peer), "topic", topic)
 		return true, nil
 	}
 	progressed, err := pull()
 	switch {
 	case progressed || err == nil:
 		if backoff.Clear(peer, topic) {
-			logger.Info("GASP sync with peer recovered; backoff cleared", "peer", peer, "topic", topic)
+			logger.Info("GASP sync with peer recovered; backoff cleared", "peer", gaspLogPeer(peer), "topic", topic)
 		}
 	case ctx.Err() != nil || errors.Is(err, context.Canceled):
 	default:
 		if window, until, tracked := backoff.Fail(peer, topic); tracked {
-			logger.Warn("GASP sync with peer made no progress; backing off", "peer", peer, "topic", topic,
-				"window", window.String(), "until", until.UTC().Format(time.RFC3339), "error", err)
+			logger.Warn("GASP sync with peer made no progress; backing off", "peer", gaspLogPeer(peer), "topic", topic,
+				"window", window.String(), "until", until.UTC().Format(time.RFC3339), "error_class", netguard.ErrorClass(err))
 		} else {
 			logBackoffTableFull(logger)
 		}

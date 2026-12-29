@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -106,7 +107,7 @@ func syncNamedTopic(ctx context.Context, eng *engine.Engine, peers []string, aut
 	if gate := gaspTopicQuotaGateFrom(ctx); gate != nil {
 		skip, err := gate.skip(topic, logger)
 		if err != nil {
-			logger.Warn("GASP topic quota check failed", "topic", topic, "error", err)
+			logger.Warn("GASP topic quota check failed", "topic", topic, "error_class", netguard.ErrorClass(err))
 			return err
 		}
 		if skip {
@@ -180,7 +181,7 @@ func syncNamedPeerProgress(ctx context.Context, eng *engine.Engine, topic, peer 
 		if tracker != nil {
 			tracker.RecordPeerRefusal(peer, code)
 		}
-		logger.Warn("named peer member GASP refused", "peer", peer, "topic", topic, "code", code)
+		logger.Warn("named peer member GASP refused", "peer", gaspLogPeer(peer), "topic", topic, "code", code)
 		return progressed, errors.New(code)
 	}
 	if errors.Is(err, errGASPPageCapacity) || !memberGASPRouteAbsent(ctx, peer, plainClient) {
@@ -263,7 +264,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 			}
 		}
 		if err := eng.Storage.UpdateLastInteraction(ctx, cursorPeer, topic, provider.LastInteraction); err != nil {
-			logger.Error("Failed to update last interaction", "error", err)
+			logger.Error("Failed to update last interaction", "error_class", netguard.ErrorClass(err))
 		}
 		cursor = provider.LastInteraction
 		unavailableSkipping.ResetRemembered()

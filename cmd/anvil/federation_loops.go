@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
@@ -321,7 +322,7 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 		return syncAdvertisementsOnce(ctx, eng, logger, states...)
 	}
 	if err := run(); err != nil {
-		logger.Error("initial SyncAdvertisements failed", "error", err)
+		logger.Error("initial SyncAdvertisements failed", "error_class", netguard.ErrorClass(err))
 	}
 	logger.Info("SyncAdvertisements loop started", "interval_secs", intervalSecs)
 	ticker := time.NewTicker(time.Duration(intervalSecs) * time.Second)
@@ -338,7 +339,7 @@ func runSyncAdvertisements(ctx context.Context, eng *engine.Engine, logger *slog
 			return
 		case <-ticker.C:
 			if err := run(); err != nil {
-				logger.Error("SyncAdvertisements failed", "error", err)
+				logger.Error("SyncAdvertisements failed", "error_class", netguard.ErrorClass(err))
 			}
 		case <-retry:
 			retryAdvertDelivery(ctx, eng, logger)

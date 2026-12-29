@@ -19,6 +19,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
 	anvilmsg "github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
@@ -101,7 +102,7 @@ func buildStartupMessagingPolicy(cfg *config.Config, v3Eng *engine.Engine, overl
 		policy.PrivateHomes.SetOnAdmissionRemoved(gate.UnpinAdmission)
 		gate.OnRevoke("private_homes", func(identity string) {
 			if _, _, err := policy.PrivateHomes.RevokeMember(identity); err != nil && logger != nil {
-				logger.Error("private home startup revocation failed", "error", err)
+				logger.Error("private home startup revocation failed", "error_class", netguard.ErrorClass(err))
 			}
 		})
 	}
@@ -109,7 +110,7 @@ func buildStartupMessagingPolicy(cfg *config.Config, v3Eng *engine.Engine, overl
 	defer cancel()
 	if _, err := anvilapi.ReconcilePrivateHomeAdmissions(ctx, policy.PrivateHomes, gate); err != nil {
 		if logger != nil {
-			logger.Error("private home admission reconciliation failed", "error", err)
+			logger.Error("private home admission reconciliation failed", "error_class", netguard.ErrorClass(err))
 		}
 	}
 	return policy

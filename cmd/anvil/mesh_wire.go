@@ -15,6 +15,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/feeds"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/libsv/go-p2p/wire"
@@ -36,8 +37,7 @@ func (rt *nodeRuntime) wireMesh() {
 	var startFeeds func(func() string)
 	meshWanted := meshRuntimeWanted(cfg)
 	if meshWanted && nodeWallet == nil {
-		log.Printf("mesh disabled: identity.wif required for authenticated peering (seeds=%d listen=%q)",
-			len(cfg.Mesh.Seeds), cfg.Node.Listen)
+		log.Printf("mesh disabled: identity.wif required for authenticated peering (seeds=%d)", len(cfg.Mesh.Seeds))
 	}
 	if meshWanted && nodeWallet != nil {
 		peerClasses := configuredPeerClasses(cfg.Mesh.Classes)
@@ -65,13 +65,13 @@ func (rt *nodeRuntime) wireMesh() {
 		var connLog *anvilgossip.ConnectionLog
 		connLogPath := filepath.Join(cfg.Node.DataDir, "mesh", "connections.jsonl")
 		if cl, err := openMeshConnectionLog(cfg, connLogPath); err != nil {
-			log.Printf("mesh connection log disabled: %v", err)
+			log.Printf("mesh connection log disabled: %s", netguard.ErrorClass(err))
 		} else {
 			connLog = cl
 			if cfg.Mesh.ConnectionLogMaxBytes == 0 {
 				log.Printf("mesh connection log: file off (mesh.connection_log_max_bytes = 0), recent events kept in memory")
 			} else {
-				log.Printf("mesh connection log: %s (cap %d bytes)", connLogPath, cfg.Mesh.ConnectionLogMaxBytes)
+				log.Printf("mesh connection log: file enabled (cap %d bytes)", cfg.Mesh.ConnectionLogMaxBytes)
 			}
 		}
 		gossipMgr = anvilgossip.NewManager(anvilgossip.ManagerConfig{

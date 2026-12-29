@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // openQueues opens the capability box store at <data_dir>/capbox when
@@ -82,7 +83,7 @@ func (rt *nodeRuntime) openFeeds(store *capbox.Store) {
 		defer tick.Stop()
 		for {
 			if _, err := store.TrimFeeds(); err != nil {
-				log.Printf("feed retention sweep: %v", err)
+				log.Printf("feed retention sweep: %s", netguard.ErrorClass(err))
 			}
 			select {
 			case <-stop:

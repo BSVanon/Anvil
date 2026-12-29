@@ -4,6 +4,8 @@ import (
 	"time"
 
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
+
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // wireWalletReconcile starts the wallet reconciler when [wallet] reconcile is
@@ -25,6 +27,6 @@ func (rt *nodeRuntime) wireWalletReconcile(nodeWallet *anvilwallet.NodeWallet, s
 		Interval:      time.Duration(cfg.Wallet.ReconcileIntervalSecs) * time.Second,
 	}, checker)
 	if err != nil {
-		rt.logger.Warn("wallet reconciler not started", "error", err)
+		rt.logger.Warn("wallet reconciler not started", "error_class", netguard.ErrorClass(err))
 	}
 }

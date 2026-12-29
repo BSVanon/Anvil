@@ -124,8 +124,8 @@ func TestStartGatewayTLS_BindFailureLogsAndContinues(t *testing.T) {
 	if !strings.Contains(rec.Message, "gateway TLS listener stopped") {
 		t.Errorf("message = %q, want it to name the TLS listener", rec.Message)
 	}
-	if got := recordAttrs(rec)["addr"]; got != httpsAddr {
-		t.Errorf("addr attr = %q, want %q", got, httpsAddr)
+	if attrs := recordAttrs(rec); attrs["error_class"] != "connect" || attrs["addr"] != "" || attrs["error"] != "" {
+		t.Errorf("listener diagnostic fields = %v, want only the connect error class", attrs)
 	}
 
 	// The sibling listener on the free port must still come up —
@@ -188,8 +188,8 @@ func TestStartGatewayTLS_HTTPBindFailureLogsAndContinues(t *testing.T) {
 	if !strings.Contains(rec.Message, "gateway HTTP listener stopped") {
 		t.Errorf("message = %q, want it to name the HTTP listener", rec.Message)
 	}
-	if got := recordAttrs(rec)["addr"]; got != httpAddr {
-		t.Errorf("addr attr = %q, want %q", got, httpAddr)
+	if attrs := recordAttrs(rec); attrs["error_class"] != "connect" || attrs["addr"] != "" || attrs["error"] != "" {
+		t.Errorf("listener diagnostic fields = %v, want only the connect error class", attrs)
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
@@ -258,12 +258,16 @@ func TestWarnIfAcmeDirUnwritable_Unwritable(t *testing.T) {
 		t.Errorf("message = %q, want it to say this process cannot write to the directory", rec.Message)
 	}
 	attrs := recordAttrs(rec)
-	if attrs["dir"] != dir {
-		t.Errorf("dir attr = %q, want %q", attrs["dir"], dir)
+	if _, ok := attrs["dir"]; ok {
+		t.Errorf("diagnostic carries a raw directory field: %v", attrs)
 	}
 	fix := attrs["fix"]
-	if !strings.Contains(fix, "chown") || !strings.Contains(fix, "chmod 0700") || !strings.Contains(fix, dir) {
-		t.Errorf("fix attr = %q, want it to name chown, chmod 0700, and the directory", fix)
+	if !strings.Contains(fix, "[node].data_dir/acme") || !strings.Contains(fix, "owned by anvil") ||
+		!strings.Contains(fix, "mode 0700") || strings.Contains(fix, dir) {
+		t.Errorf("fix attr = %q, want a configuration-relative path, owner and mode", fix)
+	}
+	if attrs["error_class"] != "other" {
+		t.Errorf("error_class = %q, want other", attrs["error_class"])
 	}
 }
 

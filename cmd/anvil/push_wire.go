@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/push"
 )
 
@@ -25,7 +26,7 @@ func (rt *nodeRuntime) openPush() *push.Hub {
 	if err != nil {
 		// Push is optional: a store that cannot be opened turns it off, it
 		// never takes the node down. The error names no key or endpoint.
-		log.Printf("web push is off: the push store could not be opened: %v", err)
+		log.Printf("web push is off: the push store could not be opened: %s", netguard.ErrorClass(err))
 		return nil
 	}
 	subject := push.SubjectClaim(rt.cfg.Node.Contact, rt.cfg.Node.PublicURL)
@@ -36,7 +37,7 @@ func (rt *nodeRuntime) openPush() *push.Hub {
 	})
 	rt.addCleanup(func() {
 		if err := hub.Close(); err != nil {
-			log.Printf("web push store: %v", err)
+			log.Printf("web push store: %s", netguard.ErrorClass(err))
 		}
 	})
 	return hub

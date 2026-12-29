@@ -154,7 +154,7 @@ sudo journalctl -u anvil -f
 
 You should see:
 
-- `overlay directory opened (topics=[anvil:mainnet])`
+- `overlay directory opened (topics=1)` (the number depends on the configuration)
 - `v3 canonical engine wired (...)` — UHRP, tm_ship, tm_slap, tm_users, tm_identity, tm_kvstore (tm_kvstore/ls_kvstore added in v3.1.0; pre-v3.1.0 builds report 8/8). Swap and listing topics are no longer built in: an app declares them as declarative topics, and they appear in the topic count once declared.
 - `v3 federation wired: N topics syncable via canonical SHIP/SLAP (trackers=4)` — confirms canonical BRC-88 federation is up
 - NO `ANVIL v3 LEGACY DATA DETECTED` banner — if you see this, the migration didn't run or didn't complete

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
@@ -70,7 +71,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 			fatalf("overlay directory: %v", err)
 		}
 		rt.addCleanup(func() { _ = overlayDir.Close() })
-		log.Printf("overlay directory opened (topics=%v)", cfg.Overlay.Topics)
+		log.Printf("overlay directory opened (topics=%d)", len(cfg.Overlay.Topics))
 
 		// v3.0.2: auto-migrate legacy v2 overlay data in-process on first boot from
 		// a v2.x.x install. v2.x.x stored admitted outputs under the `ovl:` LevelDB
@@ -247,7 +248,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 
 		if cfg.Identity.WIF != "" { // local SHIP bootstrap
 			if identityErr != nil {
-				log.Printf("overlay bootstrap: invalid WIF: %v", identityErr)
+				log.Printf("overlay bootstrap: invalid WIF: %s", netguard.ErrorClass(identityErr))
 			} else {
 				domain := cfg.Node.PublicURL
 				if domain == "" {

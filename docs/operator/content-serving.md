@@ -268,8 +268,8 @@ domain. A gateway with `content_scope = "any"` still serves any outpoint on its 
 whatever `serve` says; keep `content_scope = "site"` (the default) for a gateway that should
 serve only its own sites. `content_scope` always wins this precedence: when `serve` is
 narrowed (`"scoped"` or `"off"`) and any site is configured with `content_scope = "any"`,
-the node logs a warning once at startup, naming the site, and `anvil doctor` repeats it; the
-warning is informational only and changes nothing about what is served.
+the node logs a warning once at startup with the site count. Run `anvil doctor` to see
+the affected sites.
 
 On a `"scoped"` gateway, the API host serves its sites' scope too, since the sites' origins
 are allowed origins.

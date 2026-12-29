@@ -157,8 +157,7 @@ func TestWireGateway_EnabledBuildsRouterAndWiresStats(t *testing.T) {
 // wireGateway path rather than the pure function directly (that table test
 // lives in content_wire_test.go; doctorGatewayChecksWithAPI's own test
 // proves the doctor half): with serve narrowed and content_scope = "any",
-// the warning must actually reach the logger exactly once, naming the
-// configured site, when a real node boots this way.
+// the warning must reach the logger exactly once, with a site count.
 func TestGatewayHandler_WarnsOnceWhenContentScopeAnyOverridesServe(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{}
@@ -188,8 +187,8 @@ func TestGatewayHandler_WarnsOnceWhenContentScopeAnyOverridesServe(t *testing.T)
 	if got := strings.Count(out, marker); got != 1 {
 		t.Fatalf("expected exactly one content_scope-overrides-serve warning, got %d:\n%s", got, out)
 	}
-	if !strings.Contains(out, "example.com") {
-		t.Fatalf("expected the warning to name example.com, got:\n%s", out)
+	if !strings.Contains(out, "sites=1") || strings.Contains(out, "example.com") {
+		t.Fatalf("expected the warning to carry the count and omit the configured hostname, got:\n%s", out)
 	}
 	if !strings.Contains(out, "level=WARN") {
 		t.Fatalf("expected the warning to be logged at WARN level, got:\n%s", out)

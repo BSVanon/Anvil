@@ -8,7 +8,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
@@ -19,6 +18,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // startGatewayTLS builds the autocert.Manager and replicated challenge
@@ -57,7 +57,7 @@ func prepareGatewayTLS(ctx context.Context, cfg *config.Config, policy *gateway.
 	if gossipMgr != nil {
 		gossipMgr.SetACMEChallengeHook(func(senderPKHex, key string, value []byte, expires time.Time) {
 			if err := cache.ApplyReceived(senderPKHex, key, value, expires); err != nil {
-				logger.Debug("gateway: refused a replicated ACME challenge entry", "error", err)
+				logger.Debug("gateway: refused a replicated ACME challenge entry", "error_class", netguard.ErrorClass(err))
 			}
 		})
 	}
@@ -85,9 +85,9 @@ func prepareGatewayTLS(ctx context.Context, cfg *config.Config, policy *gateway.
 			register[0](httpsSrv)
 		}
 		go func() {
-			log.Printf("gateway TLS listening on %s", cfg.Gateway.HTTPSListen)
+			log.Printf("gateway TLS listening")
 			if err := httpsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
-				logger.Error("gateway TLS listener stopped", "addr", cfg.Gateway.HTTPSListen, "error", err)
+				logger.Error("gateway TLS listener stopped", "error_class", netguard.ErrorClass(err))
 			}
 		}()
 
@@ -95,9 +95,9 @@ func prepareGatewayTLS(ctx context.Context, cfg *config.Config, policy *gateway.
 			register[0](httpSrv)
 		}
 		go func() {
-			log.Printf("gateway ACME/redirect listening on %s", cfg.Gateway.HTTPListen)
+			log.Printf("gateway ACME/redirect listening")
 			if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				logger.Error("gateway HTTP listener stopped", "addr", cfg.Gateway.HTTPListen, "error", err)
+				logger.Error("gateway HTTP listener stopped", "error_class", netguard.ErrorClass(err))
 			}
 		}()
 		if ipCerts != nil {
@@ -121,7 +121,7 @@ func gatewayIPCertManager(cfg *config.Config, logger *slog.Logger) *gateway.IPCe
 		HTTPClient: gatewayIPACMEHTTPClient,
 	})
 	if err != nil {
-		logger.Error("gateway: could not initialize IP certificates", "error", err)
+		logger.Error("gateway: could not initialize IP certificates", "error_class", netguard.ErrorClass(err))
 	}
 	return manager
 }
@@ -158,7 +158,7 @@ func warnIfAcmeDirUnwritable(dir string, logger *slog.Logger) {
 	}
 	if err := probeWritable(dir); err != nil {
 		logger.Error("gateway: acme directory exists but this process cannot write to it — certificates can never be issued or renewed until this is fixed",
-			"dir", dir, "fix", fmt.Sprintf("chown anvil %s && chmod 0700 %s", dir, dir), "error", err)
+			"fix", "check that [node].data_dir/acme is writable by anvil, owned by anvil and has mode 0700", "error_class", netguard.ErrorClass(err))
 	}
 }
 

@@ -86,7 +86,12 @@ func recordGASPRun(logger *slog.Logger, tracker *gaspstatus.Tracker, stats *gasp
 		if initial {
 			message = "initial StartGASPSync failed"
 		}
-		logger.Error(message, "error", err, "root_precheck_refused", stats.precheckRefused)
+		// Preserve the quiet level the process handler used to derive from the error.
+		level := slog.LevelError
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			level = slog.LevelDebug
+		}
+		logger.Log(context.Background(), level, message, "error_class", netguard.ErrorClass(err), "root_precheck_refused", stats.precheckRefused)
 	case stats.stalled():
 		logger.Warn("GASP sync pulled nothing: every pair that was due failed or is backing off", "failed", stats.failed, "backing_off", stats.backingOff, "root_precheck_refused", stats.precheckRefused)
 	case stats.quotaSkipped > 0:

@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	mempoolpkg "github.com/BSVanon/Anvil/internal/mempool"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/p2p"
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
@@ -42,7 +43,7 @@ func setupMempool(cfg *config.Config, logger *slog.Logger) *mempoolComponents {
 	watchDir := filepath.Join(cfg.Node.DataDir, "watch")
 	watchDB, err := anvilstore.OpenWithRecover(watchDir, nil)
 	if err != nil {
-		log.Printf("watch store failed (non-fatal, in-memory only): %v", err)
+		log.Printf("watch store failed (non-fatal, in-memory only): %s", netguard.ErrorClass(err))
 	}
 	watcher := mempoolpkg.NewWatcher(watchDB, logger)
 
@@ -87,7 +88,7 @@ func setupMempool(cfg *config.Config, logger *slog.Logger) *mempoolComponents {
 	// for the lifetime of the node process.
 	go monitor.StartWithReconnect(ctx, 30*time.Second)
 
-	log.Printf("mempool monitor: connecting to %s, coverage=%d prefixes (auto-reconnect)", cfg.BSV.Nodes[0], len(coverage))
+	log.Printf("mempool monitor: connecting to the first configured BSV peer, coverage=%d prefixes (auto-reconnect)", len(coverage))
 
 	// Periodic eviction
 	ttl := time.Duration(cfg.Mempool.TTLSeconds) * time.Second

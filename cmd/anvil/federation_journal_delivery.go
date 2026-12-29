@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
@@ -145,6 +146,6 @@ func removeLosingAdvertOutputs(ctx context.Context, eng *engine.Engine, c nodepo
 func retryAdvertDelivery(ctx context.Context, eng *engine.Engine, logger *slog.Logger) {
 	defer lockAdvertisementActions(eng.Advertiser)()
 	if err := automaticAdvertActions(eng.Advertiser).retryDelivery(ctx, eng, advertGateFor(eng.Advertiser), logger); err != nil {
-		logger.Warn("publication delivery retry failed", "error", err)
+		logger.Warn("publication delivery retry failed", "error_class", netguard.ErrorClass(err))
 	}
 }

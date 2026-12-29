@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 
 	"github.com/BSVanon/Anvil/internal/bond"
@@ -45,7 +46,7 @@ func (rt *nodeRuntime) wireWallet() {
 					"  Or use: make build\n"+
 					"  Error: %v", err)
 			}
-			log.Printf("wallet init failed (non-fatal): %v", err)
+			log.Printf("wallet init failed (non-fatal): %s", netguard.ErrorClass(err))
 		} else {
 			nodeWallet = nw
 			nodeWallet.SetBondSats(cfg.Wallet.BondSats)
@@ -79,7 +80,7 @@ func (rt *nodeRuntime) wireWallet() {
 		sources.automatic.logger = logger
 		if err := rt.nodePoster.MigrateLegacyDelivery(); err != nil {
 			sources.automatic.blocked = true
-			logger.Warn("publication delivery migration pending", "error", err)
+			logger.Warn("publication delivery migration pending", "error_class", netguard.ErrorClass(err))
 		}
 		if rt.overlayBroadcast != nil {
 			rt.overlayBroadcast.SetJournaled(sources.automatic.journaled)

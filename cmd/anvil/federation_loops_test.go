@@ -93,10 +93,9 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// runLoopUntil runs loop in a goroutine until calls reaches 2 (the run at
-// start and the first tick, a second later), then cancels it and waits for it
-// to return. A panic in a run would end the test binary instead.
-func runLoopUntil(t *testing.T, calls *atomic.Int64, loop func(ctx context.Context)) {
+// runLoopUntil waits for the second run and its failure diagnostic before
+// canceling, so cancellation cannot race the diagnostic being asserted.
+func runLoopUntil(t *testing.T, calls *atomic.Int64, logged *syncBuffer, failure string, loop func(ctx context.Context)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -104,10 +103,10 @@ func runLoopUntil(t *testing.T, calls *atomic.Int64, loop func(ctx context.Conte
 		defer close(done)
 		loop(ctx)
 	}()
-	for deadline := time.Now().Add(10 * time.Second); calls.Load() < 2; time.Sleep(10 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); calls.Load() < 2 || !strings.Contains(logged.String(), failure); time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			cancel()
-			t.Fatalf("the loop made %d runs in 10s, want 2", calls.Load())
+			t.Fatalf("the loop made %d runs in 10s, want two runs and the diagnostic %q", calls.Load(), failure)
 		}
 	}
 	cancel()
@@ -126,7 +125,7 @@ func TestRunSyncAdvertisements_SurvivesAPanickingRun(t *testing.T) {
 	var logged syncBuffer
 	logger := slog.New(slog.NewTextHandler(&logged, nil))
 	eng := &engine.Engine{Advertiser: panickingAdvertiser{calls: &calls}}
-	runLoopUntil(t, &calls, func(ctx context.Context) { runSyncAdvertisements(ctx, eng, logger, 1) })
+	runLoopUntil(t, &calls, &logged, `msg="SyncAdvertisements failed"`, func(ctx context.Context) { runSyncAdvertisements(ctx, eng, logger, 1) })
 	out := logged.String()
 	for _, want := range []string{"site=SyncAdvertisements", "panic_type=string", "initial SyncAdvertisements failed", "msg=\"SyncAdvertisements failed\"", "panickingAdvertiser"} {
 		if !strings.Contains(out, want) {
@@ -149,7 +148,7 @@ func TestRunGASPSync_SurvivesAPanickingRun(t *testing.T) {
 		LookupResolver:    panickingResolver{calls: &calls},
 	}
 	tracker := gaspstatus.New(1)
-	runLoopUntil(t, &calls, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
+	runLoopUntil(t, &calls, &logged, `msg="StartGASPSync failed"`, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
 	out := logged.String()
 	for _, want := range []string{"site=StartGASPSync", "panic_type=string", "initial StartGASPSync failed", "msg=\"StartGASPSync failed\"", "panickingResolver"} {
 		if !strings.Contains(out, want) {
@@ -179,7 +178,7 @@ func TestRunGASPSync_SurvivesBoundWorkerPanic(t *testing.T) {
 	}
 	eng.LookupResolver = panickingResolver{calls: &calls, healthy: &healthy}
 	tracker := gaspstatus.New(1)
-	runLoopUntil(t, &calls, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
+	runLoopUntil(t, &calls, &logged, `site=StartGASPSync panic_type=string`, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
 	if healthy.Load() == 0 || !strings.Contains(logged.String(), "site=StartGASPSync panic_type=string") || strings.Contains(logged.String(), "resolver panicked") {
 		t.Fatalf("healthy discovery calls = %d, log:\n%s", healthy.Load(), logged.String())
 	}

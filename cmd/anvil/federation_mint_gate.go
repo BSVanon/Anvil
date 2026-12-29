@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/enginelog"
 	"github.com/BSVanon/Anvil/internal/wallet"
@@ -216,7 +217,7 @@ func (g *advertMintGate) saveLocked() {
 		state.Mints = nil
 	}
 	if err := saveMintState(g.path, state); err != nil && g.logger != nil {
-		g.logger.Warn("advertisement mint gate state not saved", "error", err)
+		g.logger.Warn("advertisement mint gate state not saved", "error_class", netguard.ErrorClass(err))
 	}
 }
 

@@ -75,7 +75,7 @@ func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv ad
 		})
 	}
 	if err := runSync(); err != nil {
-		logger.Error("initial selected advertisement sync failed", "error", err)
+		logger.Error("initial selected advertisement sync failed", "error_class", netguard.ErrorClass(err))
 	}
 	syncTicker := time.NewTicker(time.Duration(intervalSecs) * time.Second)
 	defer syncTicker.Stop()
@@ -86,7 +86,7 @@ func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv ad
 		entries, err := actions.poster.Entries()
 		pending := len(entries)
 		if err != nil {
-			logger.Error("inspect advert journal", "error", err)
+			logger.Error("inspect advert journal", "error_class", netguard.ErrorClass(err))
 			pending = 0
 		}
 		if pending == 0 {
@@ -116,12 +116,12 @@ func runChosenSyncAdvertisements(ctx context.Context, eng *engine.Engine, adv ad
 			return
 		case <-syncTicker.C:
 			if err := runSync(); err != nil {
-				logger.Error("selected advertisement sync failed", "error", err)
+				logger.Error("selected advertisement sync failed", "error_class", netguard.ErrorClass(err))
 			}
 			armRetry()
 		case <-retryC:
 			if err := runRetry(); err != nil {
-				logger.Error("publication delivery retry failed", "error", err)
+				logger.Error("publication delivery retry failed", "error_class", netguard.ErrorClass(err))
 			}
 			armRetry()
 		}

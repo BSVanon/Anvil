@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/logaddr"
@@ -34,7 +36,94 @@ func TestLogLeakGT8GR2GASP(t *testing.T) {
 			t.Run(mode.String(), func(t *testing.T) { logLeakGASPSHIPPage(t, mode) })
 		}
 	})
+	t.Run("SHIP backoff", func(t *testing.T) {
+		for _, mode := range []logaddr.Mode{logaddr.Off, logaddr.Prefix, logaddr.Full} {
+			t.Run(mode.String(), func(t *testing.T) { logLeakGASPSHIPBackoff(t, mode) })
+		}
+	})
 	t.Run("cursor restart", logLeakGASPCursorRestart)
+}
+
+func logLeakGASPSHIPBackoff(t *testing.T, mode logaddr.Mode) {
+	s := testlog.For("GT-8/SHIP/backoff")
+	source, sourceStore := newMemberSyncEngine(t, false)
+	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
+	wantCursor := topScore(t, sourceStore)
+	const host = "192.0.2.45"
+	path := "/" + s.Upstream + "/" + s.TxID + ".0"
+	endpoint := "https://" + host + path
+	target, store := newStandardSyncTarget(t)
+	target.SyncConfiguration = map[string]engine.SyncConfiguration{
+		memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1},
+	}
+	advert := syncTestAdvert(t, newFederationTestWallet(t), overlay.ProtocolSHIP, endpoint, memberSyncTestTopic)
+	target.LookupResolver = &publicationLookupResolver{answer: &lookup.LookupAnswer{
+		Type: lookup.AnswerTypeOutputList, Outputs: []*lookup.OutputListItem{advert},
+	}}
+	mux := canonicalGASPMux(source)
+	requests := 0
+	client := syncHandlerClient{handler: http.StripPrefix(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Host != host {
+			t.Errorf("dialed host = %q, want %q", r.URL.Host, host)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		requests++
+		if requests == 1 {
+			if r.URL.Path != "/requestSyncResponse" {
+				t.Errorf("first request path = %q, want /requestSyncResponse", r.URL.Path)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))}
+	prev := logaddr.Current()
+	logaddr.SetMode(mode)
+	t.Cleanup(func() { logaddr.SetMode(prev) })
+	capture := testlog.Start(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{scope: config.GASPPeersSHIP})
+		backoff := newGASPSyncBackoff(60, 60)
+		run := func() {
+			require.NoError(t, syncStandardPeersOnce(ctx, target, client, slog.Default(), nil, backoff))
+		}
+		run()
+		require.Equal(t, 1, requests)
+		require.False(t, backoff.Allow(endpoint, memberSyncTestTopic))
+		require.True(t, backoff.Allow(host, memberSyncTestTopic))
+		run()
+		require.Equal(t, 1, requests, "a skipped pull must send no requests")
+		time.Sleep(2 * time.Minute)
+		run()
+		require.Greater(t, requests, 1)
+		require.True(t, held(t, store, spend))
+		require.False(t, backoff.Clear(endpoint, memberSyncTestTopic), "recovery must clear the original key")
+		cursor, err := store.GetLastInteraction(ctx, endpoint, memberSyncTestTopic)
+		require.NoError(t, err)
+		require.Equal(t, wantCursor, cursor)
+	})
+	output := capture.Finish()
+	testlog.Check(t, s.InOutput(output))
+	attrs := " peer=" + host + " topic=" + memberSyncTestTopic
+	for _, row := range []struct{ level, message, field string }{
+		{"WARN", "GASP sync with peer made no progress; backing off", " error_class=other"},
+		{"DEBUG", "GASP sync skipped; peer is backing off", ""},
+		{"INFO", "GASP sync with peer recovered; backoff cleared", ""},
+	} {
+		t.Run(row.level, func(t *testing.T) {
+			want := "level=" + row.level + ` msg="` + row.message + `"` + attrs
+			for _, line := range strings.Split(output.AnvilLog, "\n") {
+				if strings.Contains(line, want) && strings.HasSuffix(line, row.field) {
+					require.NotContains(t, line, " error=")
+					return
+				}
+			}
+			t.Errorf("missing diagnostic %q with suffix %q", want, row.field)
+		})
+	}
 }
 
 func logLeakGASPPage(t *testing.T) {
@@ -191,7 +280,7 @@ func logLeakGASPCursorRestart(t *testing.T) {
 	durable, err := anvilstorage.New(reopened.DB()).GetLastInteraction(t.Context(), peer, topic)
 	require.NoError(t, err)
 	require.EqualValues(t, 11, durable)
-	testlog.Check(t, s.InOutput(capture.Finish()),
-		testlog.Known{Finding: testlog.Finding{Surface: "log", Kind: "upstream"}, Detail: "GASP cursor write error text", Owner: "G2a"},
-	)
+	output := capture.Finish()
+	testlog.Check(t, s.InOutput(output))
+	require.Contains(t, output.AnvilLog, `msg="Failed to update last interaction" topic=`+topic+` peer=peer.example.org error_class=other`)
 }

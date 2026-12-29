@@ -148,9 +148,9 @@ func (h *heartbeatAPIURL) Check(ctx context.Context) {
 		return
 	}
 	if ok {
-		h.logf("heartbeat api_url: self-check passed, publishing %s", h.url)
+		h.logf("heartbeat api_url: self-check passed, publishing configured URL")
 	} else {
-		h.logf("heartbeat api_url: self-check failed for %s, not publishing it", h.url)
+		h.logf("heartbeat api_url: self-check failed, not publishing configured URL")
 	}
 }
 

@@ -220,9 +220,6 @@ func runStartupUpdateCheck(logger *slog.Logger, discovery, url string, client *h
 	latestClean := strings.TrimPrefix(release.TagName, "v")
 	current := anvilversion.Version
 	if !versionNewerOrEqual(current, latestClean) {
-		logger.Warn("update available",
-			"current", current,
-			"latest", release.TagName,
-			"upgrade", "sudo anvil upgrade")
+		logger.Warn("update available", "current", current, "upgrade", "sudo anvil upgrade")
 	}
 }

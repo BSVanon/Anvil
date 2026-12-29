@@ -12,6 +12,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
@@ -102,7 +103,7 @@ func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Ser
 	reloadSiteLimits := func() {
 		limits, err := gateway.ReadSiteLimits(limitsPath)
 		if err != nil {
-			logger.Warn("gateway site limits file invalid, keeping last good limits", "error", err)
+			logger.Warn("gateway site limits file invalid, keeping last good limits", "error_class", netguard.ErrorClass(err))
 		} else {
 			policy.SetSiteLimits(limits)
 		}
@@ -144,11 +145,11 @@ func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Ser
 
 	// content_scope = "any" overrides [content] serve for every site this
 	// sites file names; warn once at startup (doctorGatewayChecksWithAPI
-	// gives the same warning in `anvil doctor`, via the same helper).
+	// gives the detailed warning in `anvil doctor` under the same condition).
 	entries, err := sitesfile.Read(cfg.Gateway.SitesFile)
 	if err == nil {
-		if msg := contentScopeAnyWarning(cfg.Content.Serve, cfg.Gateway.ContentScope, entries); msg != "" {
-			logger.Warn(msg)
+		if contentScopeAnyWarning(cfg.Content.Serve, cfg.Gateway.ContentScope, entries) != "" {
+			logger.Warn(`[content] serve is narrowed, but [gateway] content_scope="any" still serves any outpoint on configured sites`, "sites", len(entries))
 		}
 	}
 

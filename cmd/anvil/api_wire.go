@@ -335,7 +335,7 @@ func (rt *nodeRuntime) wireAPI() {
 		tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
 		rt.registerHTTPServer(tlsSrv)
 		go func() {
-			log.Printf("REST API listening on %s (TLS)", cfg.Node.APIListen)
+			log.Printf("REST API listening (TLS)")
 			if err := tlsSrv.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil && err != http.ErrServerClosed {
 				fatalf("api server: %v", err)
 			}
@@ -344,7 +344,7 @@ func (rt *nodeRuntime) wireAPI() {
 		apiSrv := newAPIServer(cfg.Node.APIListen, handler)
 		rt.registerHTTPServer(apiSrv)
 		go func() {
-			log.Printf("REST API listening on %s (no TLS — use reverse proxy for production)", cfg.Node.APIListen)
+			log.Printf("REST API listening (no TLS — use reverse proxy for production)")
 			if err := apiSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				fatalf("api server: %v", err)
 			}

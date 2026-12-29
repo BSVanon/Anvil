@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/envelope"
 	anvilmsg "github.com/BSVanon/Anvil/internal/messaging"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 )
@@ -56,10 +57,10 @@ func (rt *nodeRuntime) wireStores() {
 	// the operator's declared rule-setters (api.app_payments.topic_rule_signers).
 	// Neither stops boot; a failure is logged and the next start retries.
 	if _, err := envStore.MigrateTopicRulePins(time.Now()); err != nil {
-		log.Printf("topic rule migration: %v", err)
+		log.Printf("topic rule migration: %s", netguard.ErrorClass(err))
 	}
 	if n, err := envStore.ApplyDeclaredTopicRules(cfg.API.AppPayments.TopicRuleSignerMap()); err != nil {
-		log.Printf("topic rule signers: %v", err)
+		log.Printf("topic rule signers: %s", netguard.ErrorClass(err))
 	} else if n > 0 {
 		log.Printf("topic rule signers applied: %d", n)
 	}

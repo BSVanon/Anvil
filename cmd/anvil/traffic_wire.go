@@ -6,6 +6,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
 // wireTraffic opens the persistent traffic counters in the data dir, starts
@@ -14,14 +15,14 @@ import (
 // memory for this boot, as the spend-watch counters do.
 func (rt *nodeRuntime) wireTraffic() api.TrafficConfig {
 	if err := counters.Default.Open(rt.cfg.Node.DataDir); err != nil {
-		log.Printf("traffic counters: %v (counting in memory for this run)", err)
+		log.Printf("traffic counters: %s (counting in memory for this run)", netguard.ErrorClass(err))
 	} else {
 		ctx, cancel := context.WithCancel(context.Background())
 		counters.Default.Start(ctx)
 		rt.addCleanup(func() {
 			cancel()
 			if err := counters.Default.Close(); err != nil {
-				log.Printf("traffic counters: final flush: %v", err)
+				log.Printf("traffic counters: final flush: %s", netguard.ErrorClass(err))
 			}
 		})
 	}

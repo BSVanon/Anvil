@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
@@ -60,10 +61,10 @@ func (rt *nodeRuntime) wireAdminAdvertisements(w wallet.Interface, state func(co
 		attempt, stop := context.WithTimeout(ctx, 2*time.Minute)
 		defer stop()
 		if err := ops.RecoverRevocation(attempt); err != nil && ctx.Err() == nil {
-			rt.logger.Warn("advertisement revocation recovery pending", "error", err)
+			rt.logger.Warn("advertisement revocation recovery pending", "error_class", netguard.ErrorClass(err))
 		}
 		if err := ops.RetryDelivery(attempt, ""); err != nil && ctx.Err() == nil {
-			rt.logger.Warn("advertisement delivery pending", "error", err)
+			rt.logger.Warn("advertisement delivery pending", "error_class", netguard.ErrorClass(err))
 		}
 	}
 	recoverRevocation()
