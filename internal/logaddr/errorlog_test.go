@@ -2,6 +2,8 @@ package logaddr
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
 	"log"
 	"net"
 	"net/http"
@@ -33,9 +35,9 @@ func TestErrorLogRewritesSegments(t *testing.T) {
 		m    Mode
 		want []string
 	}{
-		{Off, []string{"http: TLS handshake error: EOF", "http: panic serving: boom", "http2: server: error reading preface: bad"}},
-		{Prefix, []string{"error from 203.0.113.0/24: EOF", "serving 2001:db8:1234::/48: boom", "from client 203.0.113.0/24: bad"}},
-		{Full, []string{"from 203.0.113.9:51234: EOF", "serving [2001:db8:1234:5678::1]:443: boom", "from client 203.0.113.9:1: bad"}},
+		{Off, []string{"http: TLS handshake error: error_class=handshake", "http: panic serving: value withheld", "http: server error log withheld"}},
+		{Prefix, []string{"error from 203.0.113.0/24: error_class=handshake", "http: panic serving: value withheld", "http: server error log withheld from 203.0.113.0/24"}},
+		{Full, []string{"from 203.0.113.9:51234: error_class=handshake", "http: panic serving: value withheld", "http: server error log withheld from 203.0.113.9:1"}},
 	} {
 		SetMode(mode.m)
 		b.Reset()
@@ -86,5 +88,60 @@ func TestBadTLSHandshakeLogsNoAddressByDefault(t *testing.T) {
 		if tc.wantAddr != "" && !strings.Contains(out, tc.wantAddr) {
 			t.Fatalf("mode %v: %q lacks %q", tc.mode, out, tc.wantAddr)
 		}
+	}
+}
+
+func TestUnsupportedALPNLogsFixedHandshakeClass(t *testing.T) {
+	for _, mode := range []Mode{Off, Prefix, Full} {
+		t.Run(mode.String(), func(t *testing.T) {
+			out := captureHTTPErrorLog(t)
+			SetMode(mode)
+			srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+			srv.Config.ErrorLog = ErrorLog()
+			srv.StartTLS()
+			defer srv.Close()
+			raw, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			client := tls.Client(raw, &tls.Config{
+				InsecureSkipVerify: true, // This test stops at ALPN negotiation.
+				NextProtos:         []string{"fixture-protocol"},
+			})
+			if err := client.HandshakeContext(ctx); err == nil {
+				t.Fatal("server accepted an unsupported ALPN protocol")
+			}
+			want := "http: TLS handshake error"
+			if addr := Format(mode, raw.LocalAddr().String()); addr != "" {
+				want += " from " + addr
+			}
+			want += ": error_class=handshake\n"
+			if got := awaitHTTPErrorLog(t, out); got != want {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestUnknownHTTPErrorLogLineIsWithheld(t *testing.T) {
+	for _, tc := range []struct {
+		mode Mode
+		want string
+	}{
+		{Off, "http: server error log withheld\n"},
+		{Prefix, "http: server error log withheld from 203.0.113.0/24\n"},
+		{Full, "http: server error log withheld from 203.0.113.9:51234\n"},
+	} {
+		t.Run(tc.mode.String(), func(t *testing.T) {
+			out := captureHTTPErrorLog(t)
+			SetMode(tc.mode)
+			ErrorLog().Print("unfamiliar diagnostic from client 203.0.113.9:51234: fixture-token\nfixture-second-line")
+			if got := awaitHTTPErrorLog(t, out); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

@@ -1,0 +1,156 @@
+# Version and package/file:line<TAB>reason the site is listed separately from admitted dependency records.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/internal/storage/database/logger_adapter.go:24	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/internal/storage/database/logger_adapter.go:29	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/internal/storage/database/logger_adapter.go:34	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/logging/resty_adapter.go:28	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/logging/resty_adapter.go:35	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/logging/resty_adapter.go:42	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/logging/test_logger.go:16	Test logger constructor; daemon wiring does not use it.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/logging/utils.go:114	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.192.3 github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage/internal/actions/abort_abandoned.go:73	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v0.3.29 gorm.io/gen/generator.go:725	Source generator; runtime storage does not invoke generation.
+v0.3.29 gorm.io/gen/generator.go:733	Source generator; runtime storage does not invoke generation.
+v0.3.29 gorm.io/gen/internal/parser/parser.go:311	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.3.29 gorm.io/gen/internal/parser/parser.go:338	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.3.4 github.com/bsv-blockchain/go-overlay-discovery-services/pkg/shared/admittance.go:106	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.3.4 github.com/bsv-blockchain/go-overlay-discovery-services/pkg/shared/admittance.go:111	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.3.4 github.com/bsv-blockchain/go-overlay-discovery-services/pkg/shared/admittance.go:115	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.3.4 github.com/bsv-blockchain/go-overlay-discovery-services/pkg/shared/admittance.go:40	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/go/packages/external.go:144	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/go/packages/golist.go:623	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/go/packages/packages.go:1145	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/go/packages/packages.go:1236	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/go/packages/packages.go:1485	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/go/packages/packages.go:1579	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/go/packages/visit.go:66	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/go/packages/visit.go:74	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gcimporter/exportdata.go:350	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gcimporter/iexport.go:577	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gcimporter/iimport.go:389	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:421	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:432	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:439	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:440	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:445	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:453	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:454	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:459	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:469	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:473	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/gocommand/invoke.go:476	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/imports/sortimports.go:257	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/modindex/directories.go:110	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.53.0 golang.org/x/tools/internal/pkgbits/decoder.go:338	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/pkgbits/decoder.go:340	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/pkgbits/decoder.go:342	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/pkgbits/decoder.go:345	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/pkgbits/decoder.go:348	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.53.0 golang.org/x/tools/internal/pkgbits/decoder.go:352	Package analysis and Go tool diagnostics; daemon runtime does not invoke this tooling.
+v0.60.0 golang.org/x/crypto/acme/autocert/listener.go:53	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/http2/frame.go:1790	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/http2/frame.go:1802	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/http2/frame.go:1832	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/http2/frame.go:1839	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/http2/transport_common.go:444	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/http2/write.go:204	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/internal/timeseries/timeseries.go:144	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/internal/timeseries/timeseries.go:284	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/internal/timeseries/timeseries.go:288	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/internal/timeseries/timeseries.go:356	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/internal/timeseries/timeseries.go:361	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/trace/events.go:100	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/trace/histogram.go:323	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/trace/trace.go:284	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v0.64.0 golang.org/x/net/trace/trace.go:780	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v1.10.1 github.com/go-sql-driver/mysql/compress.go:109	MySQL packet debugging is disabled in the pinned driver.
+v1.10.1 github.com/go-sql-driver/mysql/compress.go:117	MySQL packet debugging is disabled in the pinned driver.
+v1.10.1 github.com/go-sql-driver/mysql/compress.go:172	MySQL packet debugging is disabled in the pinned driver.
+v1.10.1 github.com/go-sql-driver/mysql/compress.go:201	MySQL packet debugging is disabled in the pinned driver.
+v1.10.1 github.com/go-sql-driver/mysql/errors.go:40	MySQL driver initialization constructs the stderr logger; daemon wallet storage selects SQLite.
+v1.10.1 github.com/go-sql-driver/mysql/packets.go:144	MySQL packet debugging is disabled in the pinned driver.
+v1.12.1 github.com/stretchr/testify/internal/spew/config.go:163	Printing helper; daemon startup and request paths do not call it.
+v1.12.1 github.com/stretchr/testify/internal/spew/config.go:175	Printing helper; daemon startup and request paths do not call it.
+v1.12.1 github.com/stretchr/testify/internal/spew/config.go:187	Printing helper; daemon startup and request paths do not call it.
+v1.12.1 github.com/stretchr/testify/internal/spew/spew.go:104	Printing helper; daemon startup and request paths do not call it.
+v1.12.1 github.com/stretchr/testify/internal/spew/spew.go:80	Printing helper; daemon startup and request paths do not call it.
+v1.12.1 github.com/stretchr/testify/internal/spew/spew.go:92	Printing helper; daemon startup and request paths do not call it.
+v1.20.5 github.com/klauspost/compress/fse/compress.go:671	Compile-time debug branch disabled in the pinned build.
+v1.20.5 github.com/klauspost/compress/fse/compress.go:673	Compile-time debug branch disabled in the pinned build.
+v1.20.5 github.com/klauspost/compress/zstd/blockenc.go:656	Compile-time debug branch disabled in the pinned build.
+v1.20.5 github.com/klauspost/compress/zstd/blockenc.go:658	Compile-time debug branch disabled in the pinned build.
+v1.20.5 github.com/klauspost/compress/zstd/fse_encoder.go:472	Compile-time debug branch disabled in the pinned build.
+v1.20.5 github.com/klauspost/compress/zstd/fse_encoder.go:474	Compile-time debug branch disabled in the pinned build.
+v1.20.5 github.com/klauspost/compress/zstd/zstd.go:103	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v1.20.5 github.com/klauspost/compress/zstd/zstd.go:109	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1001	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1004	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1017	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1020	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1038	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1050	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1119	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:1151	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:988	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:997	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/gasp-storage.go:443	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:190	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:221	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:225	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:229	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:232	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:234	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:247	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:249	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:264	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:270	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:276	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:288	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:294	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:298	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:304	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:310	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:321	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:325	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:327	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:331	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:346	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:350	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:363	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:365	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:370	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:375	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:387	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:401	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:403	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:419	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:421	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:427	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:515	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp/gasp.go:541	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.2.2 github.com/go-logr/stdr/stdr.go:57	Fallback stderr logger requires a nil writer; the selected OTel initialization supplies an explicit logger.
+v1.31.2 gorm.io/gorm/logger/logger.go:76	GORM initializes a stdout default; the daemon wallet storage supplies its own logging adapter.
+v1.31.2 gorm.io/gorm/migrator/migrator.go:52	Migration SQL printing requires DryRun; daemon migrations do not use it.
+v1.37.0-rc.1 google.golang.org/protobuf/reflect/protoregistry/registry.go:58	Package initialization registry conflict warning; no request or response exists during registration.
+v1.47.0 go.opentelemetry.io/otel/internal/errorhandler/errorhandler.go:41	Telemetry diagnostics use package log and must cross the scrubbed process writer.
+v1.47.0 go.opentelemetry.io/otel/internal/errorhandler/errorhandler.go:84	Telemetry diagnostics use package log and must cross the scrubbed process writer.
+v1.47.0 go.opentelemetry.io/otel/internal/global/internal_logging.go:21	OTel initializes a dedicated stderr logger for internal telemetry errors such as invalid provider registration; its explicit output bypasses package log redirection.
+v1.7.10 github.com/bsv-blockchain/go-sdk/overlay/lookup/resolver.go:133	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.7.10 github.com/bsv-blockchain/go-sdk/overlay/lookup/resolver.go:135	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.7.10 github.com/bsv-blockchain/go-sdk/overlay/lookup/resolver.go:175	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.7.10 github.com/bsv-blockchain/go-sdk/overlay/topic/broadcaster.go:286	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v1.7.10 github.com/bsv-blockchain/go-sdk/primitives/ec/symmetric.go:102	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v1.7.10 github.com/bsv-blockchain/go-sdk/transaction/transaction.go:380	Dependency standard-log call emits through the scrubbed process writer when it uses the process logger.
+v1.8.0 github.com/go-softwarelab/common/pkg/slogx/resty_adapter.go:29	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.8.0 github.com/go-softwarelab/common/pkg/slogx/resty_adapter.go:37	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v1.8.0 github.com/go-softwarelab/common/pkg/slogx/resty_adapter.go:45	Computed message has no literal admission; the process handler requires an exact reviewed message.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:138	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:226	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:391	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:405	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:436	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:440	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v2.9.2 github.com/ipfs/go-log/v2/setup.go:466	Logging environment/setup diagnostic before daemon startup; arguments come from operator environment/configuration.
+v3.0.1 gopkg.in/yaml.v3/scannerc.go:650	Scanner debug printer has no caller in this build.
+v3.0.1 gopkg.in/yaml.v3/scannerc.go:652	Scanner debug printer has no caller in this build.
+v3.0.6 go.yaml.in/yaml/v3/scannerc.go:650	Scanner debug printer has no caller in this build.
+v3.0.6 go.yaml.in/yaml/v3/scannerc.go:652	Scanner debug printer has no caller in this build.

@@ -93,9 +93,9 @@ func TestLogLeakBaselineVisits(t *testing.T) {
 	})
 	// Simulate removing GT-1/group. GT-2 did not run under this filter.
 	baseline := map[string][]testlog.Known{
-		"GT-1/with": logLeakKnown["GT-1/with"],
-		removed:     logLeakKnown[removed],
-		"GT-2":      logLeakKnown["GT-2"],
+		"GT-1/with": {knownLogLeak("path", "inherited request attribute", "fixture")},
+		removed:     {knownLogLeak("path", "grouped inherited request attribute", "fixture")},
+		"GT-2":      {knownLogLeak("query", "dependency topic field", "fixture")},
 	}
 	require.Equal(t, []string{`orphaned baseline "GT-1/group": log path (grouped inherited request attribute)`}, visits.unvisited(baseline))
 	visits.visit(removed)

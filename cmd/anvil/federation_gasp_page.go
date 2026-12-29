@@ -12,6 +12,16 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
+func gaspPageLogging(logger *slog.Logger, topic, endpoint string) (*slog.Logger, string) {
+	logger = logger.With("topic", topic)
+	prefix := "[GASP Sync of " + topic
+	if host := gaspLogPeer(endpoint); host != "" {
+		logger = logger.With("peer", host)
+		prefix += " with " + host
+	}
+	return logger, prefix + "]"
+}
+
 // syncGASPPage pulls one page the way the pinned gasp.Sync does (go-overlay-
 // services v1.3.1, gasp/gasp.go:121-187, unidirectional), except for what one
 // item's failure does. Upstream runs the page in an errgroup, so the first
@@ -29,7 +39,7 @@ import (
 //
 // It advances provider.LastInteraction over the served page exactly as
 // upstream does; the caller decides whether to persist it.
-func syncGASPPage(ctx context.Context, provider *gasp.GASP, concurrency int, logger *slog.Logger, logPrefix string, skips *gaspSkipRecord) error {
+func syncGASPPage(ctx context.Context, provider *gasp.GASP, concurrency int, logger *slog.Logger, skips *gaspSkipRecord) error {
 	sources := pageFailureSources(provider)
 	for _, source := range sources {
 		_ = source.TakePeerFailure()
@@ -65,7 +75,7 @@ func syncGASPPage(ctx context.Context, provider *gasp.GASP, concurrency int, log
 		queued[*outpoints[i]] = struct{}{}
 		queue = append(queue, outpoints[i])
 	}
-	logger.Info(fmt.Sprintf("%s Processing GASP page: %d UTXOs (since: %.0f)", logPrefix, len(queue), request.Since))
+	logger.Info("Processing GASP page", "count", len(queue), "since", request.Since)
 	if skips == nil {
 		skips = &gaspSkipRecord{}
 	}
@@ -89,11 +99,11 @@ func syncGASPPage(ctx context.Context, provider *gasp.GASP, concurrency int, log
 		}
 	}
 	if failed > 0 {
-		attrs := []any{"failed", failed, "page", len(queue), "first_error", sample}
+		attrs := []any{"failed", failed, "page", len(queue), "first_error", gaspPageErrorDetail(sample)}
 		for i, skip := range skips.firstSince(skipMark, 3) {
-			attrs = append(attrs, fmt.Sprintf("skipped_%d", i+1), skip.outpoint.String()+" "+skip.reason)
+			attrs = append(attrs, fmt.Sprintf("skipped_%d", i+1), skip.reason)
 		}
-		logger.Warn(logPrefix+" GASP page items not admitted", attrs...)
+		logger.Warn("GASP page items not admitted", attrs...)
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
@@ -52,7 +53,7 @@ func (nw *NodeWallet) retryWaitingTransactions(ctx context.Context, minimumAge t
 				stack = stack[:walletRetryStackLimit]
 			}
 			nw.logger.ErrorContext(ctx, "wallet retry of waiting transactions panicked",
-				"panic", boundedWalletAnswer(fmt.Sprint(recovered)), "stack", string(stack))
+				"panic_type", fmt.Sprintf("%T", recovered), "stack", logaddr.PanicStack(string(stack)))
 		}
 	}()
 	lines := &quietLineCounter{}

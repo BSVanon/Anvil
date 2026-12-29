@@ -159,11 +159,12 @@ func TestLogPrivacyReport(t *testing.T) {
 		}
 		report := scanModule(pkgs, false)
 		t.Logf("build flags %v", tags)
+		linked := daemonLinkedDirs(t, pkgs)
 		for _, f := range report.unresolved {
 			t.Logf("%s", f)
 		}
 		for _, f := range report.findings {
-			if enforcedLogFinding(root, f) {
+			if enforcedLogFinding(root, f) && sourceLinked(root, f, linked) {
 				t.Errorf("%s", f)
 			} else {
 				t.Logf("%s", f)
@@ -309,4 +310,51 @@ func Handle(r *http.Request) { storage.Log(r.PathValue("item")) }`,
 	if enforced != 3 {
 		t.Errorf("enforced %d findings, want 3", enforced)
 	}
+}
+
+// daemonLinkedDirs returns the module directories the daemon binary links. A
+// finding whose source lives only in test-support code the daemon never links
+// (for example internal/overlay/hostiletest) is reported, not enforced: it
+// cannot reach a production log. The set fails closed: a load without the
+// import graph, or a daemon that seems to link almost nothing, stops the test.
+func daemonLinkedDirs(t *testing.T, pkgs []*packages.Package) map[string]bool {
+	t.Helper()
+	const module = "github.com/BSVanon/Anvil/"
+	byPath := map[string]*packages.Package{}
+	for _, p := range pkgs {
+		if p.ID == p.PkgPath {
+			byPath[p.PkgPath] = p
+		}
+	}
+	daemon := byPath[module+"cmd/anvil"]
+	if daemon == nil {
+		t.Fatal("guard: the daemon package is not loaded, so the linked set is unknown")
+	}
+	dirs := map[string]bool{}
+	var walk func(*packages.Package)
+	walk = func(p *packages.Package) {
+		dir := strings.TrimPrefix(p.PkgPath, module)
+		if dirs[dir] {
+			return
+		}
+		dirs[dir] = true
+		for path := range p.Imports {
+			if dep := byPath[path]; dep != nil && strings.HasPrefix(path, module) {
+				walk(dep)
+			}
+		}
+	}
+	walk(daemon)
+	if len(dirs) < 40 || !dirs["internal/wallet"] || !dirs["internal/api"] || dirs["internal/overlay/hostiletest"] {
+		t.Fatalf("guard: implausible daemon link set (%d directories)", len(dirs))
+	}
+	return dirs
+}
+
+func sourceLinked(root string, f finding, linked map[string]bool) bool {
+	file, err := filepath.Rel(root, f.pos.Filename)
+	if err != nil {
+		return true
+	}
+	return linked[filepath.ToSlash(filepath.Dir(file))]
 }

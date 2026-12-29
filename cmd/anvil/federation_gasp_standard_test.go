@@ -27,6 +27,27 @@ import (
 
 const standardSyncPeer = "http://source.invalid"
 
+func TestGASPPageLoggingUsesDialedHost(t *testing.T) {
+	for _, tc := range []struct{ endpoint, host string }{
+		{"https://user:pass@EXAMPLE.org:9443/private?secret=1#fragment", "example.org:9443"},
+		{"https://[2001:DB8::1]/private", "[2001:db8::1]"},
+		{"https://bad%3Bhost/private", ""},
+		{"private/path", ""},
+	} {
+		var output strings.Builder
+		logger, prefix := gaspPageLogging(slog.New(slog.NewTextHandler(&output, nil)), "tm_test", tc.endpoint)
+		logger.Info("GASP sync completed")
+		wantPrefix, wantAttrs := "[GASP Sync of tm_test", "topic=tm_test"
+		if tc.host != "" {
+			wantPrefix += " with " + tc.host
+			wantAttrs += " peer=" + tc.host
+		}
+		if prefix != wantPrefix+"]" || !strings.HasSuffix(output.String(), wantAttrs+"\n") {
+			t.Errorf("endpoint %q: SDK prefix %q, record %q", tc.endpoint, prefix, output.String())
+		}
+	}
+}
+
 // gaspPeerClient serves GASP requests from a handler and records, for each
 // node request, the graph it belongs to.
 type gaspPeerClient struct {
@@ -337,16 +358,19 @@ func TestStandardGASPPageCompletesPastRefusedItems(t *testing.T) {
 	}
 	// The pinned engine reports the refused dependency itself and returns a
 	// generic "not all inputs could be resolved" for the item.
-	if !strings.Contains(logs.String(), "GASP page items not admitted\" failed=2 page=2") {
+	if !strings.Contains(logs.String(), `msg="GASP page items not admitted" topic=`+memberSyncTestTopic+" peer=source.invalid failed=2 page=2 ") {
 		t.Fatalf("the refusals were not counted on the page:\n%s", logs.String())
 	}
-	// The warning names this page's skipped items by outpoint, and the run
+	// The warning counts and classifies this page's skipped items, and the run
 	// says, once per topic, how many peers it will pull.
-	for _, want := range []string{"skipped_1=", "skipped_2=", first.String() + " ", last.String() + " ",
+	for _, want := range []string{"skipped_1=", "skipped_2=",
 		"msg=\"GASP sync topic\" topic=" + memberSyncTestTopic + " peers=1"} {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("log lacks %q:\n%s", want, logs.String())
 		}
+	}
+	if strings.Contains(logs.String(), first.Txid.String()) || strings.Contains(logs.String(), last.Txid.String()) {
+		t.Fatalf("a skipped output's ID reached the log:\n%s", logs.String())
 	}
 	cursor, err := targetStore.GetLastInteraction(t.Context(), standardSyncPeer, memberSyncTestTopic)
 	if want := topScore(t, sourceStore); err != nil || cursor != want {

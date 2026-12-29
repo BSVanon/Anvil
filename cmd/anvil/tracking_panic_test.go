@@ -93,9 +93,14 @@ func TestTrackSourceRecoversAFetchPanic(t *testing.T) {
 	if strings.Count(out, "fetching a transaction's proof panicked") != 2 {
 		t.Fatalf("want one panic line per call, got:\n%s", out)
 	}
-	for _, want := range []string{"level=ERROR", "txid=" + txid, "nil pointer dereference", "stack=", "runtime/debug.Stack"} {
+	for _, want := range []string{"level=ERROR", "panic_type=runtime.errorString", "stack=", "runtime/debug.Stack"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("panic log lacks %q:\n%s", want, out)
+		}
+	}
+	for _, leak := range []string{txid, "nil pointer dereference"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("panic log carries %q:\n%s", leak, out)
 		}
 	}
 
@@ -107,7 +112,7 @@ func TestTrackSourceRecoversAFetchPanic(t *testing.T) {
 
 // The tracker's loop outlives a panicking proof fetch. Origins due a try
 // are confirmed in sorted order, so the first one's fetch panics before the
-// second is looked at. The panic is logged with its stack through the
+// second is looked at. The panic is logged with its type and stack, never its value or the txid, through the
 // node's default logger (startTracking gives trackSource no logger of its
 // own), the first origin is left to be tried again, the second is
 // confirmed, and the loop then still follows a token broadcast, which
@@ -141,9 +146,14 @@ func TestTrackingLoopSurvivesAFetchPanic(t *testing.T) {
 		t.Fatalf("the origin whose fetch panicked: %v, want it not confirmed yet", err)
 	}
 	out := logs.String()
-	for _, want := range []string{"fetching a transaction's proof panicked", "txid=" + first.TxID().String(), "stack="} {
+	for _, want := range []string{"fetching a transaction's proof panicked", "panic_type=runtime.errorString", "stack="} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("default log lacks %q:\n%s", want, out)
+		}
+	}
+	for _, leak := range []string{first.TxID().String(), "nil pointer dereference"} {
+		if strings.Contains(out, leak) {
+			t.Fatalf("default log carries %q:\n%s", leak, out)
 		}
 	}
 

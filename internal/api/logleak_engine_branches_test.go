@@ -349,8 +349,7 @@ func TestLogLeakEngineSourceOwnership(t *testing.T) {
 	slog.Error("unknown lookup service", "owner", "anvil")
 	testlog.DependencyRecord(slog.Default(), slog.String("owner", "dependency"))
 	dependency, anvil := splitLogLeakEngineOutput(capture.Finish())
-	require.Contains(t, anvil, "owner=anvil")
-	require.NotContains(t, anvil, "owner=dependency")
-	require.Contains(t, dependency.Log, "owner=dependency")
-	require.NotContains(t, dependency.Log, "owner=anvil")
+	// The scrubber removes the dependency's attribute before text formatting.
+	require.Regexp(t, `^time=\S+ level=ERROR msg="unknown lookup service" owner=anvil\n$`, anvil)
+	require.Regexp(t, `^time=\S+ level=ERROR msg="unknown lookup service"\n$`, dependency.Log)
 }

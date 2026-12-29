@@ -27,7 +27,7 @@ func TestLogPrivacySmallPackageSites(t *testing.T) {
 		{logSite{"overlay/storage/migrate.go", "migrate: skipping unparseable legacy key"}, ``, 1},
 		{logSite{"overlay/storage/migrate.go", "migrate: skipping unparseable legacy value: %s"}, `netguard.ErrorClass(err)`, 1},
 		{logSite{"overlay/storage/migrate.go", "migrate: lookup backfill failed: %s"}, `netguard.ErrorClass(err)`, 1},
-		{logSite{"spendwatch/counters.go", "spend watch: a provider's claimed spend did not verify, so it counts as no answer from that provider"}, `"provider", txsource.ProviderLabel(provider), "error_class", errclass.ErrorClass(err)`, 2},
+		{logSite{"spendwatch/counters.go", "spend watch: a provider's claimed spend did not verify, so it counts as no answer from that provider"}, `"provider", txsource.ProviderLabel(provider), "error_class", errclass.ErrorClass(err), "panic", verificationPanicText(err)`, 2},
 		{logSite{"spendwatch/watch.go", "spend poll failed"}, `"error_class", netguard.ErrorClass(err)`, 1},
 		{logSite{"store/leveldb.go", "leveldb corrupted, attempting recovery"}, `"error_class", errclass.ErrorClass(err)`, 1},
 		{logSite{"store/leveldb.go", "leveldb recovery failed"}, `"error_class", errclass.ErrorClass(err)`, 1},

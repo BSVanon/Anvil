@@ -267,7 +267,8 @@ func TestNewAncillaryMerge_SnapshotPanicIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := newAncillaryMerge(&target); err == nil || !strings.Contains(err.Error(), "serialisation panicked") {
+	if merge, err := newAncillaryMerge(&target); merge != nil || err == nil ||
+		!strings.HasSuffix(err.Error(), "serialisation panicked: string") || strings.Contains(err.Error(), "serialiser bug") {
 		t.Fatalf("want the snapshot panic as an error, got %v", err)
 	}
 }

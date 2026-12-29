@@ -13,6 +13,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/txrelay"
@@ -204,14 +205,13 @@ func (s *AnvilServices) runWalletPost(ctx context.Context, txid string, post fun
 			panicType := fmt.Sprintf("%T", recovered)
 			if logquiet.Quiet(ctx) {
 				s.logger.ErrorContext(ctx, "wallet transaction post panicked",
-					"panic_type", panicType, "stack", string(stack))
+					"panic_type", panicType, "stack", logaddr.PanicStack(string(stack)))
 				result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicType)
 				return
 			}
-			panicText := boundedWalletAnswer(fmt.Sprint(recovered))
 			s.logger.ErrorContext(ctx, "wallet transaction post panicked",
-				"panic_type", panicType, "stack", string(stack))
-			result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicText)
+				"panic_type", panicType, "stack", logaddr.PanicStack(string(stack)))
+			result = s.ambiguousResult(ctx, txid, "wallet broadcast panicked: "+panicType)
 		}
 	}()
 	return post()

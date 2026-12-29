@@ -7,22 +7,33 @@ import (
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/testlog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/util"
 	"github.com/stretchr/testify/require"
 )
 
 func TestLogLeakGT8GR2GASP(t *testing.T) {
-	t.Run("page", logLeakGASPPage)
+	t.Run("page", func(t *testing.T) {
+		logLeakGASPPage(t)
+		for _, mode := range []logaddr.Mode{logaddr.Off, logaddr.Prefix, logaddr.Full} {
+			t.Run(mode.String(), func(t *testing.T) { logLeakGASPSHIPPage(t, mode) })
+		}
+	})
 	t.Run("cursor restart", logLeakGASPCursorRestart)
 }
 
@@ -40,10 +51,77 @@ func logLeakGASPPage(t *testing.T) {
 	require.Positive(t, f.remote.asked[removed])
 	require.True(t, f.storage.finalized[f.roots[0]])
 	require.False(t, f.storage.finalized[removed])
-	testlog.Check(t, s.InOutput(capture.Finish()),
-		testlog.Known{Finding: testlog.Finding{Surface: "log", Kind: "dot outpoint"}, Detail: "GASP skipped output", Owner: "G2a"},
-		testlog.Known{Finding: testlog.Finding{Surface: "log", Kind: "upstream"}, Detail: "GASP item error text", Owner: "G2a"},
-	)
+	testlog.Check(t, s.InOutput(capture.Finish()))
+}
+
+func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
+	source, sourceStore := newMemberSyncEngine(t, false)
+	refused := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
+	wantCursor := topScore(t, sourceStore)
+	s := testlog.For("GT-8/page/SHIP")
+	s.TxID = refused.Txid.String()
+	const host = "192.0.2.45"
+	path := "/" + s.Upstream + "/" + refused.String()
+	endpoint := "https://" + host + path
+	target, targetStore := newStandardSyncTarget(t)
+	target.RegisterTopicManager(memberSyncTestTopic, refusingManager{})
+	target.SyncConfiguration = map[string]engine.SyncConfiguration{
+		memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1},
+	}
+	advert := syncTestAdvert(t, newFederationTestWallet(t), overlay.ProtocolSHIP, endpoint, memberSyncTestTopic)
+	target.LookupResolver = &publicationLookupResolver{answer: &lookup.LookupAnswer{
+		Type: lookup.AnswerTypeOutputList, Outputs: []*lookup.OutputListItem{advert},
+	}}
+	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{scope: config.GASPPeersSHIP})
+	mux := canonicalGASPMux(source)
+	var pages, nodes int
+	client := syncHandlerClient{handler: http.StripPrefix(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Host != host {
+			t.Errorf("dialed host = %q, want %q", r.URL.Host, host)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch r.URL.Path {
+		case "/requestSyncResponse":
+			pages++
+			if pages == 2 {
+				// End the run after a single page containing the refused item.
+				_ = json.NewEncoder(w).Encode(gasp.InitialResponse{UTXOList: []*gasp.Output{}})
+				return
+			}
+		case "/requestForeignGASPNode":
+			nodes++
+		}
+		mux.ServeHTTP(w, r)
+	}))}
+	prev := logaddr.Current()
+	logaddr.SetMode(mode)
+	t.Cleanup(func() { logaddr.SetMode(prev) })
+	capture := testlog.Start(t)
+	require.NoError(t, syncStandardPeersOnce(ctx, target, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)))
+	output := capture.Finish()
+	require.Equal(t, 2, pages)
+	require.Positive(t, nodes)
+	require.False(t, held(t, targetStore, refused))
+	cursor, err := targetStore.GetLastInteraction(ctx, endpoint, memberSyncTestTopic)
+	require.NoError(t, err)
+	require.Equal(t, wantCursor, cursor)
+	testlog.Check(t, s.InOutput(output))
+	require.NotEmpty(t, output.ExternalLog, "expected dependency records from the GASP pull")
+	require.NotContains(t, output.ExternalLog, path)
+	attrs := "topic=" + memberSyncTestTopic + " peer=" + host
+	require.Contains(t, output.AnvilLog, `msg="Processing GASP page" `+attrs+` count=1 since=0`)
+	require.Contains(t, output.AnvilLog, `msg="GASP sync completed" `+attrs)
+	require.Equal(t, 1, strings.Count(output.AnvilLog, "GASP page items not admitted"))
+	for _, line := range strings.Split(output.AnvilLog, "\n") {
+		if strings.Contains(line, "GASP page items not admitted") {
+			require.Contains(t, line, `msg="GASP page items not admitted"`)
+			for _, want := range []string{"level=WARN", "topic=" + memberSyncTestTopic,
+				"peer=" + host, "failed=1", "page=1", "first_error=other", "skipped_1=other"} {
+				require.Contains(t, strings.Fields(line), want)
+			}
+		}
+	}
 }
 
 type logLeakCursorStorage struct {

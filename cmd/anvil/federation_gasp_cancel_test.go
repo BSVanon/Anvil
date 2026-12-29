@@ -100,7 +100,7 @@ func TestGASPByteLimitOverHTTPSkipsTheItemWithoutAPeerFailure(t *testing.T) {
 				provider := gasp.NewGASP(gasp.Params{Storage: f.storage, Remote: chain, Unidirectional: true, Concurrency: 1, Topic: "tm_test"})
 				ctx := withGASPGraphLimits(t.Context(), gaspGraphLimits{nodes: 4096, bytes: gaspNodeSize(f.remote.nodes[big]) + 1})
 				skips := &gaspSkipRecord{}
-				err := syncGASPPage(ctx, provider, 1, slog.Default(), "[test]", skips)
+				err := syncGASPPage(ctx, provider, 1, slog.Default(), skips)
 				provider.Close()
 				label := map[bool]string{false: "standard", true: "member"}[member]
 				if err != nil {
@@ -141,7 +141,7 @@ func TestGASPOuterCancellationStillFailsThePageOverHTTP(t *testing.T) {
 	defer provider.Close()
 	ctx = withGASPGraphLimits(ctx, gaspGraphLimits{nodes: 4096, bytes: 1 << 30})
 	start := time.Now()
-	err := syncGASPPage(ctx, provider, 1, slog.Default(), "[test]", &gaspSkipRecord{})
+	err := syncGASPPage(ctx, provider, 1, slog.Default(), &gaspSkipRecord{})
 	if err == nil {
 		t.Fatal("the page completed although the run was cancelled")
 	}

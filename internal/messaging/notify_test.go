@@ -1,7 +1,10 @@
 package messaging
 
 import (
+	"bytes"
 	"fmt"
+	"log"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -91,12 +94,17 @@ func TestNotificationCallbackCanWriteToSameStore(t *testing.T) {
 }
 
 func TestNotificationDispatcherRecoversFromCallbackPanic(t *testing.T) {
+	const marker = "notification-panic-marker"
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
 	s := testStore(t, Options{})
 	sender, recipient, origin := testIdentity(t), testIdentity(t), testIdentity(t)
 	delivered := make(chan string, 1)
 	s.SetOnStoredMessage(func(msg *StoredMessage) {
 		if msg.Body == "panic" {
-			panic("test callback panic")
+			panic(marker)
 		}
 		delivered <- msg.Body
 	})
@@ -109,6 +117,12 @@ func TestNotificationDispatcherRecoversFromCallbackPanic(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("callback panic stopped the dispatcher")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := logs.String(); strings.Contains(got, marker) || !strings.Contains(got, "callback panic: string") {
+		t.Fatalf("expected type-only callback panic log, got:\n%s", got)
 	}
 }
 

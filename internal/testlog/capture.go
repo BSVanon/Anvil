@@ -77,6 +77,7 @@ type Output struct {
 
 type Capture struct {
 	chain      sourceWriter
+	serial     sync.Mutex
 	out, err   *pipe
 	stop       func()
 	finishOnce sync.Once
@@ -103,7 +104,7 @@ func Start(t *testing.T) *Capture {
 	oldWriter, oldFlags, oldPrefix := log.Writer(), log.Flags(), log.Prefix()
 	stdoutBefore, stderrBefore := os.Stdout, os.Stderr
 	logger, _ := logsetup.New(&c.chain, slog.LevelDebug, 1_000_000)
-	logger = slog.New(sourceHandler{Handler: logger.Handler(), serial: new(sync.Mutex), writer: &c.chain})
+	logger = slog.New(sourceHandler{Handler: logger.Handler(), serial: &c.serial, writer: &c.chain})
 	slog.SetDefault(logger)
 	log.SetOutput(goodneighbour.NewStandardLogWriter(logger))
 	log.SetFlags(0)
@@ -123,6 +124,12 @@ func Start(t *testing.T) *Capture {
 
 // ErrorLog gives a loopback server the same ErrorLog as the daemon.
 func (c *Capture) ErrorLog() *log.Logger { return logaddr.ErrorLog() }
+
+// PlantUnscrubbedDependencyRecord gives detectors a positive control in ExternalLog.
+func (c *Capture) PlantUnscrubbedDependencyRecord(attrs ...slog.Attr) {
+	raw := slog.NewTextHandler(&c.chain, nil)
+	DependencyRecord(slog.New(sourceHandler{Handler: raw, serial: &c.serial, writer: &c.chain}), attrs...)
+}
 
 func (c *Capture) Finish() Output {
 	c.finishOnce.Do(c.stop)

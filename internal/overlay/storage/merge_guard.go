@@ -111,18 +111,20 @@ func (m *ancillaryMerge) rebuild() (*transaction.Beef, error) {
 func guardedMergeBeef(target, other *transaction.Beef) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("BEEF merge panicked: %v", r)
+			err = fmt.Errorf("BEEF merge panicked: %T", r)
 		}
 	}()
-	return target.MergeBeef(other)
+	return mergeBeef(target, other)
 }
+
+var mergeBeef = (*transaction.Beef).MergeBeef
 
 // snapshotBEEF serialises beef the way the store does (storableBeefBytes),
 // turning a panic into an error, so that safeNewBeefFromBytes can rebuild it.
 func snapshotBEEF(beef *transaction.Beef) (b []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			b, err = nil, fmt.Errorf("BEEF serialisation panicked: %v", r)
+			b, err = nil, fmt.Errorf("BEEF serialisation panicked: %T", r)
 		}
 	}()
 	return snapshotBytes(beef)

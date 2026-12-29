@@ -239,6 +239,11 @@ func (w *Watcher) ask(ctx context.Context, i int, outpoint, txid string, vout ui
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return reply{}, ctxErr
 		}
+		var panicFailure verificationPanic
+		if errors.As(err, &panicFailure) {
+			w.noteUnverifiable(ctx, name, err)
+			return reply{claimedSpend: true, err: fmt.Errorf("%s's claimed spend did not verify: %w", name, err)}, nil
+		}
 		w.noteUnverifiable(ctx, name, err)
 		return reply{claimedSpend: true, err: fmt.Errorf("%s's claimed spend %s did not verify: %w", name, spender, err)}, nil
 	}
@@ -273,7 +278,7 @@ func (w *Watcher) verify(ctx context.Context, outpoint, spender string) (int, er
 	go func() {
 		defer func() {
 			if p := recover(); p != nil {
-				done <- result{vin: -1, err: fmt.Errorf("spend verifier panicked: %v", p)}
+				done <- result{vin: -1, err: verificationPanic(fmt.Sprintf("spend verifier panicked: %T", p))}
 			}
 		}()
 		vin, err := w.verifier(ctx, outpoint, spender)

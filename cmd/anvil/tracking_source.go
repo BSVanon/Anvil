@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
@@ -184,7 +185,7 @@ func (s *trackSource) txStatus(ctx context.Context, txid string) (*spv.TxStatusR
 // For a log-quiet ctx (internal/logquiet: a wallet reconcile check) the
 // fetcher's quiet fetch is used when it has one: the same fetch, with no
 // deadline taken from ctx, whose success line is not logged at info. The
-// panic line then names no txid.
+// panic report names no txid.
 func (s *trackSource) fetchBEEF(ctx context.Context, txid string) (beef []byte, err error) {
 	quiet := logquiet.Quiet(ctx)
 	defer func() {
@@ -196,13 +197,13 @@ func (s *trackSource) fetchBEEF(ctx context.Context, txid string) (beef []byte, 
 			if quiet {
 				// The panic value can carry a txid: only its type is named.
 				logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
-					"panic_type", fmt.Sprintf("%T", p), "stack", string(debug.Stack()))
+					"panic_type", fmt.Sprintf("%T", p), "stack", logaddr.PanicStack(string(debug.Stack())))
 				beef, err = nil, fmt.Errorf("fetch BEEF panicked: %T", p)
 				return
 			}
 			logger.Error("fetching a transaction's proof panicked; treating it as not yet proven",
-				"txid", txid, "panic", p, "stack", string(debug.Stack()))
-			beef, err = nil, fmt.Errorf("fetch BEEF panicked: %v", p)
+				"panic_type", fmt.Sprintf("%T", p), "stack", logaddr.PanicStack(string(debug.Stack())))
+			beef, err = nil, fmt.Errorf("fetch BEEF panicked: %T", p)
 		}
 	}()
 	if quiet {

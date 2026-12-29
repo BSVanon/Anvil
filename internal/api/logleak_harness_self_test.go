@@ -101,10 +101,28 @@ func TestLogLeakTypedBEEFResponse(t *testing.T) {
 func TestLogLeakEngineChildOutpointSurfaces(t *testing.T) {
 	s := testlog.For("primary outpoint")
 	child := testlog.For("child outpoint")
+	outpoint := child.TxID + "_0"
+	t.Run("Anvil log", func(t *testing.T) {
+		capture := testlog.Start(t)
+		slog.Error("unknown lookup service", "outpoint", outpoint)
+		require.Equal(t, []testlog.Finding{{Surface: "log", Kind: "underscore outpoint"}},
+			child.Find("log", capture.Finish().Log))
+	})
+	t.Run("external log positive control", func(t *testing.T) {
+		capture := testlog.Start(t)
+		capture.PlantUnscrubbedDependencyRecord(slog.String("outpoint", outpoint))
+		w := httptest.NewRecorder()
+		w.Header().Set("Content-Type", "application/json")
+		_, err := fmt.Fprint(w, `{}`)
+		require.NoError(t, err)
+		require.Equal(t, []testlog.Finding{{Surface: "log", Kind: "child underscore outpoint"}},
+			logLeakEngineFindings(t, s, capture, w, child.TxID+".0"))
+	})
+
 	capture := testlog.Start(t)
 	upper := strings.ToUpper(child.TxID)
 	slog.Error("lookup failure", "outpoint", upper+":0")
-	testlog.DependencyRecord(slog.Default(), slog.String("outpoint", child.TxID+"_0"))
+	testlog.DependencyRecord(slog.Default(), slog.String("outpoint", outpoint))
 	_, err := fmt.Fprint(os.Stdout, child.TxID+".0")
 	require.NoError(t, err)
 	_, err = fmt.Fprint(os.Stderr, child.TxID+":0")
@@ -113,8 +131,9 @@ func TestLogLeakEngineChildOutpointSurfaces(t *testing.T) {
 	w.Header().Set("X-Outpoint", upper+"_0")
 	_, err = fmt.Fprintf(w, `{"outpoint":%q}`, upper+".0")
 	require.NoError(t, err)
+	// Exact matching requires the dependency outpoint to be scrubbed and
+	// the other planted values to be detected on their original surfaces.
 	require.ElementsMatch(t, []testlog.Finding{
-		{Surface: "log", Kind: "child underscore outpoint"},
 		{Surface: "log (Anvil reply)", Kind: "child colon outpoint"},
 		{Surface: "stdout", Kind: "child dot outpoint"},
 		{Surface: "stderr", Kind: "child colon outpoint"},

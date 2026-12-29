@@ -141,6 +141,11 @@ type verificationTransactionResult struct {
 	err error
 }
 
+// verificationPanic marks a recovered panic so callers can omit spend identifiers.
+type verificationPanic string
+
+func (p verificationPanic) Error() string { return string(p) }
+
 func fetchVerificationTransaction(ctx context.Context, source TransactionSource, txid string) (*transaction.Transaction, error) {
 	work, ok := spendVerificationWork.tryStart()
 	if !ok {
@@ -151,7 +156,7 @@ func fetchVerificationTransaction(ctx context.Context, source TransactionSource,
 		result := verificationTransactionResult{}
 		defer func() {
 			if p := recover(); p != nil {
-				result.err = fmt.Errorf("transaction source panicked: %v", p)
+				result.err = verificationPanic(fmt.Sprintf("transaction source panicked: %T", p))
 			}
 			work.complete()
 			done <- result
@@ -191,7 +196,7 @@ func fetchVerificationTransactionWithHeight(ctx context.Context, source Transact
 		result := verificationTransactionHeightResult{}
 		defer func() {
 			if p := recover(); p != nil {
-				result.err = fmt.Errorf("transaction source panicked: %v", p)
+				result.err = verificationPanic(fmt.Sprintf("transaction source panicked: %T", p))
 			}
 			work.complete()
 			done <- result
@@ -220,7 +225,7 @@ func fetchVerificationHeight(ctx context.Context, source TransactionHeightSource
 		result := verificationHeightResult{}
 		defer func() {
 			if p := recover(); p != nil {
-				result.err = fmt.Errorf("transaction height source panicked: %v", p)
+				result.err = verificationPanic(fmt.Sprintf("transaction height source panicked: %T", p))
 			}
 			work.complete()
 			done <- result

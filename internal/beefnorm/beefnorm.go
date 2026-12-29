@@ -161,14 +161,14 @@ func parse(b []byte, requested *chainhash.Hash) (n *BEEF, err error) {
 		// Extract and ComputeRoot run on attacker-chosen paths; a panic in
 		// them refuses this BEEF instead of failing the request goroutine.
 		if r := recover(); r != nil {
-			n, err = nil, fmt.Errorf("%w: normalizing its proofs panicked: %v", ErrRefused, r)
+			n, err = nil, fmt.Errorf("%w: normalizing its proofs panicked: %T", ErrRefused, r)
 		}
 	}()
 	kept, named, err := selectGraph(raw, *subject)
 	if err != nil {
 		return nil, err
 	}
-	bumps, changed, err := canonicalize(raw, kept, named)
+	bumps, changed, err := canonicalizeProofs(raw, kept, named)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +184,8 @@ func parse(b []byte, requested *chainhash.Hash) (n *BEEF, err error) {
 		raw:     b,
 	}, nil
 }
+
+var canonicalizeProofs = canonicalize
 
 // split separates an Atomic BEEF's header from the BEEF it wraps. subject is
 // nil for a V1 or V2 BEEF. An Atomic BEEF wrapping another is refused, as

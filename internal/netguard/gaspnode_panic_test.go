@@ -15,7 +15,8 @@ import (
 // fixed by running the parse under netguard.Contain. With
 // parseGASPTransaction swapped for a stub that panics, the call is refused
 // (a non-empty reason, fail closed) instead of ending the process, and
-// Contain's own logging names the site and the panic value for attribution.
+// Contain's own logging names the site and the panic type for attribution,
+// never the panic value.
 func TestGaspNodeMalformed_RecoversAPanic(t *testing.T) {
 	prior := parseGASPTransaction
 	t.Cleanup(func() { parseGASPTransaction = prior })
@@ -34,11 +35,14 @@ func TestGaspNodeMalformed_RecoversAPanic(t *testing.T) {
 	if reason == "" {
 		t.Fatal("want a refusal reason when the transaction parse panics, got none (fail open on panic)")
 	}
-	if !strings.Contains(reason, "gasp parse bug") {
-		t.Errorf("reason %q does not name the panic", reason)
+	if !strings.Contains(reason, "recovered a panic") || strings.Contains(reason, "gasp parse bug") {
+		t.Errorf("reason %q must name the recovered panic without its value", reason)
 	}
-	if !strings.Contains(logged.String(), "netguard.gaspNodeMalformed") || !strings.Contains(logged.String(), "gasp parse bug") {
+	if !strings.Contains(logged.String(), "netguard.gaspNodeMalformed") || !strings.Contains(logged.String(), "panic_type=string") {
 		t.Errorf("the panic was not logged with its site for attribution:\n%s", logged.String())
+	}
+	if strings.Contains(logged.String(), "gasp parse bug") {
+		t.Errorf("the log carries the panic value:\n%s", logged.String())
 	}
 }
 

@@ -362,7 +362,11 @@ func TestBoundedFacilitator_DecodePanicBecomesError(t *testing.T) {
 	newBeefFromBytes = func([]byte) (*transaction.Beef, error) { panic("decoder bug") }
 	t.Cleanup(func() { newBeefFromBytes = orig })
 
-	expectLookupError(t, []byte{0x00, 0x01, 0x00, 0xBE, 0xEF}, "lookup: decoding answer panicked: decoder bug")
+	p := newStubPeer(t, http.StatusOK, octetStream, []byte{0x00, 0x01, 0x00, 0xBE, 0xEF}, false)
+	answer, err := lookupVia(t, &BoundedFacilitator{}, p.url)
+	if answer != nil || err == nil || err.Error() != "lookup: decoding answer panicked: string" {
+		t.Fatalf("lookup returned answer %+v, error %v", answer, err)
+	}
 }
 
 // TestResolver_HostileAnswerIsAnErrorNotACrash: NewResolver sends per-host

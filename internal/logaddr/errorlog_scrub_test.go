@@ -37,7 +37,7 @@ func TestErrorLogScrubsEmbeddedAddressesUnderOff(t *testing.T) {
 	}
 	b.Reset()
 	l.Print(lines[0])
-	if got := b.String(); !strings.Contains(got, "TLS handshake error: read tcp <addr>-><addr>: read: connection reset by peer") {
+	if got := b.String(); got != "http: TLS handshake error: error_class=handshake\n" {
 		t.Errorf("unexpected shape: %q", got)
 	}
 	b.Reset()
@@ -48,47 +48,42 @@ func TestErrorLogScrubsEmbeddedAddressesUnderOff(t *testing.T) {
 	SetMode(Prefix)
 	b.Reset()
 	l.Print(lines[0])
-	if got := b.String(); strings.Contains(got, "203.0.113.9") || strings.Contains(got, "10.0.0.1") || !strings.Contains(got, "203.0.113.0/24") {
+	if got := b.String(); got != "http: TLS handshake error from 203.0.113.0/24: error_class=handshake\n" {
 		t.Errorf("prefix output %q", got)
 	}
 	SetMode(Full)
 	b.Reset()
 	l.Print(lines[0])
-	if got := b.String(); !strings.Contains(got, "10.0.0.1:443->203.0.113.9:51234") {
-		t.Errorf("full changed the text: %q", got)
+	if got := b.String(); got != "http: TLS handshake error from 203.0.113.9:51234: error_class=handshake\n" {
+		t.Errorf("full output %q", got)
 	}
 }
 
 // A client that resets mid-handshake makes net/http log a "read tcp A->B"
 // error that embeds both socket addresses.
 func TestResetMidHandshakeLogsNoAddress(t *testing.T) {
-	b := captureStdLog(t)
+	b := captureHTTPErrorLog(t)
 	SetMode(Off)
 	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
 	srv.Config.ErrorLog = ErrorLog()
 	srv.StartTLS()
 	defer srv.Close()
-	c, err := net.Dial("tcp", srv.Listener.Addr().String())
+	c, err := net.DialTimeout("tcp", srv.Listener.Addr().String(), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer c.Close()
 	// A record header promising a ClientHello that never arrives, then RST.
-	_, _ = c.Write([]byte{0x16, 0x03, 0x01, 0x02, 0x00, 0x01})
-	_ = c.(*net.TCPConn).SetLinger(0)
-	_ = c.Close()
-	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(b.String(), "TLS handshake error") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	if _, err := c.Write([]byte{0x16, 0x03, 0x01, 0x02, 0x00, 0x01}); err != nil {
+		t.Fatal(err)
 	}
-	out := b.String()
-	if !strings.Contains(out, "TLS handshake error") {
-		t.Fatalf("no handshake error logged: %q", out)
+	if err := c.(*net.TCPConn).SetLinger(0); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("logged: %s", strings.TrimSpace(out))
-	if strings.Contains(out, "127.0.0.1") {
-		t.Fatalf("socket address leaked: %q", out)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(out, "read tcp <addr>-><addr>") {
-		t.Fatalf("expected a scrubbed read tcp error from the reset, got %q", out)
+	if got := awaitHTTPErrorLog(t, b); got != "http: TLS handshake error: error_class=handshake\n" {
+		t.Fatalf("unexpected reset diagnostic: %q", got)
 	}
 }

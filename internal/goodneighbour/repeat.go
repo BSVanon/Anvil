@@ -2,12 +2,16 @@ package goodneighbour
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const maxTemplates = 256
@@ -27,8 +31,8 @@ type RepeatedLine struct {
 }
 
 type repeatKey struct {
-	level    slog.Level
-	template string
+	level  slog.Level
+	digest [sha256.Size]byte
 }
 
 type repeatBucket struct {
@@ -39,7 +43,8 @@ type repeatBucket struct {
 }
 
 type repeatEntry struct {
-	minutes [60]repeatBucket
+	minutes         [60]repeatBucket
+	displayTemplate string
 }
 
 // RepeatHandler suppresses excess records sharing the same level and
@@ -50,6 +55,7 @@ type RepeatHandler struct {
 	now         func() time.Time
 	state       *repeatState
 	recordLevel func(slog.Record) slog.Level
+	template    func(slog.Record) string
 }
 
 type repeatState struct {
@@ -84,29 +90,45 @@ func (h *RepeatHandler) WithRecordLevel(level func(slog.Record) slog.Level) *Rep
 	return clone
 }
 
+// WithRecordTemplate sets an optional replacement for the template in Top.
+// Counting and suppression still use the original normalized template.
+func (h *RepeatHandler) WithRecordTemplate(template func(slog.Record) string) *RepeatHandler {
+	clone := h.clone(h.next)
+	clone.template = template
+	return clone
+}
+
 func (h *RepeatHandler) Handle(ctx context.Context, r slog.Record) error {
 	if h.recordLevel != nil {
 		r.Level = h.recordLevel(r)
 	}
 	now := h.now().UTC()
-	key := repeatKey{level: r.Level, template: normalizeTemplate(r.Message)}
+	normalized := normalizeTemplate(r.Message)
+	digest, panicReport := repeatDigest(r, normalized)
+	key := repeatKey{level: repeatLevel(r.Level), digest: digest}
+	var displayTemplate string
+	if h.template != nil {
+		displayTemplate = h.template(r)
+	}
 	h.state.mu.Lock()
 	if h.state.timer != nil && !now.Before(h.state.timerDeadline) {
 		h.state.timer.Stop()
 		h.state.timer = nil
 	}
 	summaries := h.collectExpiredLocked(now)
-	e := h.entryLocked(key, now)
-	minute := now.Unix() / 60
-	bucket := &e.minutes[int(minute%int64(len(e.minutes)))]
-	if bucket.minute != minute {
-		*bucket = repeatBucket{minute: minute}
-	}
-	bucket.count++
-	suppress := bucket.count > h.limit && !isFatal(ctx)
-	if suppress {
-		bucket.suppressed++
-		h.scheduleFlushLocked(now)
+	suppress := false
+	if e := h.entryLocked(key, now, normalized, displayTemplate, panicReport); e != nil {
+		minute := now.Unix() / 60
+		bucket := &e.minutes[int(minute%int64(len(e.minutes)))]
+		if bucket.minute != minute {
+			*bucket = repeatBucket{minute: minute}
+		}
+		bucket.count++
+		suppress = bucket.count > h.limit && !isFatal(ctx)
+		if suppress {
+			bucket.suppressed++
+			h.scheduleFlushLocked(now)
+		}
 	}
 	h.state.mu.Unlock()
 	h.emitSummaries(ctx, now, summaries)
@@ -125,22 +147,56 @@ func (h *RepeatHandler) ObserveStandard(ctx context.Context, line string) error 
 // every slot is live; it keeps a flood of new keys counted and suppressed.
 const overflowTemplate = "(other repeated templates)"
 
-func (h *RepeatHandler) entryLocked(key repeatKey, now time.Time) *repeatEntry {
-	if e := h.state.lines[key]; e != nil {
-		return e
-	}
-	if len(h.state.lines) >= maxTemplates {
+var overflowDigest = sha256.Sum256([]byte(overflowTemplate))
+
+func (h *RepeatHandler) entryLocked(key repeatKey, now time.Time, normalized, display string, panicReport bool) *repeatEntry {
+	e := h.state.lines[key]
+	if e == nil && len(h.state.lines) >= maxTemplates {
 		h.evictIdleLocked(now)
-	}
-	if len(h.state.lines) >= maxTemplates {
-		key = repeatKey{level: key.level, template: overflowTemplate}
-		if e := h.state.lines[key]; e != nil {
-			return e
+		if len(h.state.lines) >= maxTemplates {
+			// Only a report with its own key can safely be summarized.
+			if panicReport {
+				return nil
+			}
+			key.digest = overflowDigest
+			normalized = overflowTemplate
+			e = h.state.lines[key]
 		}
 	}
-	e := &repeatEntry{}
-	h.state.lines[key] = e
+	if e == nil {
+		e = &repeatEntry{displayTemplate: boundedRepeatTemplate(normalized)}
+		h.state.lines[key] = e
+	}
+	if display != "" && key.digest != overflowDigest && display != e.displayTemplate {
+		e.displayTemplate = boundedRepeatTemplate(display)
+	}
 	return e
+}
+
+func boundedRepeatTemplate(template string) string {
+	const maxBytes = 1024
+	const ellipsis = "…"
+	if len(template) <= maxBytes {
+		return strings.Clone(template)
+	}
+	end := maxBytes - len(ellipsis)
+	for end > 0 && !utf8.RuneStart(template[end]) {
+		end--
+	}
+	return template[:end] + ellipsis
+}
+
+func repeatLevel(level slog.Level) slog.Level {
+	switch {
+	case level < slog.LevelInfo:
+		return slog.LevelDebug
+	case level < slog.LevelWarn:
+		return slog.LevelInfo
+	case level < slog.LevelError:
+		return slog.LevelWarn
+	default:
+		return slog.LevelError
+	}
 }
 
 // evictIdleLocked drops entries with no activity in the rolling hour, so the
@@ -202,8 +258,12 @@ func (h *RepeatHandler) collectExpiredLocked(now time.Time) []repeatSummary {
 }
 
 func (h *RepeatHandler) emitSummaries(ctx context.Context, now time.Time, summaries []repeatSummary) {
+	var pc [1]uintptr
+	if len(summaries) != 0 {
+		runtime.Callers(1, pc[:])
+	}
 	for _, summary := range summaries {
-		record := slog.NewRecord(now, summary.level, fmt.Sprintf("suppressed %d similar lines", summary.count), 0)
+		record := slog.NewRecord(now, summary.level, fmt.Sprintf("suppressed %d similar lines", summary.count), pc[0])
 		_ = h.next.Handle(ctx, record)
 	}
 }
@@ -236,7 +296,7 @@ func (h *RepeatHandler) Top() []RepeatedLine {
 			}
 		}
 		if count >= 2 {
-			out = append(out, RepeatedLine{Level: key.level.String(), Template: key.template, Count: count})
+			out = append(out, RepeatedLine{Level: key.level.String(), Template: entry.displayTemplate, Count: count})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

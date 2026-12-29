@@ -221,7 +221,7 @@ func memberGASPRouteAbsent(ctx context.Context, peer string, client util.HTTPCli
 }
 
 func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, cursorPeer, endpoint string, concurrency int, lastInteraction float64, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker) (float64, error) {
-	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
+	logger, logPrefix := gaspPageLogging(logger, topic, endpoint)
 	ctx = withGASPDependency4xxMemo(ctx)
 	ctx = withGASPDependencyPeer(ctx, gaspRemoteHost(endpoint))
 	base := newGASPPeerRateRemote(engine.NewOverlayGASPRemote(endpoint, topic, gaspReplyCountingClient{base: client}, 8), endpoint, gaspPeerRequestLimiterFrom(ctx))
@@ -241,7 +241,7 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 		previous := provider.LastInteraction
 		// One item's failure no longer fails the page (federation_gasp_page.go),
 		// so an output the peer refuses with 410 is skipped in place.
-		if err := syncAdmissionGASPPage(ctx, eng, provider, nodeCache, concurrency, logger, logPrefix, skips); err != nil {
+		if err := syncAdmissionGASPPage(ctx, eng, provider, nodeCache, concurrency, logger, skips); err != nil {
 			return cursor, err
 		}
 		pageMax, pageSize := unavailableSkipping.Page()
@@ -254,16 +254,16 @@ func syncCanonicalGASPPages(ctx context.Context, eng *engine.Engine, topic, peer
 					if cursorPeer != peer {
 						message = "canonical named-peer fallback stalled on a full equal-score page"
 					}
-					logger.Warn(message, "peer", peer, "topic", topic)
+					logger.Warn(message)
 				}
 				return cursor, errMemberGASPFallbackStalled
 			} else {
-				logger.Info(logPrefix + " Sync completed")
+				logger.Info("GASP sync completed")
 				return provider.LastInteraction, nil
 			}
 		}
 		if err := eng.Storage.UpdateLastInteraction(ctx, cursorPeer, topic, provider.LastInteraction); err != nil {
-			logger.Error("Failed to update last interaction", "topic", topic, "peer", peer, "error", err)
+			logger.Error("Failed to update last interaction", "error", err)
 		}
 		cursor = provider.LastInteraction
 		unavailableSkipping.ResetRemembered()

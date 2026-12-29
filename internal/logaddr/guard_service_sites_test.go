@@ -16,6 +16,7 @@ type exactLogSite struct {
 // channel and proof logging helpers. The module scan checks caller data flow.
 func TestLogPrivacyServiceSiteFixtures(t *testing.T) {
 	checkExactLogSites(t, []exactLogSite{
+		{logSite{"api/beef_refresh.go", "cached BEEF refresh panicked"}, `"panic_type", fmt.Sprintf("%T", p), "stack", logaddr.PanicStack(string(debug.Stack()))`, 1},
 		{logSite{"capbox/toll_sweep.go", "capbox: periodic toll binding sweep failed: %v"}, `netguard.ErrorClass(err)`, 1},
 		{logSite{"channels/restart.go", "channel proof no longer matches the header chain; the channel awaits confirmation until it does"}, ``, 1},
 		{logSite{"channels/retire.go", "terminal channel record not retired; retrying"}, `"error_class", netguard.ErrorClass(err)`, 1},
@@ -67,7 +68,7 @@ func TestLogPrivacyServiceSiteFixtures(t *testing.T) {
 		{logSite{"wallet/scan_hooks.go", "auto-scan failed"}, `"error_class", netguard.ErrorClass(err)`, 1},
 		{logSite{"wallet/scanner_prepare.go", "scanner: internalized UTXO"}, ``, 1},
 		{logSite{"wallet/services.go", "wallet transaction is still waiting for broadcaster acceptance"}, ``, 2},
-		{logSite{"wallet/services.go", "wallet transaction post panicked"}, `"panic_type", panicType, "stack", string(stack)`, 2},
+		{logSite{"wallet/services.go", "wallet transaction post panicked"}, `"panic_type", panicType, "stack", logaddr.PanicStack(string(stack))`, 2},
 		{logSite{"wallet/services.go", "wallet transaction refused by broadcaster"}, ``, 1},
 	})
 }

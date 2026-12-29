@@ -169,12 +169,14 @@ func TestValidateLookupAnswer_ParsePanicBecomesError(t *testing.T) {
 	parseBeef = func([]byte) (*transaction.Beef, *transaction.Transaction, *chainhash.Hash, error) {
 		panic("ParseBeef bug")
 	}
-	if err := ValidateLookupAnswer("application/json", body); err == nil || !strings.Contains(err.Error(), "parsing its BEEF panicked: ParseBeef bug") {
+	if err := ValidateLookupAnswer("application/json", body); err == nil ||
+		!strings.HasSuffix(err.Error(), "parsing its BEEF panicked: string") || strings.Contains(err.Error(), "ParseBeef bug") {
 		t.Fatalf("expected the ParseBeef panic as an error, got: %v", err)
 	}
 	parseBeef = origParse
 	newTransactionFromBEEF = func([]byte) (*transaction.Transaction, error) { panic("NewTransactionFromBEEF bug") }
-	if err := ValidateLookupAnswer("application/json", body); err == nil || !strings.Contains(err.Error(), "parsing its BEEF panicked: NewTransactionFromBEEF bug") {
+	if err := ValidateLookupAnswer("application/json", body); err == nil ||
+		!strings.HasSuffix(err.Error(), "parsing its BEEF panicked: string") || strings.Contains(err.Error(), "NewTransactionFromBEEF bug") {
 		t.Fatalf("expected the NewTransactionFromBEEF panic as an error, got: %v", err)
 	}
 }

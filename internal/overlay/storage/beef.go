@@ -17,7 +17,7 @@ var newBeefFromBytes = transaction.NewBeefFromBytes
 func safeNewBeefFromBytes(blob []byte) (beef *transaction.Beef, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			beef, err = nil, fmt.Errorf("BEEF parse panicked: %v", r)
+			beef, err = nil, fmt.Errorf("BEEF parse panicked: %T", r)
 		}
 	}()
 	return newBeefFromBytes(blob)
@@ -34,7 +34,7 @@ var beefnormParseSubject = beefnorm.ParseSubject
 func normalizedBeefFromBytes(blob []byte, subject *chainhash.Hash) (beef *transaction.Beef, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			beef, err = nil, fmt.Errorf("BEEF parse panicked: %v", r)
+			beef, err = nil, fmt.Errorf("BEEF parse panicked: %T", r)
 		}
 	}()
 	var n *beefnorm.BEEF

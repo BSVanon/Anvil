@@ -18,8 +18,8 @@ import (
 // guard, a host answering the propagation POST /submit with "null" makes
 // go-sdk's Broadcaster dereference a nil STEAK in the calling goroutine
 // (topic/broadcaster.go:177). Contain turns that panic into an error wrapping
-// ErrPanicked and logs the site, the panic and a stack that names the
-// Broadcaster.
+// ErrPanicked and logs the site, the panic type and a stack that names the
+// Broadcaster, never the panic value.
 func TestContain_RecoversTheBroadcasterNilDereference(t *testing.T) {
 	url, _ := steakHost(t, hostiletest.Literal("null", []byte(`null`)), false)
 	b := stockBroadcaster(t, shipHostFor(t, []string{url}), &topic.HTTPSOverlayBroadcastFacilitator{Client: &http.Client{}})
@@ -32,13 +32,17 @@ func TestContain_RecoversTheBroadcasterNilDereference(t *testing.T) {
 		return nil
 	})
 	if !errors.Is(err, ErrPanicked) || !strings.Contains(err.Error(), "propagation") ||
-		!strings.Contains(err.Error(), "nil pointer dereference") {
-		t.Fatalf("want ErrPanicked naming the site and the nil dereference, got %v", err)
+		!strings.Contains(err.Error(), "runtime.errorString") || strings.Contains(err.Error(), "nil pointer dereference") {
+		t.Fatalf("want ErrPanicked naming the site and the panic type, never the panic value, got %v", err)
 	}
-	for _, want := range []string{"recovered a panic", "site=propagation", "nil pointer dereference", "overlay/topic/broadcaster.go:177"} {
+	for _, want := range []string{"recovered a panic", "site=propagation", "panic_type=runtime.errorString",
+		"(*Broadcaster).BroadcastCtx", `\tbroadcaster.go:177 +0x`} {
 		if !strings.Contains(logged.String(), want) {
 			t.Errorf("the log lacks %q:\n%s", want, logged.String())
 		}
+	}
+	if strings.Contains(logged.String(), "nil pointer dereference") {
+		t.Errorf("the log carries the panic value:\n%s", logged.String())
 	}
 }
 
@@ -68,7 +72,10 @@ func TestContain_PassesResultsThrough(t *testing.T) {
 	if err := Contain(nil, "default", func() error { panic("boom") }); !errors.Is(err, ErrPanicked) {
 		t.Fatalf("want ErrPanicked, got %v", err)
 	}
-	if !strings.Contains(logged.String(), "site=default") || !strings.Contains(logged.String(), "panic=boom") {
+	if !strings.Contains(logged.String(), "site=default") || !strings.Contains(logged.String(), "panic_type=string") {
 		t.Fatalf("a nil logger must log to slog.Default, got:\n%s", logged.String())
+	}
+	if strings.Contains(logged.String(), "boom") {
+		t.Fatalf("the log carries the panic value:\n%s", logged.String())
 	}
 }

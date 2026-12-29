@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+
+	"github.com/BSVanon/Anvil/internal/logaddr"
 )
 
 // ErrPanicked is returned, by Contain, for a call that panicked.
@@ -25,8 +27,8 @@ func Contain(logger *slog.Logger, site string, f func() error) (err error) {
 			if logger == nil {
 				logger = slog.Default()
 			}
-			logger.Error("recovered a panic", "site", site, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
-			err = fmt.Errorf("%w in %s: %v", ErrPanicked, site, r)
+			logger.Error("recovered a panic", "site", site, "panic_type", fmt.Sprintf("%T", r), "stack", logaddr.PanicStack(string(debug.Stack())))
+			err = fmt.Errorf("%w in %s (%T)", ErrPanicked, site, r)
 		}
 	}()
 	return f()

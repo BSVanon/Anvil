@@ -79,6 +79,16 @@ func gaspRemoteHost(endpoint string) string {
 	return strings.ToLower(endpoint)
 }
 
+// gaspLogPeer uses only the dialed authority. The rate limiter's fallback
+// key may be an entire endpoint and is unsuitable for a log record.
+func gaspLogPeer(endpoint string) string {
+	parsed, err := url.Parse(endpoint)
+	if err != nil || parsed.Hostname() == "" {
+		return ""
+	}
+	return gaspRemoteHost(endpoint)
+}
+
 type gaspPeerRateRemote struct {
 	gasp.Remote
 	endpoint string

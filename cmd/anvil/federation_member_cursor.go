@@ -139,7 +139,7 @@ func (r *memberCursorRemote) Commit(cursor memberSyncCursor) {
 }
 
 func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, endpoint string, concurrency int, cursor memberSyncCursor, client util.HTTPClient, logger *slog.Logger, tracker *gaspstatus.Tracker, cursors memberSyncCursorStorage) (memberSyncCursor, error) {
-	logPrefix := "[GASP Sync of " + topic + " with " + peer + "]"
+	logger, logPrefix := gaspPageLogging(logger, topic, endpoint)
 	ctx = withGASPDependency4xxMemo(ctx)
 	ctx = withGASPDependencyPeer(ctx, gaspRemoteHost(endpoint))
 	if tracker == nil {
@@ -164,12 +164,12 @@ func syncMemberGASPPages(ctx context.Context, eng *engine.Engine, topic, peer, e
 		// The shared page loop (federation_gasp_page.go) completes the page past
 		// an item this node cannot admit, including an output the peer reports as
 		// oversize or permanently unavailable, which the tracker has recorded.
-		if err := syncAdmissionGASPPage(ctx, eng, provider, nodeCache, concurrency, logger, logPrefix, skips); err != nil {
+		if err := syncAdmissionGASPPage(ctx, eng, provider, nodeCache, concurrency, logger, skips); err != nil {
 			return cursor, err
 		}
 		pageCursor, _, hasNext := cursorRemote.Page()
 		if !hasNext {
-			logger.Info(logPrefix + " Sync completed")
+			logger.Info("GASP sync completed")
 			return cursor, nil
 		}
 		// A cursor that does not move strictly forward in the server's order is

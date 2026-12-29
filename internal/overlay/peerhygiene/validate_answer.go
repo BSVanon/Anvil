@@ -137,7 +137,7 @@ func encodeOutputList(outputs []*lookup.OutputListItem) []byte {
 func checkOutput(out *lookup.OutputListItem) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			err = fmt.Errorf("parsing its BEEF panicked: %v", r)
+			err = fmt.Errorf("parsing its BEEF panicked: %T", r)
 		}
 	}()
 	if out == nil {

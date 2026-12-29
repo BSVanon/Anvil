@@ -98,6 +98,21 @@ type gaspSkip struct {
 	reason   string
 }
 
+func gaspPageErrorDetail(err error) string {
+	var parsePanic gaspNodeParsingPanic
+	if errors.As(err, &parsePanic) {
+		return parsePanic.Error()
+	}
+	switch {
+	case errors.Is(err, sidecar.ErrAdmissionRequestTooLarge):
+		return sidecar.ErrAdmissionRequestTooLarge.Error()
+	case errors.Is(err, sidecar.ErrInvalidAdmissionBEEF):
+		return sidecar.ErrInvalidAdmissionBEEF.Error()
+	default:
+		return netguard.ErrorClass(err)
+	}
+}
+
 // gaspSkipRecord keeps the last gaspSkipRecordCap skipped items of one
 // (peer, topic) pull, in memory, with the reason.
 type gaspSkipRecord struct {
@@ -112,7 +127,7 @@ func (r *gaspSkipRecord) add(outpoint transaction.Outpoint, err error) {
 	if len(r.items) >= gaspSkipRecordCap {
 		r.items = append(r.items[:0], r.items[1:]...)
 	}
-	r.items = append(r.items, gaspSkip{outpoint: outpoint, reason: err.Error()})
+	r.items = append(r.items, gaspSkip{outpoint: outpoint, reason: gaspPageErrorDetail(err)})
 	r.total++
 }
 

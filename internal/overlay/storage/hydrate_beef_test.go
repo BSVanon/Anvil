@@ -57,7 +57,7 @@ func TestSafeNewBeefFromBytes_RecoversAPanic(t *testing.T) {
 	t.Cleanup(func() { newBeefFromBytes = orig })
 	newBeefFromBytes = func([]byte) (*transaction.Beef, error) { panic("NewBeefFromBytes bug") }
 	beef, err := safeNewBeefFromBytes([]byte{0x01})
-	if beef != nil || err == nil || !strings.Contains(err.Error(), "BEEF parse panicked: NewBeefFromBytes bug") {
+	if beef != nil || err == nil || err.Error() != "BEEF parse panicked: string" {
 		t.Fatalf("want the panic as an error and a nil BEEF, got %v, %v", beef, err)
 	}
 }

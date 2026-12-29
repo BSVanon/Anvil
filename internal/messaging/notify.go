@@ -147,7 +147,7 @@ func (s *Store) dispatchNotifications() {
 func invokeNotification(event storedNotification) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.Printf("messagebox notification callback panic: %v", recovered)
+			log.Printf("messagebox notification callback panic: %T", recovered)
 		}
 	}()
 	if event.storedFn != nil {

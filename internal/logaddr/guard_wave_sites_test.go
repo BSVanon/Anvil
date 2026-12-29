@@ -18,7 +18,6 @@ type logSite struct {
 // taint scan separately checks its data flow from real callers.
 var logSiteFixtures = []logSite{
 	{"api/admin_site_scope.go", "gateway site scope report failed"},
-	{"api/beef_refresh.go", "cached BEEF refresh panicked"},
 	{"api/beef_refresh.go", "cached BEEF refresh failed"},
 	{"api/beef_refresh.go", "failed to cache refreshed BEEF"},
 	{"api/beef_refresh.go", "fetched BEEF invalid confidence"},
@@ -192,9 +191,12 @@ func checkFixtureLogFields(t *testing.T, call *ast.CallExpr, site logSite, posit
 			if site.file == "overlay/topics/logging.go" {
 				continue // The taint scan checks its callers' fixed topic labels.
 			}
-		case "panic":
-			if site.file == "api/beef_refresh.go" && site.message == "cached BEEF refresh panicked" {
-				continue // The separate panic ratchet owns this attribute.
+		case "stack":
+			// Panic frames with their argument words withheld, as logaddr.PanicStack writes them.
+			if call, ok := fields[i+1].(*ast.CallExpr); ok {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && fixtureLogLabel(sel.X) == "logaddr" && sel.Sel.Name == "PanicStack" {
+					continue
+				}
 			}
 		}
 		t.Errorf("%s: unexpected diagnostic field %q", pos, field)

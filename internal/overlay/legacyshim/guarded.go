@@ -10,6 +10,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -96,8 +97,8 @@ var errSubmitPanicked = publicerr.New("internal error while submitting")
 func (s *Shim) runSubmit(ctx context.Context, g *guardedSubmit, beefBytes []byte, topics []string, onSteakReady engine.OnSteakReady) (out submitOutcome) {
 	ctx = provenance.WithIngress(ctx, provenance.IngressPublic)
 	defer func() {
-		if p := recover(); p != nil {
-			slog.Error("legacyshim: overlay engine panicked during /overlay/submit", "panic", p, "stack", string(debug.Stack()))
+		if recover() != nil {
+			slog.Error("legacyshim: overlay engine panicked during /overlay/submit", "stack", logaddr.PanicStack(string(debug.Stack())))
 			out = submitOutcome{err: errSubmitPanicked}
 		}
 		if g.sub != nil {

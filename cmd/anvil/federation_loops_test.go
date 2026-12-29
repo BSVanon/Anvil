@@ -128,10 +128,13 @@ func TestRunSyncAdvertisements_SurvivesAPanickingRun(t *testing.T) {
 	eng := &engine.Engine{Advertiser: panickingAdvertiser{calls: &calls}}
 	runLoopUntil(t, &calls, func(ctx context.Context) { runSyncAdvertisements(ctx, eng, logger, 1) })
 	out := logged.String()
-	for _, want := range []string{"site=SyncAdvertisements", "panic=\"advertiser panicked\"", "initial SyncAdvertisements failed", "msg=\"SyncAdvertisements failed\"", "panickingAdvertiser"} {
+	for _, want := range []string{"site=SyncAdvertisements", "panic_type=string", "initial SyncAdvertisements failed", "msg=\"SyncAdvertisements failed\"", "panickingAdvertiser"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "advertiser panicked") {
+		t.Errorf("the log carries the panic value:\n%s", out)
 	}
 }
 
@@ -148,10 +151,13 @@ func TestRunGASPSync_SurvivesAPanickingRun(t *testing.T) {
 	tracker := gaspstatus.New(1)
 	runLoopUntil(t, &calls, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
 	out := logged.String()
-	for _, want := range []string{"site=StartGASPSync", "panic=\"resolver panicked\"", "initial StartGASPSync failed", "msg=\"StartGASPSync failed\"", "panickingResolver"} {
+	for _, want := range []string{"site=StartGASPSync", "panic_type=string", "initial StartGASPSync failed", "msg=\"StartGASPSync failed\"", "panickingResolver"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the log lacks %q:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "resolver panicked") {
+		t.Errorf("the log carries the panic value:\n%s", out)
 	}
 	if tracker.Snapshot().InitialSyncDone {
 		t.Error("a run that panicked was recorded as a successful sync")
@@ -174,7 +180,7 @@ func TestRunGASPSync_SurvivesBoundWorkerPanic(t *testing.T) {
 	eng.LookupResolver = panickingResolver{calls: &calls, healthy: &healthy}
 	tracker := gaspstatus.New(1)
 	runLoopUntil(t, &calls, func(ctx context.Context) { runGASPSync(ctx, eng, logger, 1, tracker) })
-	if healthy.Load() == 0 || !strings.Contains(logged.String(), "site=StartGASPSync panic=\"resolver panicked\"") {
+	if healthy.Load() == 0 || !strings.Contains(logged.String(), "site=StartGASPSync panic_type=string") || strings.Contains(logged.String(), "resolver panicked") {
 		t.Fatalf("healthy discovery calls = %d, log:\n%s", healthy.Load(), logged.String())
 	}
 	if tracker.Snapshot().InitialSyncDone {

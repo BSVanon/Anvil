@@ -2,6 +2,7 @@ package spendwatch
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -77,7 +78,7 @@ func (w *Watcher) noteUnverifiable(ctx context.Context, provider string, err err
 	}
 	if logquiet.Quiet(ctx) {
 		w.logger.DebugContext(ctx, "spend watch: a provider's claimed spend did not verify, so it counts as no answer from that provider",
-			"provider", txsource.ProviderLabel(provider), "error_class", errclass.ErrorClass(err))
+			"provider", txsource.ProviderLabel(provider), "error_class", errclass.ErrorClass(err), "panic", verificationPanicText(err))
 		return
 	}
 	now := time.Now()
@@ -90,6 +91,17 @@ func (w *Watcher) noteUnverifiable(ctx context.Context, provider string, err err
 	c.warnMu.Unlock()
 	if warn {
 		w.logger.Warn("spend watch: a provider's claimed spend did not verify, so it counts as no answer from that provider",
-			"provider", txsource.ProviderLabel(provider), "error_class", errclass.ErrorClass(err))
+			"provider", txsource.ProviderLabel(provider), "error_class", errclass.ErrorClass(err), "panic", verificationPanicText(err))
 	}
+}
+
+// verificationPanicText is the type-only text of a recovered verifier panic
+// (verifier.go builds it from "%T"), or "" for any other failure, so the
+// report keeps the panic type without a spend identifier.
+func verificationPanicText(err error) string {
+	var panicked verificationPanic
+	if errors.As(err, &panicked) {
+		return string(panicked)
+	}
+	return ""
 }

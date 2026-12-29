@@ -8,8 +8,8 @@ import (
 	"github.com/BSVanon/Anvil/internal/logsetup"
 )
 
-// installEngineLog installs the process logger with overlay log filtering
-// and repeat suppression.
+// installEngineLog installs the process logger with overlay log filtering,
+// dependency scrubbing and repeat suppression.
 func installEngineLog(repeatLimit int) (*slog.Logger, *goodneighbour.RepeatHandler) {
 	// Do not build on slog's default handler: it writes through package log,
 	// which would recurse once package log is routed through the repeat handler.

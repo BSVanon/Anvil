@@ -3,7 +3,9 @@ package goodneighbour
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -170,5 +172,57 @@ func TestRepeatFullLiveTableCountsNewKeysInOverflowEntry(t *testing.T) {
 	}
 	if !h.Suppressed() {
 		t.Fatal("overflow lines were not counted")
+	}
+}
+
+func TestRepeatTableBoundsRetainedText(t *testing.T) {
+	h := NewRepeatHandler(slog.NewTextHandler(io.Discard, nil), 20)
+	h.now = func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
+	logger := slog.New(h)
+	message := strings.Repeat("a", 1<<20) + "!"
+	for range 2 {
+		logger.Info(message + "x")
+		logger.Info(message + "y")
+	}
+	if key := reflect.TypeFor[repeatKey](); key.Size() > 64 || !key.Comparable() {
+		t.Errorf("repeat key is not fixed size: %v", key)
+	} else {
+		for i := range key.NumField() {
+			field := key.Field(i)
+			if field.Type.Kind() == reflect.String {
+				t.Errorf("repeat key retains a string in %s", field.Name)
+			}
+		}
+	}
+	top := h.Top()
+	if len(top) != 2 {
+		t.Fatalf("wanted two keys for messages differing after 1 MiB, got %d", len(top))
+	}
+	for _, line := range top {
+		if len(line.Template) > 1024 || line.Count != 2 {
+			t.Errorf("retained display length=%d, count=%d", len(line.Template), line.Count)
+		}
+	}
+}
+
+func TestRepeatTableBucketsCustomLevels(t *testing.T) {
+	h := NewRepeatHandler(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.Level(-1000)}), 20)
+	h.now = func() time.Time { return time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC) }
+	logger := slog.New(h)
+	for i := range maxTemplates {
+		logger.Info(distinctTemplate(i))
+	}
+	for level := slog.Level(-50); level < 50; level++ {
+		logger.Log(t.Context(), level, "overflow message")
+	}
+	if got := len(h.state.lines); got != maxTemplates+4 {
+		t.Fatalf("got %d keys, want %d ordinary and four overflow keys", got, maxTemplates)
+	}
+	for key := range h.state.lines {
+		switch key.level {
+		case slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError:
+		default:
+			t.Errorf("unexpected repeat level %v", key.level)
+		}
 	}
 }

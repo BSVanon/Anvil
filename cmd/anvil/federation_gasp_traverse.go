@@ -261,7 +261,7 @@ func checkGASPNodeOutpoint(node *gasp.Node, want *transaction.Outpoint) error {
 func gaspNodeTxID(rawTx string) (txid *chainhash.Hash, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			txid, err = nil, fmt.Errorf("%w: %v", gasp.ErrTransactionParsingPanic, r)
+			txid, err = nil, gaspNodeParsingPanic(fmt.Sprintf("%T", r))
 		}
 	}()
 	if len(rawTx) < 20 {
@@ -270,9 +270,19 @@ func gaspNodeTxID(rawTx string) (txid *chainhash.Hash, err error) {
 	if len(rawTx) > 200_000_000 {
 		return nil, fmt.Errorf("%w: %d characters (maximum 200,000,000)", gasp.ErrTransactionHexTooLong, len(rawTx))
 	}
-	tx, err := transaction.NewTransactionFromHex(rawTx)
+	tx, err := gaspTransactionFromHex(rawTx)
 	if err != nil {
 		return nil, err
 	}
 	return tx.TxID(), nil
 }
+
+var gaspTransactionFromHex = transaction.NewTransactionFromHex
+
+type gaspNodeParsingPanic string
+
+func (p gaspNodeParsingPanic) Error() string {
+	return gasp.ErrTransactionParsingPanic.Error() + ": " + string(p)
+}
+
+func (p gaspNodeParsingPanic) Unwrap() error { return gasp.ErrTransactionParsingPanic }

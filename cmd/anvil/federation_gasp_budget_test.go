@@ -50,7 +50,7 @@ func (f *travFixture) runStorage(ctx context.Context, t *testing.T, storage gasp
 	provider := gasp.NewGASP(gasp.Params{Storage: storage, Remote: f.chain, Unidirectional: true, Concurrency: 1, Topic: "tm_test"})
 	defer provider.Close()
 	skips := &gaspSkipRecord{}
-	err := syncGASPPage(ctx, provider, 1, slog.Default(), "[test]", skips)
+	err := syncGASPPage(ctx, provider, 1, slog.Default(), skips)
 	return err, skips
 }
 

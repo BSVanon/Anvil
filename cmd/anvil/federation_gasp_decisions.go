@@ -78,7 +78,7 @@ var (
 
 type gaspPageBudgetObserverKey struct{}
 
-func syncAdmissionGASPPage(ctx context.Context, eng *engine.Engine, provider *gasp.GASP, cache *gaspNodeCacheRemote, concurrency int, logger *slog.Logger, logPrefix string, skips *gaspSkipRecord) error {
+func syncAdmissionGASPPage(ctx context.Context, eng *engine.Engine, provider *gasp.GASP, cache *gaspNodeCacheRemote, concurrency int, logger *slog.Logger, skips *gaspSkipRecord) error {
 	manager, _ := eng.GetTopicManager(provider.Topic)
 	var bound bool
 	if snapshot, ok := manager.(interface {
@@ -106,5 +106,5 @@ func syncAdmissionGASPPage(ctx context.Context, eng *engine.Engine, provider *ga
 	}
 	// Drop retained graph replies before giving another page the permit.
 	defer cache.ResetRemembered()
-	return syncGASPPage(ctx, provider, concurrency, logger, logPrefix, skips)
+	return syncGASPPage(ctx, provider, concurrency, logger, skips)
 }

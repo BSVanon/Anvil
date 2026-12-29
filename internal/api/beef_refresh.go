@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -78,8 +80,9 @@ func (s *Server) refreshCachedBEEF(txid string, cached []byte) ([]byte, string, 
 	go func() {
 		result := beefRefreshResult{}
 		defer func() {
-			if recovered := recover(); recovered != nil {
-				s.logger.Error("cached BEEF refresh panicked", "panic", recovered)
+			if p := recover(); p != nil {
+				s.logger.Error("cached BEEF refresh panicked", "panic_type", fmt.Sprintf("%T", p),
+					"stack", logaddr.PanicStack(string(debug.Stack())))
 			}
 			<-s.proofRefreshSlots
 			resultCh <- result

@@ -1,3 +1,5 @@
+// The HTTP servers use this writer to map net/http diagnostics to fixed
+// forms, with optional client addresses and panic stack frames.
 package logaddr
 
 import (
@@ -6,70 +8,83 @@ import (
 	"strings"
 )
 
-// net/http writes client addresses into its own error log ("http: TLS
-// handshake error from 203.0.113.9:51234: ...", "http: panic serving ADDR:
-// ...", "http2: server: error reading preface from client ADDR: ..."), and so
-// does anything behind it, such as autocert handshake failures. Every
-// http.Server in the daemon sets ErrorLog to ErrorLog(), whose writer
-// rewrites those segments through Format; a guard test fails on a
-// non-test http.Server literal that does not.
-var httpAddrSegment = regexp.MustCompile(` (from client|from|serving) (\[[^\]]+\]:\d+|[^\s:]+:\d+)`)
+// HTTPPanicHeading identifies the sanitized report passed to the process logger.
+const HTTPPanicHeading = "http: panic serving: value withheld"
 
-// addrCandidate finds bracketed IPv6 (any port or zone) and runs of address
-// characters; each is kept as an address only if it parses as one.
-var addrCandidate = regexp.MustCompile(`\[[^\]\s]+\](?::\d+)?|[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?`)
+const httpPanicStackLimit = 64 << 10 // net/http and its bundled HTTP/2 server
 
-// scrubAddresses replaces every IPv4 and IPv6 literal in text (with or
-// without port, bracketed, zoned or v4-mapped, on any line): under Off by
-// "<addr>", under Prefix by its Format. Error texts embed both socket
-// addresses ("read tcp 10.0.0.1:443->203.0.113.9:51234: ..."), so this runs
-// over the whole text, not only the "from ADDR" segments.
-func scrubAddresses(m Mode, text string) string {
-	if m == Full {
-		return text
+var (
+	httpAddrSegment = regexp.MustCompile(` (?:from client|from|serving) (\[[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?\]:[0-9]+|[0-9.]+:[0-9]+)(?: |$)`)
+	panicStackStart = regexp.MustCompile(`\ngoroutine [0-9]+ \[running\]:\n`)
+	addrCandidate   = regexp.MustCompile(`\[[^\]\s]+\](?::\d+)?|[0-9A-Fa-f:.]+(?:%[A-Za-z0-9_.-]+)?`)
+)
+
+type errorLogWriter struct{}
+
+func httpErrorAddress(m Mode, heading string) string {
+	if m == Off {
+		return ""
 	}
-	return addrCandidate.ReplaceAllStringFunc(text, func(tok string) string {
-		core, tail := tok, ""
+	// Look for an address in the diagnostic heading, before the free-form
+	// detail or a quoted argument. The namespace can itself contain a colon.
+	heading = strings.TrimPrefix(strings.TrimPrefix(heading, "http2: server: "), "http2: ")
+	heading = strings.TrimPrefix(heading, "http: ")
+	heading, _, _ = strings.Cut(heading, ": ")
+	heading, _, _ = strings.Cut(heading, "\"")
+	match := httpAddrSegment.FindStringSubmatch(heading)
+	if len(match) != 0 {
+		if _, ok := parseIP(match[1]); ok {
+			return " from " + Format(m, match[1])
+		}
+	}
+	return ""
+}
+
+func scrubStackAddresses(m Mode, stack string) string {
+	if m == Full {
+		return stack
+	}
+	return addrCandidate.ReplaceAllStringFunc(stack, func(token string) string {
+		core, tail := token, ""
 		if !strings.HasPrefix(core, "[") {
-			trimmed := strings.TrimRight(core, ":.")
-			core, tail = trimmed, core[len(trimmed):]
+			core = strings.TrimRight(core, ":.")
+			tail = token[len(core):]
 		}
-		if core == "" || !isAddressLiteral(core) {
-			return tok
+		if _, ok := parseIP(core); !ok {
+			return token
 		}
-		if v := Format(m, core); v != "" {
-			return v + tail
+		if addr := Format(m, core); addr != "" {
+			return addr + tail
 		}
 		return "<addr>" + tail
 	})
 }
 
-// isAddressLiteral reports whether s is an IP, bare or host:port.
-func isAddressLiteral(s string) bool {
-	if _, ok := parseIP(s); ok {
-		return true
-	}
-	return false
-}
-
-type errorLogWriter struct{}
-
 func (errorLogWriter) Write(p []byte) (int, error) {
-	m := Current()
-	out := string(p)
-	if m == Off { // drop the whole "from ADDR" / "serving ADDR" segment
-		out = httpAddrSegment.ReplaceAllStringFunc(out, func(seg string) string {
-			if sub := httpAddrSegment.FindStringSubmatch(seg); sub[1] == "serving" {
-				return " serving"
+	text := string(p)
+	heading, _, _ := strings.Cut(text, "\n")
+	var out string
+	switch {
+	case strings.HasPrefix(heading, "http: panic serving "), strings.HasPrefix(heading, "http2: panic serving "):
+		out = HTTPPanicHeading
+		// net/http appends the real stack after formatting the panic value.
+		// The last header keeps a multiline value from faking a stack.
+		stacks := panicStackStart.FindAllStringIndex(text, -1)
+		if len(stacks) != 0 {
+			stack := text[stacks[len(stacks)-1][0]+1:]
+			if len(stack) == httpPanicStackLimit+1 {
+				// log.Logger adds a newline when runtime.Stack fills the
+				// buffer mid-line. A newline within the cap belongs to Go.
+				stack = strings.TrimSuffix(stack, "\n")
 			}
-			return ""
-		})
+			out += "\n" + strings.TrimRight(PanicStack(stack), "\n")
+		}
+	case strings.HasPrefix(heading, "http: TLS handshake error from "):
+		out = "http: TLS handshake error" + httpErrorAddress(Current(), heading) + ": error_class=handshake"
+	default:
+		out = "http: server error log withheld" + httpErrorAddress(Current(), heading)
 	}
-	out = scrubAddresses(m, out)
-	for len(out) > 0 && out[len(out)-1] == '\n' {
-		out = out[:len(out)-1]
-	}
-	log.Print(out) // the process logger, as http's default ErrorLog would use
+	log.Print(out)
 	return len(p), nil
 }
 

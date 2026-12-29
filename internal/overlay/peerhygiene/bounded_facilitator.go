@@ -159,7 +159,7 @@ func decodeLookupAnswer(contentType string, body []byte) (answer *lookup.LookupA
 	defer func() {
 		if r := recover(); r != nil {
 			answer = nil
-			err = fmt.Errorf("lookup: decoding answer panicked: %v", r)
+			err = fmt.Errorf("lookup: decoding answer panicked: %T", r)
 		}
 	}()
 	if contentType == binaryContentType {

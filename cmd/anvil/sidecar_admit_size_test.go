@@ -237,8 +237,8 @@ func TestGASPSidecarAdmissionSize(t *testing.T) {
 			}
 
 			skipped := transaction.Outpoint{Txid: *bigTx.TxID()}
-			require.Contains(t, logs.String(), `skipped_1="`+skipped.String()+" ")
-			require.Contains(t, logs.String(), sidecar.ErrAdmissionRequestTooLarge.Error())
+			require.Contains(t, logs.String(), `skipped_1="`+sidecar.ErrAdmissionRequestTooLarge.Error()+`"`)
+			require.NotContains(t, logs.String(), skipped.Txid.String())
 			require.Zero(t, stats.failed)
 			require.False(t, reg.AdmissionPaused(topic))
 			require.Empty(t, calls(bigTx.TxID().String()))
