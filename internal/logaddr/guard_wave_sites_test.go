@@ -110,10 +110,11 @@ func checkLogSites(t *testing.T, sites []logSite, check func(*testing.T, *ast.Ca
 			count := 0
 			ast.Inspect(file, func(node ast.Node) bool {
 				call, ok := node.(*ast.CallExpr)
-				if !ok || len(call.Args) == 0 || !fixtureLogCall(call) {
+				if !ok {
 					return true
 				}
-				if fixtureLogLabel(call.Args[0]) == site.message {
+				msg := fixtureLogMessageIndex(call)
+				if msg >= 0 && msg < len(call.Args) && fixtureLogLabel(call.Args[msg]) == site.message {
 					count++
 					check(t, call, site, positions)
 				}
@@ -126,17 +127,20 @@ func checkLogSites(t *testing.T, sites []logSite, check func(*testing.T, *ast.Ca
 	}
 }
 
-func fixtureLogCall(call *ast.CallExpr) bool {
+func fixtureLogMessageIndex(call *ast.CallExpr) int {
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
-		return false
+		return -1
 	}
 	switch sel.Sel.Name {
 	case "Debug", "Info", "Warn", "Error":
-		return true
-	default:
-		return false
+		return 0
+	case "WarnLookup":
+		if fixtureLogLabel(sel.X) == "lookupguard" {
+			return 1
+		}
 	}
+	return -1
 }
 
 func fixtureLogLabel(expr ast.Expr) string {
@@ -154,14 +158,20 @@ func fixtureLogLabel(expr ast.Expr) string {
 func checkFixtureLogFields(t *testing.T, call *ast.CallExpr, site logSite, positions *token.FileSet) {
 	t.Helper()
 	pos := positions.Position(call.Pos())
-	if len(call.Args)%2 != 1 {
+	msg := fixtureLogMessageIndex(call)
+	fields := call.Args[msg+1:]
+	if len(fields)%2 != 0 {
 		t.Fatalf("%s: expected key/value pairs", pos)
 	}
-	for i := 1; i < len(call.Args); i += 2 {
-		field := fixtureLogLabel(call.Args[i])
+	for i := 0; i < len(fields); i += 2 {
+		field := fixtureLogLabel(fields[i])
+		if msg == 1 && field != "error_class" {
+			t.Errorf("%s: unexpected lookup diagnostic field %q", pos, field)
+			continue
+		}
 		switch field {
 		case "error_class":
-			errClass, ok := call.Args[i+1].(*ast.CallExpr)
+			errClass, ok := fields[i+1].(*ast.CallExpr)
 			if ok {
 				sel, ok := errClass.Fun.(*ast.SelectorExpr)
 				if ok && fixtureLogLabel(sel.X) == "netguard" && sel.Sel.Name == "ErrorClass" {

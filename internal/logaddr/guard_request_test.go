@@ -3,8 +3,11 @@ package logaddr
 import (
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
 // Each marker is a distinct sink, so one detection cannot satisfy another.
@@ -83,6 +86,37 @@ func h(r *http.Request, w writer) {
 }
 `
 	checkGuardFixtureLines(t, source)
+}
+
+func TestGuardSummarizesWarnLookupDetails(t *testing.T) {
+	const source = `package lookupguard
+import "net/http"
+func logFixture(r *http.Request) {
+	WarnLookup(r.Context(), "fixed")
+	WarnLookup(r.Context(), "fixed", "id", r.PathValue("id"))
+}
+`
+	_, current, _, _ := runtime.Caller(0)
+	dir := filepath.Join(filepath.Dir(current), "..", "overlay", "lookupguard")
+	fixture := filepath.Join(dir, "logaddr_fixture.go")
+	pkgs, err := packages.Load(&packages.Config{
+		Mode: loadMode, Dir: dir, Overlay: map[string][]byte{fixture: []byte(source)},
+	}, ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || packages.PrintErrors(pkgs) != 0 {
+		t.Fatalf("could not load lookupguard for the fixture")
+	}
+	var lines []int
+	for _, f := range scanModule(pkgs, false).findings {
+		if f.pos.Filename == fixture {
+			lines = append(lines, f.pos.Line)
+		}
+	}
+	if len(lines) != 1 || lines[0] != 5 {
+		t.Fatalf("WarnLookup fixture findings at lines %v, want a finding only at the tainted details call on line 5", lines)
+	}
 }
 
 func checkGuardFixtureLines(t *testing.T, source string) {

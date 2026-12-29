@@ -71,62 +71,82 @@ func checkCompleteFallback(t *testing.T, eng *engine.Engine, presentation, recov
 
 func completeFallbackOutpoints(t *testing.T, wire string, w *httptest.ResponseRecorder) []string {
 	t.Helper()
-	var outpoints []string
 	switch wire {
 	case "json":
-		var answer lookup.LookupAnswer
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
-		require.Equal(t, lookup.AnswerTypeOutputList, answer.Type)
-		for _, item := range answer.Outputs {
-			require.NotNil(t, item)
-			tx, err := transaction.NewTransactionFromBEEF(item.Beef)
-			require.NoError(t, err)
-			require.Less(t, int(item.OutputIndex), len(tx.Outputs))
-			require.NotNil(t, tx.Outputs[item.OutputIndex])
-			outpoints = append(outpoints, fmt.Sprintf("%s.%d", tx.TxID(), item.OutputIndex))
-		}
+		return decodeJSONLookupOutpoints(t, w)
 	case "binary":
-		require.Equal(t, "application/octet-stream", w.Header().Get("Content-Type"))
-		r := util.NewReader(w.Body.Bytes())
-		count, err := r.ReadVarInt()
-		require.NoError(t, err)
-		for range count {
-			txid, err := r.ReadBytes(32)
-			require.NoError(t, err)
-			vout, err := r.ReadVarInt()
-			require.NoError(t, err)
-			contextLen, err := r.ReadVarInt()
-			require.NoError(t, err)
-			require.Zero(t, contextLen)
-			outpoints = append(outpoints, fmt.Sprintf("%s.%d", hex.EncodeToString(txid), vout))
-		}
-		beef, err := transaction.NewBeefFromBytes(r.Data[r.Pos:])
-		require.NoError(t, err)
-		for _, s := range outpoints {
-			op, err := transaction.OutpointFromString(s)
-			require.NoError(t, err)
-			tx := beef.FindTransactionByHash(&op.Txid)
-			require.NotNil(t, tx)
-			require.Less(t, int(op.Index), len(tx.Outputs))
-			require.NotNil(t, tx.Outputs[op.Index])
-		}
+		return decodeBinaryLookupOutpoints(t, w)
 	case "shim":
-		var answer struct {
-			Type    string
-			Outputs []struct {
-				Txid         string
-				Vout         uint32
-				OutputScript []byte
-			}
-		}
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
-		require.Equal(t, "output-list", answer.Type)
-		for _, item := range answer.Outputs {
-			require.NotEmpty(t, item.OutputScript)
-			outpoints = append(outpoints, fmt.Sprintf("%s.%d", item.Txid, item.Vout))
-		}
+		return decodeShimLookupOutpoints(t, w)
 	default:
 		t.Fatalf("unknown lookup wire %q", wire)
+	}
+	return nil
+}
+
+func decodeJSONLookupOutpoints(t *testing.T, w *httptest.ResponseRecorder) []string {
+	t.Helper()
+	var outpoints []string
+	var answer lookup.LookupAnswer
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+	require.Equal(t, lookup.AnswerTypeOutputList, answer.Type)
+	for _, item := range answer.Outputs {
+		require.NotNil(t, item)
+		tx, err := transaction.NewTransactionFromBEEF(item.Beef)
+		require.NoError(t, err)
+		require.Less(t, int(item.OutputIndex), len(tx.Outputs))
+		require.NotNil(t, tx.Outputs[item.OutputIndex])
+		outpoints = append(outpoints, fmt.Sprintf("%s.%d", tx.TxID(), item.OutputIndex))
+	}
+	return outpoints
+}
+
+func decodeBinaryLookupOutpoints(t *testing.T, w *httptest.ResponseRecorder) []string {
+	t.Helper()
+	var outpoints []string
+	require.Equal(t, "application/octet-stream", w.Header().Get("Content-Type"))
+	r := util.NewReader(w.Body.Bytes())
+	count, err := r.ReadVarInt()
+	require.NoError(t, err)
+	for range count {
+		txid, err := r.ReadBytes(32)
+		require.NoError(t, err)
+		vout, err := r.ReadVarInt()
+		require.NoError(t, err)
+		contextLen, err := r.ReadVarInt()
+		require.NoError(t, err)
+		require.Zero(t, contextLen)
+		outpoints = append(outpoints, fmt.Sprintf("%s.%d", hex.EncodeToString(txid), vout))
+	}
+	beef, err := transaction.NewBeefFromBytes(r.Data[r.Pos:])
+	require.NoError(t, err)
+	for _, s := range outpoints {
+		op, err := transaction.OutpointFromString(s)
+		require.NoError(t, err)
+		tx := beef.FindTransactionByHash(&op.Txid)
+		require.NotNil(t, tx)
+		require.Less(t, int(op.Index), len(tx.Outputs))
+		require.NotNil(t, tx.Outputs[op.Index])
+	}
+	return outpoints
+}
+
+func decodeShimLookupOutpoints(t *testing.T, w *httptest.ResponseRecorder) []string {
+	t.Helper()
+	var outpoints []string
+	var answer struct {
+		Type    string
+		Outputs []struct {
+			Txid         string
+			Vout         uint32
+			OutputScript []byte
+		}
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &answer))
+	require.Equal(t, "output-list", answer.Type)
+	for _, item := range answer.Outputs {
+		require.NotEmpty(t, item.OutputScript)
+		outpoints = append(outpoints, fmt.Sprintf("%s.%d", item.Txid, item.Vout))
 	}
 	return outpoints
 }

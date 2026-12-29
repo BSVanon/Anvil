@@ -35,15 +35,23 @@ func TestCompleteLookupNotificationWhollyInsideSelection(t *testing.T) {
 	inner, _ := eng.GetLookupService(name)
 	entered, release := make(chan struct{}), make(chan struct{})
 	close(release)
+	notifier := &notifyingCompleteLookup{inner, entered, release}
 	var view engine.LookupService
 	candidate := selectingCompleteLookup{
-		LookupService: notifyingCompleteLookup{inner, entered, release},
+		LookupService: notifier,
 		selecting: func(ctx context.Context) error {
 			return view.OutputAdmittedByTopic(ctx, &engine.OutputAdmittedByTopic{Topic: topics.UMPTopicName})
 		},
 	}
 	view = wrapLookup(name, countingLookup{inner: candidate, reg: health.Default})
 	eng.RegisterLookupService(name, view)
+	all := view.(lookupguard.CompleteService)
+	_, _, settled, err := all.LookupAll(t.Context(), &lookup.LookupQuestion{Service: name})
+	if err != nil || settled {
+		t.Fatalf("settled with a notification wholly inside selection: %t, %v", settled, err)
+	}
+	// Give the HTTP request its own notification signal.
+	notifier.entered = make(chan struct{})
 	assertComplete(t, completeLookupRequest(NewHandlers(eng), completeHashQuery, false, "1"), 0, false)
 }
 

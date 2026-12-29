@@ -1375,10 +1375,11 @@ the trustworthy field; this route carries no such flag.
 The value is the author's `strict` or `federated` term from BRC-183, Using
 the Terms. Anvil defines the JSON member and leaves conformance to the author.
 Adding or changing `mode` changes the declaration's byte fingerprint and
-selects a new index generation on the next boot. If stored outputs need
-to be indexed there, the node reports `reindex_suggested`. The operator
-can rebuild that index from stored outputs with `anvil topic reindex`
-while the daemon is stopped.
+selects a new index generation. On startup the node builds that generation
+from stored outputs before serving overlay traffic. It reports
+`reindex_suggested` if the rebuild is incomplete and retries at the next
+start. If an index has current coverage and is marked dirty, stop the
+daemon and run `anvil topic reindex MANAGER`.
 Version 3.10.x refuses `mode` as an unknown member and names outside its
 grammar with `bad_name`. Wait until every host runs v3.11.0 before using
 either feature. Remove `mode` before downgrading.

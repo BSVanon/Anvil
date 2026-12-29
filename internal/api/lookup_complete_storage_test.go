@@ -165,7 +165,16 @@ func TestCompleteLookupStoredBEEFFailure(t *testing.T) {
 			_, err = eng.Submit(t.Context(), tagged, engine.SubmitModeHistorical, nil)
 			require.NoError(t, err)
 			selector := fmt.Sprintf(`{"presentationHash":%q}`, completePresentation)
-			checkCompleteStoredRoutes(t, eng, []string{selector}, "1", "false")
+			checkOutputs := func(phase string, want ...string) {
+				t.Run(phase, func(t *testing.T) {
+					runCompleteStoredRoutes(t, eng, []string{selector}, func(t *testing.T, _, wire string, w *httptest.ResponseRecorder) {
+						require.Equal(t, "1", w.Header().Get("X-Overlay-Total"))
+						require.Equal(t, "false", w.Header().Get("X-Overlay-Complete"))
+						require.ElementsMatch(t, want, completeFallbackOutpoints(t, wire, w))
+					})
+				})
+			}
+			checkOutputs("healthy", op.String())
 			subject, damaged := op.Txid.String(), op.Txid.String()
 			if fault != "subject" {
 				ancillary := chainhash.DoubleHashH([]byte("ancillary fixture"))
@@ -175,7 +184,7 @@ func TestCompleteLookupStoredBEEFFailure(t *testing.T) {
 			if fault != "missing ancillary" {
 				require.NoError(t, db.Put([]byte("beef3:"+damaged), []byte{0xff}, nil))
 			}
-			checkCompleteStoredRoutes(t, eng, []string{selector}, "1", "false")
+			checkOutputs("damaged")
 		})
 	}
 }

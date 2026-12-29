@@ -270,8 +270,8 @@ Configuration is separate from fixed caps.
 
 ## Index currency and recovery
 
-A declared lookup namespace gains current coverage when a seed, boot rebuild,
-or offline `anvil topic reindex` accounts for all applicable stored outputs.
+A declared lookup namespace gains current coverage when a migration seed or
+an index rebuild accounts for all applicable stored outputs.
 Each canonical submit, GASP graph commit, or advertisement sync is one attempt
 with its own token. Before that attempt can
 store an admitted output or apply a declared removal, the node persists a
@@ -286,18 +286,23 @@ and a different transaction pending at the same outpoint, preserve separately
 owned intents. If an attempt returns with an index change unfinished, the
 namespace is marked for reindex before that attempt's record is deleted.
 
-A pending intent found at boot, a callback error or panic after storage, an
-interrupted rebuild, a missing completion marker, a declaration fingerprint
-switched away and later restored, or a retired v3.8 lookup-prefix change reports
-`reindex_suggested`. The live warning appears in `GET /admin/topics`, `/status`,
-and doctor output. Serving and admission continue while it is present. Stop the
-daemon and run `anvil topic reindex MANAGER` to complete a rebuild, clear dirty
-state and pending intents, and write the completion marker together.
+At startup the daemon rebuilds indexes with unknown coverage from stored
+outputs before serving overlay traffic. This includes missing or outdated
+completion markers, interrupted rebuilds, restored declaration fingerprints,
+and completion markers invalidated by a change to a retired v3.8 lookup prefix.
+An incomplete rebuild reports `reindex_suggested` and is retried at the next
+start.
 
-If the process stops after an attempt writes its intent, cleanup cannot run.
-The record remains durable, and boot marks the namespace for reindex even when
-the stop happened before overlay storage changed. Ordinary returned errors and
-recovered panics reconcile each attempt-owned intent before returning.
+A dirty index with a current coverage marker reports `reindex_suggested`.
+The warning appears in `GET /admin/topics`, `/status`, and doctor output.
+Serving and admission continue while it is present. For a dirty current-version
+index, stop the daemon and run `anvil topic reindex MANAGER` to rebuild it,
+clear dirty state and pending intents, and write the completion marker together.
+
+If the process stops after an attempt writes its intent, the record remains
+durable. Startup marks the namespace dirty even when the stop happened before
+overlay storage changed. Ordinary returned errors and recovered panics reconcile
+each attempt-owned intent before returning.
 
 ## Restart, stored data, and drift
 
