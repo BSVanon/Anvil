@@ -102,6 +102,9 @@ func TestSidecarStateWireFixture(t *testing.T) {
 	cli(false, "add", input, "--json")
 	cli(false, "set", "third", input)
 	cli(false, "remove", "third", "--json")
+	for i := range observations {
+		maskCompleteLookupCORS(observations[i].Headers)
+	}
 	data, err := json.MarshalIndent(observations, "", "  ")
 	require.NoError(t, err)
 	data = append(data, '\n')
@@ -148,4 +151,16 @@ func maskGoldenVersion(t *testing.T, golden []byte) []byte {
 	out, err := json.MarshalIndent(recorded, "", "  ")
 	require.NoError(t, err)
 	return append(out, '\n')
+}
+
+// maskCompleteLookupCORS removes the three CORS names complete lookup answers
+// added after this golden was captured, as the lookup goldens do
+// (internal/api/lookup_legacy_golden_test.go), so the side-car wire stays pinned.
+func maskCompleteLookupCORS(headers http.Header) {
+	if allow := headers.Get("Access-Control-Allow-Headers"); allow != "" {
+		headers.Set("Access-Control-Allow-Headers", strings.ReplaceAll(allow, ", X-Overlay-Want-Complete", ""))
+	}
+	if expose := headers.Get("Access-Control-Expose-Headers"); expose != "" {
+		headers.Set("Access-Control-Expose-Headers", strings.ReplaceAll(expose, ", X-Overlay-Complete, X-Overlay-Total", ""))
+	}
 }
