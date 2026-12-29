@@ -30,7 +30,12 @@ type outsideCalls struct {
 
 func guardOutsideCalls(t *testing.T) *outsideCalls {
 	t.Helper()
-	g := &outsideCalls{next: http.DefaultTransport}
+	return guardOutsideCallsThrough(t, http.DefaultTransport)
+}
+
+func guardOutsideCallsThrough(t *testing.T, next http.RoundTripper) *outsideCalls {
+	t.Helper()
+	g := &outsideCalls{next: next}
 	oldClient, oldTransport := http.DefaultClient, http.DefaultTransport
 	http.DefaultTransport = g
 	netguard.SetRoundTripperForTest(t, g)

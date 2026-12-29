@@ -27,18 +27,21 @@ import (
 	levelstorage "github.com/syndtr/goleveldb/leveldb/storage"
 )
 
+const faultOperatorToken = "fixture-operator"
+
 type faultNode struct {
-	t         *testing.T
-	dir       string
-	net       *faultNetwork
-	rt        *nodeRuntime
-	api       *api.Server
-	handler   http.Handler
-	mempool   *txrelay.Mempool
-	journal   *faultJournal
-	logs      faultLogBuffer
-	passDone  <-chan struct{}
-	configure func(*nodeRuntime)
+	t             *testing.T
+	dir           string
+	net           *faultNetwork
+	rt            *nodeRuntime
+	api           *api.Server
+	handler       http.Handler
+	mempool       *txrelay.Mempool
+	journal       *faultJournal
+	logs          faultLogBuffer
+	passDone      <-chan struct{}
+	configure     func(*nodeRuntime)
+	beforeOverlay func(*nodeRuntime)
 }
 
 func newFaultNode(t *testing.T, dir string, net *faultNetwork, defaultOpen bool) *faultNode {
@@ -84,6 +87,9 @@ func (n *faultNode) boot() {
 	n.rt = &nodeRuntime{cfg: cfg, logger: logger, headerStore: hs, mempool: n.mempool,
 		arcClient: arc, broadcaster: txrelay.NewBroadcaster(n.mempool, arc, logger)}
 	n.rt.addCleanup(func() { _ = hs.Close() })
+	if n.beforeOverlay != nil {
+		n.beforeOverlay(n.rt)
+	}
 	if n.journal == nil {
 		n.rt.wireOverlay()
 	} else {
@@ -100,7 +106,9 @@ func (n *faultNode) boot() {
 	if n.configure != nil {
 		n.configure(n.rt)
 	}
-	n.api = api.NewServer(api.ServerConfig{Logger: logger})
+	n.api = api.NewServer(api.ServerConfig{Logger: logger, HeaderStore: hs, AuthToken: faultOperatorToken,
+		Admin: api.AdminConfig{TopicBoot: n.rt.declaredBoot, TopicHealth: health.Default},
+	})
 	n.rt.v3Handlers.Register(n.api.Mux(), n.api.CorsWrap)
 	n.rt.legacyShim.Register(n.api.Mux(), n.api.CorsWrap)
 	n.handler = n.api.Handler()

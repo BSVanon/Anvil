@@ -46,6 +46,7 @@ type faultResponse struct {
 	Readiness  http.Header
 	Cursor     string
 	Truncated  string
+	Complete   string
 }
 
 func faultRequest(t *testing.T, handler http.Handler, route string, body []byte, topics []string) faultResponse {
@@ -56,6 +57,11 @@ func faultRequest(t *testing.T, handler http.Handler, route string, body []byte,
 func faultRequestWithCursor(t *testing.T, handler http.Handler, route string, body []byte, topics []string, cursor string) faultResponse {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, route, bytes.NewReader(body))
+	return faultCaptureResponse(t, handler, req, route, topics, cursor)
+}
+
+func faultCaptureResponse(t *testing.T, handler http.Handler, req *http.Request, route string, topics []string, cursor string) faultResponse {
+	t.Helper()
 	req.Header.Set("Content-Type", "application/json")
 	if cursor != "" {
 		req.Header.Set(lookupguard.CursorHeader, cursor)
@@ -98,7 +104,7 @@ func faultRequestWithCursor(t *testing.T, handler http.Handler, route string, bo
 	}
 	return faultResponse{Status: w.Code, Body: canonical, Notice: headers.Get("X-Overlay-Notice"),
 		RetryAfter: headers.Get("Retry-After"), Readiness: readiness,
-		Cursor: headers.Get(lookupguard.CursorHeader), Truncated: headers.Get(lookupguard.TruncatedHeader)}
+		Cursor: headers.Get(lookupguard.CursorHeader), Truncated: headers.Get(lookupguard.TruncatedHeader), Complete: headers.Get(lookupguard.CompleteHeader)}
 }
 
 type faultQuery struct {
@@ -113,12 +119,17 @@ func (n *faultNode) lookup(route string, query faultQuery) faultResponse {
 
 func (n *faultNode) lookupWithCursor(route string, query faultQuery, cursor string) faultResponse {
 	n.t.Helper()
+	return faultRequestWithCursor(n.t, n.handler, route, faultLookupBody(n.t, query), nil, cursor)
+}
+
+func faultLookupBody(t *testing.T, query faultQuery) []byte {
+	t.Helper()
 	body, err := json.Marshal(struct {
 		Service string          `json:"service"`
 		Query   json.RawMessage `json:"query"`
 	}{query.service, query.body})
-	require.NoError(n.t, err)
-	return faultRequestWithCursor(n.t, n.handler, route, body, nil, cursor)
+	require.NoError(t, err)
+	return body
 }
 
 type faultWatch struct {
