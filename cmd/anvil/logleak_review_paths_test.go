@@ -18,6 +18,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/gossip"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/nodepost"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -92,6 +93,9 @@ func TestLogLeakFatalListeners(t *testing.T) {
 }
 
 func TestLogLeakNamedPeerFallback(t *testing.T) {
+	prev := logaddr.Current()
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(prev) })
 	eng, _ := newMemberSyncEngine(t, true)
 	auth := &statusSyncClient{status: http.StatusNotFound}
 	var options, canonical int
@@ -112,16 +116,38 @@ func TestLogLeakNamedPeerFallback(t *testing.T) {
 	})}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	peer := "https://peer.example/private-path"
+	peer := "https://fallback-user-sentinel@peer.example:8443/private-path"
 	if err := syncNamedPeer(t.Context(), eng, memberSyncTestTopic, peer, 1, auth, plain, logger, nil); err != nil {
 		t.Fatal(err)
 	}
 	if options != 1 || canonical != 1 || !auth.saw("/private-path/member/requestSyncResponse") {
 		t.Fatalf("member, OPTIONS and canonical requests did not run, options=%d canonical=%d", options, canonical)
 	}
-	if got := logs.String(); !strings.Contains(got, "code=GASP_MEMBER_ROUTE_NOT_FOUND") ||
-		!strings.Contains(got, "peer=peer.example ") || strings.Contains(got, "private-path") {
-		t.Fatalf("unexpected fallback diagnostic %s", got)
+	got := logs.String()
+	require.Contains(t, got, "code=GASP_MEMBER_ROUTE_NOT_FOUND peer=peer.example:8443")
+	for _, forbidden := range []string{"https://", "fallback-user-sentinel", "private-path"} {
+		require.NotContains(t, got, forbidden)
+	}
+}
+
+func TestLogLeakNamedPeerRefusal(t *testing.T) {
+	prev := logaddr.Current()
+	logaddr.SetMode(logaddr.Prefix)
+	t.Cleanup(func() { logaddr.SetMode(prev) })
+	eng, _ := newMemberSyncEngine(t, true)
+	auth := &statusSyncClient{status: http.StatusForbidden}
+	plain := &statusSyncClient{status: http.StatusNoContent}
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	const peer = "https://refused-user-sentinel@198.51.100.17:9443/private"
+	err := syncNamedPeer(t.Context(), eng, memberSyncTestTopic, peer, 1, auth, plain, logger, nil)
+	if err == nil || err.Error() != memberGASPForbiddenCode || auth.calls() != 1 || plain.calls() != 0 {
+		t.Fatalf("member refusal: err=%v, member calls=%d, fallback calls=%d", err, auth.calls(), plain.calls())
+	}
+	if got := logs.String(); !strings.Contains(got, "code="+memberGASPForbiddenCode+" peer=198.51.100.0/24") ||
+		!strings.Contains(got, "topic="+memberSyncTestTopic) || strings.Contains(got, "198.51.100.17") ||
+		strings.Contains(got, "https://") || strings.Contains(got, "refused-user-sentinel") || strings.Contains(got, "/private") {
+		t.Errorf("unexpected member refusal diagnostic: %s", got)
 	}
 }
 

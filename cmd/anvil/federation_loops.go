@@ -254,7 +254,7 @@ func wireV3FederationMintWithRetention(
 		for _, name := range missing {
 			logger.Warn("published topic is not hosted and will not be advertised", "name", name)
 		}
-		logger.Info("selected topics will be published on-chain under the node identity key", "topics", cfg.Overlay.PublishTopics, "public_url", cfg.Node.PublicURL)
+		logger.Info("selected topics will be published on-chain under the node identity key", "topics", cfg.Overlay.PublishTopics)
 		if !mint.journalUnavailable {
 			go runChosenSyncAdvertisements(ctx, v3Eng, adv, plan, publicationTrackers, logger, cfg.Overlay.AdvertiseIntervalSecs, newChosenMintGate(chosenState, logger, mint))
 		}

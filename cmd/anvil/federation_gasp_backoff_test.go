@@ -52,8 +52,8 @@ func TestStandardGASPFailedPullIsSkippedWithoutARequest(t *testing.T) {
 	}
 	out := logs.String()
 	if strings.Count(out, "made no progress; backing off") != 1 || !strings.Contains(out, "window=1h0m0s") ||
-		!strings.Contains(out, "peer=source.invalid ") || strings.Contains(out, standardSyncPeer) {
-		t.Fatalf("want one backoff warning with the peer host and a one-interval window:\n%s", out)
+		strings.Contains(out, "source.invalid") {
+		t.Fatalf("want one backoff warning with a one-interval window and no address:\n%s", out)
 	}
 	if strings.Count(out, "skipped; peer is backing off") != 2 {
 		t.Fatalf("want a skip line for each skipped run:\n%s", out)

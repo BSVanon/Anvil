@@ -4,22 +4,34 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sync"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
-func gaspPageLogging(logger *slog.Logger, topic, endpoint string) (*slog.Logger, string) {
-	logger = logger.With("topic", topic)
-	prefix := "[GASP Sync of " + topic
-	if host := gaspLogPeer(endpoint); host != "" {
-		logger = logger.With("peer", host)
-		prefix += " with " + host
+func gaspLogPeerArgs(endpoint string) []any {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return nil
 	}
-	return logger, prefix + "]"
+	switch parsed.Scheme {
+	case "http", "https":
+		return logaddr.Args("peer", parsed.Host)
+	case "ws", "wss":
+		if host := logaddr.URLHost(endpoint); host != "" {
+			return []any{"peer", host}
+		}
+	}
+	return nil
+}
+
+func gaspPageLogging(logger *slog.Logger, topic, endpoint string) (*slog.Logger, string) {
+	return logger.With(append([]any{"topic", topic}, gaspLogPeerArgs(endpoint)...)...), "[GASP Sync of " + topic + "]"
 }
 
 // syncGASPPage pulls one page the way the pinned gasp.Sync does (go-overlay-

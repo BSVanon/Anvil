@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
@@ -27,23 +28,17 @@ import (
 
 const standardSyncPeer = "http://source.invalid"
 
-func TestGASPPageLoggingUsesDialedHost(t *testing.T) {
-	for _, tc := range []struct{ endpoint, host string }{
-		{"https://user:pass@EXAMPLE.org:9443/private?secret=1#fragment", "example.org:9443"},
-		{"https://[2001:DB8::1]/private", "[2001:db8::1]"},
-		{"https://bad%3Bhost/private", ""},
-		{"private/path", ""},
-	} {
+func TestGASPPageLoggingUsesConfiguredTopicAndFilteredPeer(t *testing.T) {
+	prev := logaddr.Current()
+	logaddr.SetMode(logaddr.Full)
+	t.Cleanup(func() { logaddr.SetMode(prev) })
+	for _, scheme := range []string{"https", "wss"} {
 		var output strings.Builder
-		logger, prefix := gaspPageLogging(slog.New(slog.NewTextHandler(&output, nil)), "tm_test", tc.endpoint)
+		endpoint := scheme + "://user:password@192.0.2.45:8443/private?query#fragment"
+		logger, prefix := gaspPageLogging(slog.New(slog.NewTextHandler(&output, nil)), "tm_test", endpoint)
 		logger.Info("GASP sync completed")
-		wantPrefix, wantAttrs := "[GASP Sync of tm_test", "topic=tm_test"
-		if tc.host != "" {
-			wantPrefix += " with " + tc.host
-			wantAttrs += " peer=" + tc.host
-		}
-		if prefix != wantPrefix+"]" || !strings.HasSuffix(output.String(), wantAttrs+"\n") {
-			t.Errorf("endpoint %q: SDK prefix %q, record %q", tc.endpoint, prefix, output.String())
+		if prefix != "[GASP Sync of tm_test]" || !strings.HasSuffix(output.String(), "topic=tm_test peer=192.0.2.45:8443\n") {
+			t.Errorf("%s SDK prefix %q, record %q", scheme, prefix, output.String())
 		}
 	}
 }
@@ -358,7 +353,7 @@ func TestStandardGASPPageCompletesPastRefusedItems(t *testing.T) {
 	}
 	// The pinned engine reports the refused dependency itself and returns a
 	// generic "not all inputs could be resolved" for the item.
-	if !strings.Contains(logs.String(), `msg="GASP page items not admitted" topic=`+memberSyncTestTopic+" peer=source.invalid failed=2 page=2 ") {
+	if !strings.Contains(logs.String(), `msg="GASP page items not admitted" topic=`+memberSyncTestTopic+" failed=2 page=2 ") {
 		t.Fatalf("the refusals were not counted on the page:\n%s", logs.String())
 	}
 	// The warning counts and classifies this page's skipped items, and the run

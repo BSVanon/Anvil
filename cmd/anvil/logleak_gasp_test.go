@@ -49,20 +49,24 @@ func logLeakGASPSHIPBackoff(t *testing.T, mode logaddr.Mode) {
 	source, sourceStore := newMemberSyncEngine(t, false)
 	spend := submitSpendAt(t, source, sourceStore, 1000, 100, provenance.IngressPublic)
 	wantCursor := topScore(t, sourceStore)
-	const host = "192.0.2.45"
+	const host = "192.0.2.45:8443"
+	const healthyHost = "198.51.100.17:9443"
+	const userInfo = "backoff-user-sentinel:backoff-password-sentinel"
 	path := "/" + s.Upstream + "/" + s.TxID + ".0"
-	endpoint := "https://" + host + path
+	endpoint := "https://" + userInfo + "@" + host + path
+	healthyEndpoint := "https://" + healthyHost
 	target, store := newStandardSyncTarget(t)
 	target.SyncConfiguration = map[string]engine.SyncConfiguration{
 		memberSyncTestTopic: {Type: engine.SyncConfigurationSHIP, Concurrency: 1},
 	}
 	advert := syncTestAdvert(t, newFederationTestWallet(t), overlay.ProtocolSHIP, endpoint, memberSyncTestTopic)
+	healthyAdvert := syncTestAdvert(t, newFederationTestWallet(t), overlay.ProtocolSHIP, healthyEndpoint, memberSyncTestTopic)
 	target.LookupResolver = &publicationLookupResolver{answer: &lookup.LookupAnswer{
-		Type: lookup.AnswerTypeOutputList, Outputs: []*lookup.OutputListItem{advert},
+		Type: lookup.AnswerTypeOutputList, Outputs: []*lookup.OutputListItem{advert, healthyAdvert},
 	}}
 	mux := canonicalGASPMux(source)
-	requests := 0
-	client := syncHandlerClient{handler: http.StripPrefix(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var requests, healthyRequests int
+	failing := http.StripPrefix(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Host != host {
 			t.Errorf("dialed host = %q, want %q", r.URL.Host, host)
 			w.WriteHeader(http.StatusBadRequest)
@@ -79,7 +83,15 @@ func logLeakGASPSHIPBackoff(t *testing.T, mode logaddr.Mode) {
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))}
+	}))
+	client := syncHandlerClient{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Host == healthyHost {
+			healthyRequests++
+			_ = json.NewEncoder(w).Encode(gasp.InitialResponse{UTXOList: []*gasp.Output{}})
+			return
+		}
+		failing.ServeHTTP(w, r)
+	})}
 	prev := logaddr.Current()
 	logaddr.SetMode(mode)
 	t.Cleanup(func() { logaddr.SetMode(prev) })
@@ -92,13 +104,16 @@ func logLeakGASPSHIPBackoff(t *testing.T, mode logaddr.Mode) {
 		}
 		run()
 		require.Equal(t, 1, requests)
+		require.Equal(t, 1, healthyRequests)
 		require.False(t, backoff.Allow(endpoint, memberSyncTestTopic))
 		require.True(t, backoff.Allow(host, memberSyncTestTopic))
 		run()
 		require.Equal(t, 1, requests, "a skipped pull must send no requests")
+		require.Equal(t, 2, healthyRequests, "the other peer must still be pulled")
 		time.Sleep(2 * time.Minute)
 		run()
 		require.Greater(t, requests, 1)
+		require.Equal(t, 3, healthyRequests)
 		require.True(t, held(t, store, spend))
 		require.False(t, backoff.Clear(endpoint, memberSyncTestTopic), "recovery must clear the original key")
 		cursor, err := store.GetLastInteraction(ctx, endpoint, memberSyncTestTopic)
@@ -107,7 +122,10 @@ func logLeakGASPSHIPBackoff(t *testing.T, mode logaddr.Mode) {
 	})
 	output := capture.Finish()
 	testlog.Check(t, s.InOutput(output))
-	attrs := " peer=" + host + " topic=" + memberSyncTestTopic
+	require.NotContains(t, output.Log+output.Stdout+output.Stderr, "backoff-user-sentinel")
+	require.NotContains(t, output.Log+output.Stdout+output.Stderr, "backoff-password-sentinel")
+	wantPeer := map[logaddr.Mode]string{logaddr.Prefix: "192.0.2.0/24", logaddr.Full: host}[mode]
+	attrs := " topic=" + memberSyncTestTopic
 	for _, row := range []struct{ level, message, field string }{
 		{"WARN", "GASP sync with peer made no progress; backing off", " error_class=other"},
 		{"DEBUG", "GASP sync skipped; peer is backing off", ""},
@@ -116,13 +134,36 @@ func logLeakGASPSHIPBackoff(t *testing.T, mode logaddr.Mode) {
 		t.Run(row.level, func(t *testing.T) {
 			want := "level=" + row.level + ` msg="` + row.message + `"` + attrs
 			for _, line := range strings.Split(output.AnvilLog, "\n") {
-				if strings.Contains(line, want) && strings.HasSuffix(line, row.field) {
+				if strings.Contains(line, `msg="`+row.message+`"`) && strings.Contains(line, row.field) {
+					requireGASPPeerField(t, line, wantPeer)
+					require.NotContains(t, line, healthyHost)
+					require.NotContains(t, line, "198.51.100.0/24")
+					if mode != logaddr.Full {
+						require.NotContains(t, line, host)
+					}
+					require.Contains(t, line, want)
 					require.NotContains(t, line, " error=")
+					require.NotContains(t, line, "https://")
 					return
 				}
 			}
-			t.Errorf("missing diagnostic %q with suffix %q", want, row.field)
+			t.Errorf("missing diagnostic %q with field %q", want, row.field)
 		})
+	}
+}
+
+func requireGASPPeerField(t *testing.T, line, want string) {
+	t.Helper()
+	var peers []string
+	for _, field := range strings.Fields(line) {
+		if value, ok := strings.CutPrefix(field, "peer="); ok {
+			peers = append(peers, value)
+		}
+	}
+	if want == "" {
+		require.Empty(t, peers, line)
+	} else {
+		require.Equal(t, []string{want}, peers, line)
 	}
 }
 
@@ -198,15 +239,22 @@ func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
 	testlog.Check(t, s.InOutput(output))
 	require.NotEmpty(t, output.ExternalLog, "expected dependency records from the GASP pull")
 	require.NotContains(t, output.ExternalLog, path)
-	attrs := "topic=" + memberSyncTestTopic + " peer=" + host
-	require.Contains(t, output.AnvilLog, `msg="Processing GASP page" `+attrs+` count=1 since=0`)
+	require.NotContains(t, output.ExternalLog, host)
+	wantPeer := map[logaddr.Mode]string{logaddr.Prefix: "192.0.2.0/24", logaddr.Full: host}[mode]
+	attrs := "topic=" + memberSyncTestTopic
+	require.Contains(t, output.AnvilLog, `msg="Processing GASP page" `+attrs)
 	require.Contains(t, output.AnvilLog, `msg="GASP sync completed" `+attrs)
 	require.Equal(t, 1, strings.Count(output.AnvilLog, "GASP page items not admitted"))
 	for _, line := range strings.Split(output.AnvilLog, "\n") {
-		if strings.Contains(line, "GASP page items not admitted") {
+		switch {
+		case strings.Contains(line, `msg="Processing GASP page"`):
+			requireGASPPeerField(t, line, wantPeer)
+			require.Contains(t, line, " count=1 since=0")
+		case strings.Contains(line, "GASP page items not admitted"):
+			requireGASPPeerField(t, line, wantPeer)
 			require.Contains(t, line, `msg="GASP page items not admitted"`)
 			for _, want := range []string{"level=WARN", "topic=" + memberSyncTestTopic,
-				"peer=" + host, "failed=1", "page=1", "first_error=other", "skipped_1=other"} {
+				"failed=1", "page=1", "first_error=other", "skipped_1=other"} {
 				require.Contains(t, strings.Fields(line), want)
 			}
 		}
@@ -282,5 +330,6 @@ func logLeakGASPCursorRestart(t *testing.T) {
 	require.EqualValues(t, 11, durable)
 	output := capture.Finish()
 	testlog.Check(t, s.InOutput(output))
-	require.Contains(t, output.AnvilLog, `msg="Failed to update last interaction" topic=`+topic+` peer=peer.example.org error_class=other`)
+	require.NotContains(t, output.AnvilLog, "peer.example.org")
+	require.Contains(t, output.AnvilLog, `msg="Failed to update last interaction" topic=`+topic+` error_class=other`)
 }

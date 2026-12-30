@@ -6,8 +6,10 @@ func TestLogPrivacyNamedPeerFallbackSource(t *testing.T) {
 	assertPeerSourceFindings(t, map[string]string{
 		"internal/config/config.go": `package config
 type OverlayConfig struct { NamedPeers []string; Provider string }`,
+		"internal/logaddr/logaddr.go": `package logaddr
+func Args(key, addr string) []any { return []any{key, addr} }`,
 		"cmd/anvil/main.go": `package main
-import ("log/slog"; "net/url"; "strings"; "fixture/internal/config")
+import ("log/slog"; "net/url"; "strings"; "fixture/internal/config"; "fixture/internal/logaddr")
 func sanitizeNamedPeers(peers []string) []string {
 	var normalized []string
 	for _, peer := range peers {
@@ -23,7 +25,8 @@ func gaspLogPeer(peer string) string {
 func logFallback(cfg config.OverlayConfig) {
 	for _, peer := range sanitizeNamedPeers(cfg.NamedPeers) {
 		slog.Info("fallback", "peer", peer) // want
-		slog.Info("fallback", "peer", gaspLogPeer(peer))
+		slog.Info("fallback", "peer", gaspLogPeer(peer)) // want
+		slog.Info("fallback", logaddr.Args("peer", gaspLogPeer(peer))...)
 	}
 	slog.Info("fallback", "provider", cfg.Provider)
 }`,

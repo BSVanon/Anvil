@@ -7,14 +7,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/logaddr"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
+	"github.com/BSVanon/Anvil/internal/testlog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -23,6 +26,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
+	"github.com/stretchr/testify/require"
 )
 
 type memberPageManager struct{ outputs []uint32 }
@@ -130,5 +134,64 @@ func TestMemberPageOverDefaultMessageboxBurstCompletes(t *testing.T) {
 	got, err := targetStore.FindUTXOsForTopic(t.Context(), memberSyncTestTopic, 0, 100, false)
 	if err != nil || len(got) != 41 {
 		t.Fatalf("synced outputs = %d, want 41, err=%v", len(got), err)
+	}
+}
+
+func TestLogLeakGT8GR2GASPMemberPagePeer(t *testing.T) {
+	const host = "192.0.2.45:8443"
+	const sentinel = "member-user-sentinel"
+	const peer = "https://" + sentinel + "@" + host
+	for _, tc := range []struct {
+		mode logaddr.Mode
+		want string
+	}{{logaddr.Off, ""}, {logaddr.Prefix, "192.0.2.0/24"}, {logaddr.Full, host}} {
+		t.Run(tc.mode.String(), func(t *testing.T) {
+			source, _ := newMemberSyncEngine(t, true)
+			target, store := newMemberSyncEngine(t, true)
+			tagged, outpoint := memberSyncTaggedBEEF(t)
+			topic := memberSyncTestTopic
+			_, err := source.Submit(provenance.WithIngress(t.Context(), provenance.IngressMember), tagged, engine.SubmitModeHistorical, nil)
+			require.NoError(t, err)
+
+			targetHex, targetWallet := memberFixWallet(t)
+			_, sourceWallet := memberFixWallet(t)
+			handlers := v3engine.NewHandlers(source)
+			srv := api.NewServer(api.ServerConfig{
+				Wallet: sourceWallet,
+				MemberGASP: api.MemberGASPConfig{
+					SyncResponse: http.HandlerFunc(handlers.MemberRequestSyncResponse),
+					ForeignNode:  http.HandlerFunc(handlers.MemberRequestForeignGASPNode),
+					AllowedPeers: []string{targetHex},
+				},
+			})
+			t.Cleanup(srv.Close)
+			prev := logaddr.Current()
+			logaddr.SetMode(tc.mode)
+			t.Cleanup(func() { logaddr.SetMode(prev) })
+			capture := testlog.Start(t)
+			fetch := authhttp.New(targetWallet, authhttp.WithHttpClientTransport(memberPageTransport{handler: srv.Handler()}))
+			plain := &statusSyncClient{status: http.StatusNotFound}
+			require.NoError(t, syncNamedPeer(t.Context(), target, topic, peer, 1, &brc31HTTPClient{fetch: fetch}, plain, slog.Default(), nil))
+			output := capture.Finish()
+
+			require.Zero(t, plain.calls(), "the page must arrive through the authenticated member route")
+			_, err = store.FindOutput(t.Context(), outpoint, &topic, nil, false)
+			require.NoError(t, err)
+			_, after, err := store.GetMemberSyncCursor(t.Context(), peer, topic)
+			require.NoError(t, err)
+			require.Equal(t, outpoint, after)
+			require.NotContains(t, output.Log+output.Stdout+output.Stderr, sentinel)
+			for _, message := range []string{`"Processing GASP page"`, `"GASP sync completed"`} {
+				marker := "msg=" + message
+				require.Equal(t, 1, strings.Count(output.AnvilLog, marker))
+				for _, line := range strings.Split(output.AnvilLog, "\n") {
+					if strings.Contains(line, marker) {
+						requireGASPPeerField(t, line, tc.want)
+						require.NotContains(t, line, "https://")
+						require.NotContains(t, line, "/member")
+					}
+				}
+			}
+		})
 	}
 }
