@@ -12,6 +12,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -78,6 +79,7 @@ var (
 	ErrQuotaExceeded   = &errclass.FixedClass{Class: "lookup_quota", Message: "declared lookup topic quota exceeded"}
 	errBadService      = &errclass.FixedClass{Class: "lookup_service", Message: "declared lookup service does not match"}
 	errBadEvent        = &errclass.FixedClass{Class: "bad_declared_event", Message: "declared lookup event is invalid"}
+	errDamagedRecord   = &errclass.FixedClass{Class: storage.AbandonmentDamagedDeclared, Message: "declared lookup record is damaged"}
 	errBadStore        = errors.New("declared lookup storage record is invalid")
 	errBadNamespace    = errors.New("declared lookup namespace is invalid")
 	errClearIncomplete = &errclass.FixedClass{Class: "lookup_service_failed", Message: "declared lookup clear did not finish"}
@@ -114,6 +116,7 @@ type LookupService struct {
 }
 
 type storedRecord struct {
+	Outpoint   *string         `json:"outpoint,omitempty"`
 	AdmittedAt *int64          `json:"admitted_at,omitempty"`
 	Captures   []storedCapture `json:"captures"`
 	Indexes    []storedIndex   `json:"indexes"`

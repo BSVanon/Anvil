@@ -91,13 +91,14 @@ func (s *LookupService) clear(ctx context.Context) error {
 		batch.Reset()
 		return nil
 	}
+	damage := s.damagePrefix()
 	for iter.Next() {
 		if err := ctx.Err(); err != nil {
 			iter.Release()
 			return fail(err)
 		}
 		key := iter.Key()
-		if bytes.Equal(key, s.dirtyKey) || bytes.HasPrefix(key, s.pending) {
+		if bytes.Equal(key, s.dirtyKey) || bytes.HasPrefix(key, s.pending) || bytes.HasPrefix(key, damage) {
 			continue
 		}
 		batch.Delete(append([]byte(nil), key...))

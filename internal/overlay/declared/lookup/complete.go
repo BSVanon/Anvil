@@ -120,11 +120,7 @@ func decodeCompleteRecord(encoded, primary []byte) (matchedRecord, error) {
 	if !ok || !bytes.Equal(primary, declared.PrimaryKey(outpoint.Txid, outpoint.Index)) {
 		return matchedRecord{}, errBadStore
 	}
-	encoded = bytes.TrimSpace(encoded)
-	if len(encoded) == 0 || encoded[0] != '{' {
-		return matchedRecord{}, errBadStore
-	}
-	record, ok := decodeRecord(encoded)
+	record, ok := decodePrimaryRecord(encoded, primary)
 	if !ok {
 		return matchedRecord{}, errBadStore
 	}

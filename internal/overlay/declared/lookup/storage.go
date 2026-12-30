@@ -35,10 +35,10 @@ func (s *LookupService) secondaryPrefix(index string, valueKey []byte) []byte {
 }
 
 func (s *LookupService) storeCaptures(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64) error {
-	return s.storeCapturesForAttempt(txid, vout, captures, admittedAt, nil, false)
+	return s.storeCapturesForAttempt(txid, vout, captures, admittedAt, nil, false, false)
 }
 
-func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64, attempt *IntentToken, preserveTime bool) error {
+func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64, attempt *IntentToken, preserveTime, trackDamage bool) error {
 	if txid == nil {
 		return errBadEvent
 	}
@@ -46,7 +46,8 @@ func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint3
 	if err != nil {
 		return err
 	}
-	record := storedRecord{AdmittedAt: cloneInt64(admittedAt)}
+	identity := string(declared.PrimaryKey(*txid, vout))
+	record := storedRecord{Outpoint: &identity, AdmittedAt: cloneInt64(admittedAt)}
 	for _, name := range s.storedCaptureNames() {
 		value, present := captures.Get(name)
 		record.Captures = append(record.Captures, storedCapture{Name: name, Present: present, Value: value})
@@ -65,7 +66,7 @@ func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint3
 		return errBadStore
 	}
 	primary := s.primaryKey(*txid, vout)
-	return s.replace(primary, encoded, record, txid, attempt, preserveTime)
+	return s.replace(primary, encoded, record, txid, attempt, preserveTime, trackDamage)
 }
 
 func (s *LookupService) storedCaptureNames() []string {
@@ -91,22 +92,31 @@ func (s *LookupService) storedCaptureNames() []string {
 	return names
 }
 
-func (s *LookupService) replace(primary, encoded []byte, record storedRecord, txid *chainhash.Hash, attempt *IntentToken, preserveTime bool) error {
+func (s *LookupService) replace(primary, encoded []byte, record storedRecord, txid *chainhash.Hash, attempt *IntentToken, preserveTime, trackDamage bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed {
 		return errClearIncomplete
 	}
+	outpoint, ok := primaryOutpoint(primary[len(s.primary):])
+	if !ok {
+		return errBadStore
+	}
+	if err := s.previousDamage(outpoint, trackDamage); err != nil {
+		return err
+	}
 	var old storedRecord
 	oldEncoded, err := storage.ReadResult(s.db.Get(primary, nil))
 	oldBytes := int64(0)
 	if err == nil {
-		if json.Unmarshal(oldEncoded, &old) != nil {
-			return errBadStore
+		old, ok = decodePrimaryRecord(oldEncoded, primary[len(s.primary):])
+		if !ok {
+			return s.dropDamagedRecord(primary, outpoint, nil, attempt, trackDamage)
 		}
 		oldBytes = s.recordBytes(primary, oldEncoded, old)
 		if preserveTime {
 			record.AdmittedAt = old.AdmittedAt
+			record.Outpoint = old.Outpoint
 			encoded, err = json.Marshal(record)
 			if err != nil {
 				return errBadStore
@@ -117,10 +127,6 @@ func (s *LookupService) replace(primary, encoded []byte, record storedRecord, tx
 	}
 	newBytes := s.recordBytes(primary, encoded, record)
 	batch := new(leveldb.Batch)
-	outpoint, ok := primaryOutpoint(primary[len(s.primary):])
-	if !ok {
-		return errBadStore
-	}
 	if err := s.retirePendingTransitionBatch(batch, outpoint, pendingAdmission, txid, attempt); err != nil {
 		return err
 	}
@@ -171,15 +177,18 @@ func (s *LookupService) deleteRecordBatch(batch *leveldb.Batch, primary []byte, 
 }
 
 func (s *LookupService) remove(outpoint *transaction.Outpoint) error {
-	return s.removeForAttempt(outpoint, nil, nil)
+	return s.removeForAttempt(outpoint, nil, nil, false)
 }
 
-func (s *LookupService) removeForAttempt(outpoint *transaction.Outpoint, txid *chainhash.Hash, attempt *IntentToken) error {
+func (s *LookupService) removeForAttempt(outpoint *transaction.Outpoint, txid *chainhash.Hash, attempt *IntentToken, trackDamage bool) error {
 	primary := s.primaryKey(outpoint.Txid, outpoint.Index)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed {
 		return errClearIncomplete
+	}
+	if err := s.previousDamage(outpoint, trackDamage); err != nil {
+		return err
 	}
 	encoded, err := storage.ReadResult(s.db.Get(primary, nil))
 	if isNotFound(err) {
@@ -192,9 +201,9 @@ func (s *LookupService) removeForAttempt(outpoint *transaction.Outpoint, txid *c
 	if err != nil {
 		return err
 	}
-	var record storedRecord
-	if json.Unmarshal(encoded, &record) != nil {
-		return errBadStore
+	record, ok := decodePrimaryRecord(encoded, primary[len(s.primary):])
+	if !ok {
+		return s.dropDamagedRecord(primary, outpoint, txid, attempt, trackDamage)
 	}
 	batch := new(leveldb.Batch)
 	s.deleteRecordBatch(batch, primary, record)

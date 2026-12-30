@@ -70,6 +70,7 @@ func (r *Report) ApplyIndexCompletion(count int, readable, current bool) {
 const IndexCompletionAbandonedID = "overlay.index_completion_abandoned"
 const IndexCompletionAbandonedSummary = "overlay index completion work was abandoned"
 const codeIndexCompletionAbandoned Code = "index_completion_abandoned"
+const codeIndexCompletionDamagedDeclared Code = "damaged_declared_record"
 const codeIndexCompletionDamagedPrimary Code = "damaged_primary"
 const codeIndexCompletionBookkeepingReset Code = "bookkeeping_reset"
 const indexCompletionDamagedPrimarySummary = "overlay index completion found damaged stored data"
@@ -80,7 +81,7 @@ func indexCompletionAbandonedCheck() Definition {
 	def := check("overlay", IndexCompletionAbandonedID, "overlay runtime state is available",
 		"warn when index completion work was abandoned", intField("count"), intField("legacy_without_beef"))
 	def.Optional = true
-	def.ReasonCodes = append(def.ReasonCodes, codeIndexCompletionAbandoned, codeIndexCompletionAbandonmentUnreadable, codeIndexCompletionDamagedPrimary, codeIndexCompletionBookkeepingReset)
+	def.ReasonCodes = append(def.ReasonCodes, codeIndexCompletionAbandoned, codeIndexCompletionAbandonmentUnreadable, codeIndexCompletionDamagedPrimary, codeIndexCompletionDamagedDeclared, codeIndexCompletionBookkeepingReset)
 	return def
 }
 
@@ -94,12 +95,14 @@ func IndexCompletionAbandonmentResult(count, legacyWithoutBEEF int) Result {
 	return result
 }
 
-func IndexCompletionDamageResult(count, legacyWithoutBEEF int, primary, bookkeeping bool) Result {
+func IndexCompletionDamageResult(count, legacyWithoutBEEF int, primary, declared, bookkeeping bool) Result {
 	result := IndexCompletionAbandonmentResult(count, legacyWithoutBEEF)
 	if count > 0 {
 		switch {
 		case bookkeeping:
 			result.Code, result.Summary = codeIndexCompletionBookkeepingReset, indexCompletionBookkeepingResetSummary
+		case declared:
+			result.Code, result.Summary = codeIndexCompletionDamagedDeclared, indexCompletionDamagedPrimarySummary
 		case primary:
 			result.Code, result.Summary = codeIndexCompletionDamagedPrimary, indexCompletionDamagedPrimarySummary
 		}

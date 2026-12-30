@@ -24,6 +24,7 @@ var errMissingAbandonmentTopic = errors.New("storage: missing abandonment topic"
 
 const AbandonmentUndecodable = "undecodable_owed_record"
 const AbandonmentDamagedParent = "damaged_parent_link"
+const AbandonmentDamagedDeclared = "damaged_declared_record"
 const AbandonmentDamagedOutput = "damaged_admission_output"
 const AbandonmentDamagedConsumed = "damaged_consumed_outputs"
 const AbandonmentDamagedIndex = "damaged_txid_index"
@@ -40,6 +41,7 @@ type AbandonedLookup struct {
 	Vout       uint32 `json:"vout"`
 	Service    string `json:"service"`
 	ErrorClass string `json:"error_class"`
+	Correction bool   `json:"correction,omitempty"`
 }
 
 // Abandonment is an operator record. An undecodable debt has no trusted vout.

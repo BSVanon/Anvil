@@ -10,6 +10,7 @@ import (
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
 type owedAttemptTime struct{}
@@ -50,9 +51,9 @@ type owedFailures struct {
 	dirty   bool
 }
 
-func (f *owedFailures) observe(vout uint32, service, class string) string {
+func (f *owedFailures) observe(vout uint32, service, class string, correction bool) string {
 	i := slices.IndexFunc(f.history, func(entry storage.OwedLookupFailure) bool {
-		return entry.Vout == vout && entry.Service == service
+		return entry.Vout == vout && entry.Service == service && entry.Correction == correction
 	})
 	if class == "" {
 		if i >= 0 {
@@ -63,7 +64,7 @@ func (f *owedFailures) observe(vout uint32, service, class string) string {
 	}
 	f.dirty = true
 	failure := storage.OwedLookupFailure{
-		AbandonedLookup: storage.AbandonedLookup{Vout: vout, Service: service, ErrorClass: class},
+		AbandonedLookup: storage.AbandonedLookup{Vout: vout, Service: service, ErrorClass: class, Correction: correction},
 		First:           f.now,
 		Count:           1,
 	}
@@ -81,4 +82,62 @@ func (f *owedFailures) observe(vout uint32, service, class string) string {
 		return class
 	}
 	return ""
+}
+
+type owedReplayAttempt struct {
+	record   *storage.OwedRecord
+	failures owedFailures
+	repair   bool
+}
+
+func (a *owedReplayAttempt) abandonedDamage(vout uint32, service string) bool {
+	return slices.ContainsFunc(a.record.Abandoned, func(entry storage.AbandonedLookup) bool {
+		return entry.Vout == vout && entry.Service == service && entry.ErrorClass == storage.AbandonmentDamagedDeclared
+	})
+}
+
+func (a *owedReplayAttempt) abandonedCorrection(vout uint32, service string) bool {
+	return slices.ContainsFunc(a.record.Abandoned, func(entry storage.AbandonedLookup) bool {
+		return entry.Vout == vout && entry.Service == service && entry.Correction
+	})
+}
+
+func (c *owedCompletion) disposition(ctx context.Context, pair storage.OwedPair, point *transaction.Outpoint, name string, err error, attempt *owedReplayAttempt, correction bool) error {
+	if transientLookupError(err) {
+		return err
+	}
+	declared := c.coord.services[pair.Topic]
+	isDeclared := declared != nil && declared.CompletionServiceName() == name
+	class := ""
+	switch {
+	case isDeclared && declaredlookup.IsDamagedCompletionRecord(err):
+		class = storage.AbandonmentDamagedDeclared
+	case !correction && isDeclared && declaredlookup.IsBadCompletionEvent(err):
+		class = abandonDeclaredEvent
+	case !correction:
+		class = terminalDecodeClass(err)
+	}
+	if class == "" && ctx.Err() == nil {
+		retryClass := retryableLookupClass(err)
+		class = attempt.failures.observe(point.Index, name, retryClass, correction)
+		if attempt.repair {
+			class = retryClass
+		}
+	}
+	if class == "" {
+		return err
+	}
+	if err := c.abandonLookupFailure(pair, point, name, class, correction); err != nil {
+		return err
+	}
+	attempt.failures.observe(point.Index, name, "", correction)
+	if !isDeclared {
+		return nil
+	}
+	if class == storage.AbandonmentDamagedDeclared {
+		if err := declared.ConfirmDamagedCompletionRecord(point); err != nil {
+			return err
+		}
+	}
+	return c.confirmSkipped(pair, attempt.record, point)
 }

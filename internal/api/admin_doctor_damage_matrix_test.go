@@ -15,6 +15,8 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -36,6 +38,7 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 		identity, required, pairDamaged bool
 		repairable                      bool
 	}{
+		{"declared_lookup", "", true, false, true, false},
 		{"output", "ovl3:%[1]s:%[2]s:0", true, false, true, false},
 		{"owed", "owe:%[1]s:%[2]s", false, false, true, false},
 		{"beef", "beef3:%[2]s", true, true, true, false},
@@ -91,6 +94,14 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 				if strings.Contains(family.key, "%") {
 					key = fmt.Appendf(nil, family.key, damaged.Topic, damaged.Txid)
 				}
+				if family.name == "declared_lookup" {
+					loaded, refused := declared.LoadDir(topicsDir, v3engine.ReservedTopicNames())
+					require.Empty(t, refused)
+					require.Len(t, loaded, 1)
+					ns := v3engine.DeclaredNamespace(damaged.Topic, loaded[0].Fingerprint)
+					key = append([]byte(ns+"\x00p:"), declared.PrimaryKey(damaged.Txid, 0)...)
+					require.NoError(t, store.DeleteOutput(t.Context(), &transaction.Outpoint{Txid: damaged.Txid}, damaged.Topic))
+				}
 				if family.name == "active_list" {
 					key = append(key, 0, 0, 0, 0, 0, 0, 0, 1)
 				}
@@ -105,6 +116,11 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 				case "required_absent":
 					require.NoError(t, db.Delete(key, nil))
 				case "identity_mismatch":
+					if family.name == "declared_lookup" {
+						value := fmt.Appendf(nil, `{"outpoint":%q,"captures":[],"indexes":[]}`, declared.PrimaryKey(healthy.Txid, 0))
+						require.NoError(t, db.Put(key, value, nil))
+						break
+					}
 					other := fmt.Appendf(nil, "ovl3:%s:%s:0", healthy.Topic, healthy.Txid)
 					if family.name == "beef" {
 						other = fmt.Appendf(nil, "beef3:%s", healthy.Txid)
@@ -117,6 +133,11 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 				}
 				require.NoError(t, db.Close())
 
+				var lookupFault *completionLookupReadFault
+				var faultyLookupDB *leveldb.DB
+				if family.name == "declared_lookup" && kind == "read_error" {
+					lookupFault, faultyLookupDB = newCompletionLookupReadFault(t, key, []byte(poison))
+				}
 				var previous int
 				for boot := range 2 {
 					db, err := leveldb.OpenFile(path, nil)
@@ -134,7 +155,14 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 						}
 						store = storage.NewForBoot(fault)
 					}
-					eng, err := v3engine.New(&v3engine.Config{Storage: store, LookupDB: db, HeadersStore: head, DeclaredDir: topicsDir, BuiltinTopics: []string{}})
+					cfg := &v3engine.Config{Storage: store, LookupDB: db, HeadersStore: head, DeclaredDir: topicsDir, BuiltinTopics: []string{}}
+					if lookupFault != nil {
+						cfg.LookupDB = faultyLookupDB
+						cfg.OnDeclaredLoad = func(_ []declared.Loaded, _ []declared.Refused, _ map[string]*declaredlookup.LookupService, _ map[string]bool) {
+							lookupFault.fail.Store(true)
+						}
+					}
+					eng, err := v3engine.New(cfg)
 					require.NoError(t, err)
 					srv := completionDoctorServer(store)
 					srv.admin.cfg.RepairOverlayCompletion = func(ctx context.Context) error {
@@ -145,12 +173,20 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 						passes++
 					}
 					for pass := range passes {
+						if lookupFault != nil {
+							lookupFault.fail.Store(true)
+						}
 						if pass == 1 {
 							rec := tokenAdminRequest(srv, http.MethodPost, "/admin/doctor/overlay-completion", "token", "")
 							if kind != "read_error" {
 								assert.Equal(t, http.StatusNoContent, rec.Code)
 							}
 							assert.NotContains(t, rec.Body.String(), poison)
+						}
+						if lookupFault != nil {
+							require.Positive(t, lookupFault.hits.Swap(0))
+							// The lookup query has its own read, independent of the replay fault.
+							lookupFault.fail.Store(false)
 						}
 						svc, ok := eng.GetLookupService(service)
 						require.True(t, ok)
@@ -180,6 +216,12 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 						}
 						if !family.pairDamaged {
 							assert.Contains(t, ids, damaged.Txid.String())
+						}
+						if family.name == "declared_lookup" {
+							assert.NotContains(t, ids, damaged.Txid.String())
+							exists, err := db.Has(key, nil)
+							require.NoError(t, err)
+							assert.False(t, exists)
 						}
 						assert.Zero(t, store.OwedCount())
 						assert.True(t, store.BeginCompletionClaim()())
@@ -211,6 +253,9 @@ func TestAdminDoctorCompletionDamageMatrix(t *testing.T) {
 						row := doctorResultByID(t, completionDoctorRows(t, srv), doctor.IndexCompletionAbandonedID)
 						assert.Equal(t, float64(want), row.Fields["count"])
 						switch family.name {
+						case "declared_lookup":
+							assert.Equal(t, doctor.StatusWarn, row.Status)
+							assert.EqualValues(t, "damaged_declared_record", row.Code)
 						case "active_list":
 							assert.Equal(t, doctor.StatusOK, row.Status)
 							assert.Empty(t, row.Code)

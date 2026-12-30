@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
@@ -23,6 +25,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
+	levelstorage "github.com/syndtr/goleveldb/leveldb/storage"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -54,7 +57,20 @@ func TestCompleteDeclaredAdmissionFailureRestart(t *testing.T) {
 			dir := t.TempDir()
 			var storedID string
 			t.Run("before restart", func(t *testing.T) {
-				f := declaredCompleteSetup(t, dir, goldenDeclaredTopic, goldenDeclaredService, raw)
+				var opener []func(string) (*leveldb.DB, error)
+				var writeFault *declaredIndexWriteFault
+				if fault == "index write" {
+					opener = append(opener, func(path string) (*leveldb.DB, error) {
+						fs, err := levelstorage.OpenFile(path, false)
+						if err != nil {
+							return nil, err
+						}
+						t.Cleanup(func() { require.NoError(t, fs.Close()) })
+						writeFault = &declaredIndexWriteFault{Storage: fs}
+						return leveldb.Open(writeFault, nil)
+					})
+				}
+				f := declaredCompleteSetup(t, dir, goldenDeclaredTopic, goldenDeclaredService, raw, opener...)
 				overlaytest.SeedFundingBlock(t, f.head)
 				tx := overlaytest.SpendingTx(t, neutralCompleteOutputs()...)
 				storedID = tx.TxID().String()
@@ -68,7 +84,6 @@ func TestCompleteDeclaredAdmissionFailureRestart(t *testing.T) {
 					beef, err := tx.BEEF()
 					require.NoError(t, err)
 					called := false
-					primary := []byte(f.namespace + "\x00p:" + tx.TxID().String() + ":0")
 					_, err = v3engine.Submit(t.Context(), f.eng, overlay.TaggedBEEF{
 						Beef: beef, Topics: []string{goldenDeclaredTopic},
 					}, engine.SubmitModeHistorical, func(*overlay.Steak) {
@@ -76,14 +91,13 @@ func TestCompleteDeclaredAdmissionFailureRestart(t *testing.T) {
 						if fault == "all notification writes" {
 							require.NoError(t, f.index.SetReadOnly())
 						} else {
-							// The replacement reads the existing row before its write.
-							require.NoError(t, f.index.Put(primary, []byte("{"), nil))
+							writeFault.fail.Store(true)
 						}
 					})
 					require.True(t, called)
 					require.Error(t, err)
-					if fault == "index write" {
-						require.NoError(t, f.index.Delete(primary, nil))
+					if writeFault != nil {
+						require.True(t, writeFault.hit.Load())
 					}
 					dirty, err := f.index.Has([]byte(f.namespace+"\x00d"), nil)
 					require.NoError(t, err)
@@ -109,6 +123,34 @@ func TestCompleteDeclaredAdmissionFailureRestart(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A failed journal write leaves the pending transition durable and the
+// index row absent. Restart opens the same database without the fault.
+type declaredIndexWriteFault struct {
+	levelstorage.Storage
+	fail, hit atomic.Bool
+}
+
+func (f *declaredIndexWriteFault) Create(fd levelstorage.FileDesc) (levelstorage.Writer, error) {
+	writer, err := f.Storage.Create(fd)
+	if err != nil || fd.Type != levelstorage.TypeJournal {
+		return writer, err
+	}
+	return declaredIndexFaultWriter{Writer: writer, fault: f}, nil
+}
+
+type declaredIndexFaultWriter struct {
+	levelstorage.Writer
+	fault *declaredIndexWriteFault
+}
+
+func (w declaredIndexFaultWriter) Write(p []byte) (int, error) {
+	if w.fault.fail.CompareAndSwap(true, false) {
+		w.fault.hit.Store(true)
+		return 0, errors.New("declared index journal write failed")
+	}
+	return w.Writer.Write(p)
 }
 
 type declaredBudgetStorage struct {

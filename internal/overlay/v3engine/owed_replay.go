@@ -49,10 +49,14 @@ const (
 func (c *owedCompletion) replayOutputs(ctx context.Context, pair storage.OwedPair, record *storage.OwedRecord, services []owedLookup, flight *owedFlight, repair bool) (_ []*transaction.Outpoint, resultErr error) {
 	var children []*transaction.Outpoint
 	var attemptErr error
-	failures := owedFailures{history: record.Failures, now: completionAttemptTime(ctx)}
+	attempt := owedReplayAttempt{
+		record: record, repair: repair,
+		failures: owedFailures{history: record.Failures, now: completionAttemptTime(ctx)},
+	}
+	ctx = declaredlookup.WithCompletionDamageTracking(ctx)
 	defer func() {
-		if failures.dirty {
-			resultErr = errors.Join(resultErr, c.store.SaveOwedLookupFailures(pair, failures.history))
+		if attempt.failures.dirty {
+			resultErr = errors.Join(resultErr, c.store.SaveOwedLookupFailures(pair, attempt.failures.history))
 		}
 	}()
 	var admission struct {
@@ -81,18 +85,29 @@ func (c *owedCompletion) replayOutputs(ctx context.Context, pair storage.OwedPai
 		}
 		if !present {
 			flight.passed.Store(vout, true)
-			attemptErr = errors.Join(attemptErr, c.confirmSkipped(pair, record, point),
-				c.correctOutput(ctx, pair, point, services, false, nil))
+			err := c.correctOutput(ctx, pair, point, services, false, nil, &attempt)
+			if err == nil {
+				err = c.confirmSkipped(pair, record, point)
+			}
+			attemptErr = errors.Join(attemptErr, err)
 			continue
 		}
 
 		admissionAttempted := false
+		confirmSpent := false
 		var payloadErr error
 		for _, service := range services {
 			isDeclared := declared != nil && declared.CompletionServiceName() == service.name
-			if (spent && !retainsSpent(service.LookupService)) || abandonedLookup(record, vout, service.name) {
+			if spent && !retainsSpent(service.LookupService) {
+				confirmSpent = confirmSpent || isDeclared
+				continue
+			}
+			if abandonedLookup(record, vout, service.name) {
 				if isDeclared {
 					attemptErr = errors.Join(attemptErr, c.confirmSkipped(pair, record, point))
+					if attempt.abandonedDamage(vout, service.name) {
+						attemptErr = errors.Join(attemptErr, declared.ConfirmDamagedCompletionRecord(point))
+					}
 				}
 				continue
 			}
@@ -121,40 +136,19 @@ func (c *owedCompletion) replayOutputs(ctx context.Context, pair storage.OwedPai
 			err = c.call(ctx, func() error {
 				return service.OutputAdmittedByTopic(c.checkReplayAdmission(ctx, pair, point), &engine.OutputAdmittedByTopic{Topic: pair.Topic, OutputIndex: vout, AtomicBEEF: admission.beef})
 			})
-			if transientLookupError(err) {
-				attemptErr = errors.Join(attemptErr, err)
-				continue
-			}
-			class = terminalDecodeClass(err)
-			if isDeclared && declaredlookup.IsBadCompletionEvent(err) {
-				class = abandonDeclaredEvent
-			}
-			if class == "" && ctx.Err() == nil {
-				retryClass := retryableLookupClass(err)
-				class = failures.observe(vout, service.name, retryClass)
-				if repair {
-					class = retryClass
-				}
-			}
-			if class != "" {
-				err = c.abandonLookup(pair, point, service.name, class)
-				if err == nil {
-					failures.observe(vout, service.name, "")
-					if isDeclared {
-						err = c.confirmSkipped(pair, record, point)
-					}
-				}
-			}
-			attemptErr = errors.Join(attemptErr, err)
+			attemptErr = errors.Join(attemptErr, c.disposition(ctx, pair, point, service.name, err, &attempt, false))
 		}
 		attemptErr = errors.Join(attemptErr, payloadErr)
 		if err := ctx.Err(); err != nil && !admissionAttempted {
 			return nil, errors.Join(attemptErr, err)
 		}
 		flight.passed.Store(vout, true)
-		present, err = c.recheckOutput(ctx, pair, point, services, admissionAttempted)
+		present, err = c.recheckOutput(ctx, pair, point, services, admissionAttempted, &attempt)
 		if storage.IsDamagedCompletionOutput(err) {
 			err = c.abandonAdmission(pair, record, point, storage.AbandonmentDamagedOutput)
+		}
+		if err == nil && confirmSpent {
+			err = c.confirmSkipped(pair, record, point)
 		}
 		attemptErr = errors.Join(attemptErr, err)
 		if err := ctx.Err(); err != nil {
@@ -188,11 +182,16 @@ func (c *owedCompletion) abandonAdmission(pair storage.OwedPair, record *storage
 }
 
 func (c *owedCompletion) abandonLookup(pair storage.OwedPair, point *transaction.Outpoint, service, class string) error {
+	return c.abandonLookupFailure(pair, point, service, class, false)
+}
+
+func (c *owedCompletion) abandonLookupFailure(pair storage.OwedPair, point *transaction.Outpoint, service, class string, correction bool) error {
+	failure := storage.AbandonedLookup{Vout: point.Index, Service: service, ErrorClass: class, Correction: correction}
 	var guard func(func() error) error
-	if declared := c.coord.services[pair.Topic]; declared != nil && (service == "" || service == declared.CompletionServiceName()) {
+	if declared := c.coord.services[pair.Topic]; declared != nil && (failure.Service == "" || failure.Service == declared.CompletionServiceName()) {
 		guard = declared.WithCompletionAvailable
 	}
-	added, err := c.store.AbandonLookupGuarded(pair, storage.AbandonedLookup{Vout: point.Index, Service: service, ErrorClass: class}, guard)
+	added, err := c.store.AbandonLookupGuarded(pair, failure, guard)
 	return c.reportAbandonment(class, added, err)
 }
 

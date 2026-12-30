@@ -42,7 +42,7 @@ func (s *LookupService) findRecords(ctx context.Context, query parsedQuery, sele
 				}
 				return nil, err
 			}
-			record, ok := decodeRecord(encoded)
+			record, ok := decodePrimaryRecord(encoded, primary[len(s.primary):])
 			if !ok || !s.recordMatches(record, primary[len(s.primary):], selectors) || s.expired(record) {
 				continue
 			}
@@ -83,8 +83,8 @@ func (s *LookupService) scanPrimary(ctx context.Context, query parsedQuery, sele
 		if candidates > maxCandidates {
 			return nil, queryTooBroad()
 		}
-		record, ok := decodeRecord(iter.Value())
 		primary := iter.Key()[len(s.primary):]
+		record, ok := decodePrimaryRecord(iter.Value(), primary)
 		if !ok || !s.recordMatches(record, primary, selectors) || s.expired(record) {
 			continue
 		}

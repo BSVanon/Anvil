@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -13,7 +14,8 @@ import (
 
 type unrecoverableAbandonment string
 
-func (class unrecoverableAbandonment) Error() string { return string(class) }
+func (class unrecoverableAbandonment) Error() string      { return string(class) }
+func (class unrecoverableAbandonment) ErrorClass() string { return string(class) }
 
 const (
 	errAbandonedServiceMissing   unrecoverableAbandonment = "abandoned_lookup_unregistered"
@@ -125,7 +127,7 @@ func (c *owedCompletion) retryAbandonment(ctx context.Context, entry storage.Aba
 		if err := c.store.ResolveAbandonment(entry); err != nil {
 			return err
 		}
-		c.logger.Warn("overlay completion abandonment unrecoverable", "error_class", string(class))
+		c.logger.Warn("overlay completion abandonment unrecoverable", "error_class", errclass.ErrorClass(class))
 		return nil
 	}
 	return c.store.ResolveAbandonment(entry)
@@ -168,14 +170,19 @@ func (c *owedCompletion) restoreAbandonedOutput(ctx context.Context, pair storag
 			return service.OutputAdmittedByTopic(c.checkReplayAdmission(ctx, pair, point), &engine.OutputAdmittedByTopic{Topic: pair.Topic, OutputIndex: point.Index, AtomicBEEF: beef})
 		})
 		if !transientLookupError(err) {
-			if declaredlookup.IsBadCompletionEvent(err) {
+			if declaredlookup.IsDamagedCompletionRecord(err) {
+				terminal, err = unrecoverableAbandonment(storage.AbandonmentDamagedDeclared), nil
+			} else if declaredlookup.IsBadCompletionEvent(err) {
 				terminal, err = errAbandonedDeclaredEvent, nil
 			} else if class := terminalDecodeClass(err); class != "" {
 				terminal, err = unrecoverableAbandonment(class), nil
 			}
 		}
 		flight.passed.Store(point.Index, true)
-		_, correction := c.recheckOutput(ctx, pair, point, []owedLookup{service}, true)
+		_, correction := c.recheckOutput(ctx, pair, point, []owedLookup{service}, true, nil)
+		if declaredlookup.IsDamagedCompletionRecord(correction) {
+			terminal, correction = unrecoverableAbandonment(storage.AbandonmentDamagedDeclared), nil
+		}
 		result = errors.Join(result, err, correction)
 	}
 	if !matched {

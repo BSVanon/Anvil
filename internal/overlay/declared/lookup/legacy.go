@@ -26,7 +26,7 @@ func (s *LookupService) CompatibilityMetadata(outpoint *transaction.Outpoint) (m
 	if err != nil {
 		return nil, false, err
 	}
-	record, valid := decodeRecord(encoded)
+	record, valid := decodePrimaryRecord(encoded, declared.PrimaryKey(outpoint.Txid, outpoint.Index))
 	if !valid {
 		return nil, false, errBadStore
 	}

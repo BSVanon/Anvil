@@ -2292,9 +2292,11 @@ When the overlay engine is running and completion abandonment counters are unava
 `overlay.index_completion_abandoned` warns with `index_completion_abandonment_unreadable` and omits both counts.
 The row's `legacy_without_beef` field counts older topic and transaction pairs kept without their transaction data.
 Lookup answers already omit those records. No action is needed. The row's status depends on the active abandonment `count`.
-The row uses `damaged_primary` for terminal damage to stored completion data and
-`bookkeeping_reset` when an unrecoverable counter was reset. If both are active,
-`bookkeeping_reset` takes precedence. The report gives the active count and a fixed
+The row uses `damaged_declared_record` for a damaged declared lookup row,
+`damaged_primary` for other terminal damage to stored completion data, and
+`bookkeeping_reset` when an unrecoverable counter was reset. When several
+classes are active, bookkeeping resets take precedence, followed by damaged
+declared lookup rows. The report gives the active count and a fixed
 summary. Individual dispositions are available through the operator repair route.
 `POST /admin/doctor/overlay-completion` runs one repair pass and returns HTTP
 204. If a pass is already running, it returns HTTP 503 with code

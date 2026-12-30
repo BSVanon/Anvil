@@ -95,11 +95,11 @@ func (s *Server) overlayCompletionDoctorRow() doctor.Result {
 		return doctor.IndexCompletionAbandonmentUnreadableResult()
 	}
 	if source, ok := s.admin.cfg.TopicCompletion.(interface {
-		CompletionDamageKinds() (bool, bool, error)
+		CompletionDamageKinds() (bool, bool, bool, error)
 	}); ok && count > 0 {
-		primary, bookkeeping, err := source.CompletionDamageKinds()
+		primary, declared, bookkeeping, err := source.CompletionDamageKinds()
 		if err == nil {
-			return doctor.IndexCompletionDamageResult(count, legacy, primary, bookkeeping)
+			return doctor.IndexCompletionDamageResult(count, legacy, primary, declared, bookkeeping)
 		}
 	}
 	return doctor.IndexCompletionAbandonmentResult(count, legacy)

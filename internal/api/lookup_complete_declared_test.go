@@ -56,10 +56,14 @@ type declaredCompleteFixture struct {
 	head      *headers.Store
 }
 
-func declaredCompleteSetup(t *testing.T, dir, topic, service string, raw []byte) declaredCompleteFixture {
+func declaredCompleteSetup(t *testing.T, dir, topic, service string, raw []byte, openLookup ...func(string) (*leveldb.DB, error)) declaredCompleteFixture {
 	t.Helper()
 	t.Cleanup(health.Default.Reset)
-	index, err := leveldb.OpenFile(filepath.Join(dir, "lookup"), nil)
+	open := func(path string) (*leveldb.DB, error) { return leveldb.OpenFile(path, nil) }
+	if len(openLookup) > 0 {
+		open = openLookup[0]
+	}
+	index, err := open(filepath.Join(dir, "lookup"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, index.Close()) })
 	outputs, err := leveldb.OpenFile(filepath.Join(dir, "outputs"), nil)

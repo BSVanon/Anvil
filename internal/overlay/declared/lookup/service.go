@@ -99,11 +99,17 @@ func (s *LookupService) loadUsage() error {
 }
 
 func (s *LookupService) scanUsage() (int64, error) {
+	return s.scanUsageKeeping(func(_, _ []byte) bool { return true })
+}
+
+func (s *LookupService) scanUsageKeeping(keep func(key, value []byte) bool) (int64, error) {
 	var used int64
 	for _, prefix := range [][]byte{s.primary, s.index} {
 		iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
 		for iter.Next() {
-			used += int64(len(iter.Key()) + len(iter.Value()))
+			if keep(iter.Key(), iter.Value()) {
+				used += int64(len(iter.Key()) + len(iter.Value()))
+			}
 		}
 		err := storage.WrapReadError(iter.Error())
 		iter.Release()
@@ -137,9 +143,19 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 		return errBadEvent
 	}
 	boot := overlayctx.IsBootAdmission(ctx)
+	trackDamage := tracksCompletionDamage(ctx)
 	if boot {
-		if present, err := storage.ReadResult(s.db.Has(s.primaryKey(*txid, payload.OutputIndex), nil)); present || err != nil {
+		point := &transaction.Outpoint{Txid: *txid, Index: payload.OutputIndex}
+		if err := s.previousDamage(point, trackDamage); err != nil {
 			return err
+		}
+		primary := s.primaryKey(*txid, payload.OutputIndex)
+		encoded, err := storage.ReadResult(s.db.Get(primary, nil))
+		if err != nil && !isNotFound(err) {
+			return err
+		}
+		if _, valid := decodePrimaryRecord(encoded, primary[len(s.primary):]); valid {
+			return nil
 		}
 	}
 	captures, ok, err := s.extractor.Extract(ctx, tx, payload.OutputIndex)
@@ -163,7 +179,7 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 	if token, ok := IntentTokenFromContext(ctx); ok {
 		attempt = &token
 	}
-	return s.storeCapturesForAttempt(txid, payload.OutputIndex, captures, &seconds, attempt, true)
+	return s.storeCapturesForAttempt(txid, payload.OutputIndex, captures, &seconds, attempt, true, trackDamage)
 }
 
 // MarkDirty records that storage committed an output whose declared index
@@ -213,7 +229,7 @@ func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputS
 	if token, ok := IntentTokenFromContext(ctx); ok {
 		attempt = &token
 	}
-	return s.removeForAttempt(payload.Outpoint, payload.SpendingTxid, attempt)
+	return s.removeForAttempt(payload.Outpoint, payload.SpendingTxid, attempt, tracksCompletionDamage(ctx))
 }
 
 func (s *LookupService) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
@@ -223,7 +239,11 @@ func (s *LookupService) OutputNoLongerRetainedInHistory(ctx context.Context, out
 	if outpoint == nil || topic != s.declaration.Manager {
 		return nil
 	}
-	return s.remove(outpoint)
+	var attempt *IntentToken
+	if token, ok := IntentTokenFromContext(ctx); ok {
+		attempt = &token
+	}
+	return s.removeForAttempt(outpoint, nil, attempt, tracksCompletionDamage(ctx))
 }
 
 func (s *LookupService) OutputEvicted(ctx context.Context, outpoint *transaction.Outpoint) error {

@@ -267,7 +267,7 @@ func (c *owedCompletion) completeOwed(ctx context.Context, eng *engine.Engine, p
 	return c.store.SettleOwed(replay, &overlay.AppliedTransaction{Topic: pair.Topic, Txid: &pair.Txid}, c.missingDeclaredLookup(eng, pair.Topic))
 }
 
-func (c *owedCompletion) recheckOutput(ctx context.Context, pair storage.OwedPair, point *transaction.Outpoint, services []owedLookup, admissionAttempted bool) (bool, error) {
+func (c *owedCompletion) recheckOutput(ctx context.Context, pair storage.OwedPair, point *transaction.Outpoint, services []owedLookup, admissionAttempted bool, attempt *owedReplayAttempt) (bool, error) {
 	if admissionAttempted {
 		// An attempted admission may have written a stale row. Give the
 		// correction its own deadline and preserve the replay values.
@@ -279,10 +279,10 @@ func (c *owedCompletion) recheckOutput(ctx context.Context, pair storage.OwedPai
 	if err != nil || (present && !spent) {
 		return present, err
 	}
-	return present, c.correctOutput(ctx, pair, point, services, present, spender)
+	return present, c.correctOutput(ctx, pair, point, services, present, spender, attempt)
 }
 
-func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPair, point *transaction.Outpoint, services []owedLookup, present bool, spender *chainhash.Hash) error {
+func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPair, point *transaction.Outpoint, services []owedLookup, present bool, spender *chainhash.Hash, attempt *owedReplayAttempt) error {
 	var beef []byte
 	var err error
 	if present {
@@ -295,6 +295,13 @@ func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPai
 		}
 	}
 	for _, service := range services {
+		if attempt != nil && attempt.abandonedCorrection(point.Index, service.name) {
+			declared := c.coord.services[pair.Topic]
+			if declared != nil && declared.CompletionServiceName() == service.name && attempt.abandonedDamage(point.Index, service.name) {
+				err = errors.Join(err, declared.ConfirmDamagedCompletionRecord(point))
+			}
+			continue
+		}
 		callbackErr := c.call(ctx, func() error {
 			if !present {
 				return service.OutputNoLongerRetainedInHistory(ctx, point, pair.Topic)
@@ -303,11 +310,13 @@ func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPai
 				Topic: pair.Topic, Outpoint: point, SpendingTxid: spender, SpendingAtomicBEEF: beef,
 			})
 		})
+		if attempt != nil {
+			callbackErr = c.disposition(ctx, pair, point, service.name, callbackErr, attempt, true)
+		}
 		err = errors.Join(err, callbackErr)
 	}
 	return err
 }
-
 func (c *owedCompletion) call(ctx context.Context, callback func() error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
