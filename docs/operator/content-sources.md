@@ -25,8 +25,9 @@ tx_folder_min_free_bytes = 1073741824
 
 - `tx_folder` is empty (off) by default. When set, it must be an absolute path. If it is
   inside the data directory, the daemon creates a missing folder at startup. Otherwise it
-  logs one warning if the path is missing, inaccessible or not a directory, and treats every
-  read as a miss until it is usable.
+  logs one warning naming `content.tx_folder` if the folder is missing, inaccessible or
+  not a directory. An inspection failure includes an error class. Reads miss until the
+  configured folder is usable.
 - `tx_folder_max_bytes` caps how large a single file may be before the node refuses to read
   it; the default, 100,000,000 bytes, matches the miners' published per-transaction limit.
 - `tx_folder_min_free_bytes` requires 1 GiB free space before a folder write by default.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -36,8 +37,9 @@ var (
 )
 
 type latestDiscoveryDeps struct {
-	hosted func() (autoLatestRelease, error)
-	chain  func() (autoLatestRelease, error)
+	automatic bool
+	hosted    func() (autoLatestRelease, error)
+	chain     func() (autoLatestRelease, error)
 }
 
 // discoverySourceFailure is one release source's failure.
@@ -69,12 +71,45 @@ func (e *discoverySourcesFailedError) Unwrap() []error {
 	return errs
 }
 
+// automaticDiscoveryDiagnostic names each attempted source without forwarding
+// its upstream response or transport error text to the journal.
+func automaticDiscoveryDiagnostic(err error) string {
+	var sources *discoverySourcesFailedError
+	if !errors.As(err, &sources) {
+		return upgradeDiagnostic("resolve latest release", err)
+	}
+	reasons := make([]string, 0, len(sources.failures))
+	for _, failure := range sources.failures {
+		reason := publicerr.Message(failure.err, "discovery request failed")
+		if isHTTPStatus(failure.err, http.StatusTooManyRequests) {
+			reason = "discovery rate limit exceeded"
+		}
+		reasons = append(reasons, failure.source+": "+upgradeDiagnostic(reason, failure.err))
+	}
+	return "resolve latest release (" + strings.Join(reasons, "; ") + ")"
+}
+
+func automaticDiscoverySourceError(source string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &discoverySourcesFailedError{failures: []discoverySourceFailure{{source: source, err: err}}}
+}
+
 func resolveByDiscovery(mode string, deps latestDiscoveryDeps) (autoLatestRelease, error) {
 	switch mode {
 	case config.UpgradeDiscoveryHosted:
-		return deps.hosted()
+		release, err := deps.hosted()
+		if deps.automatic {
+			err = automaticDiscoverySourceError("hosted", err)
+		}
+		return release, err
 	case config.UpgradeDiscoveryChain:
-		return deps.chain()
+		release, err := deps.chain()
+		if deps.automatic {
+			err = automaticDiscoverySourceError("chain", err)
+		}
+		return release, err
 	case config.UpgradeDiscoveryHostedThenChain:
 		release, hostedErr := deps.hosted()
 		if hostedErr == nil {
@@ -137,15 +172,13 @@ func resolveLatestAutoReleaseFromConfig(target autoServiceTarget, current string
 		return autoLatestRelease{}, err
 	}
 	artifacts := productionUpgradeArtifactDeps()
-	hosted := func() (autoLatestRelease, error) { return resolveLatestAutoRelease() }
-	if cfg.Upgrade.Discovery == config.UpgradeDiscoveryHosted {
-		release, hostedErr := hosted()
-		release.DiscoveryConfigStatus = configStatus
-		return release, hostedErr
-	}
 	release, discoveryErr := resolveByDiscovery(cfg.Upgrade.Discovery, latestDiscoveryDeps{
+		automatic: true,
 		hosted: func() (autoLatestRelease, error) {
-			release, hostedErr := hosted()
+			release, hostedErr := resolveLatestAutoRelease()
+			if cfg.Upgrade.Discovery == config.UpgradeDiscoveryHosted {
+				return release, hostedErr
+			}
 			if hostedErr != nil {
 				return autoLatestRelease{}, hostedErr
 			}
@@ -195,7 +228,7 @@ func resolveLatestManualRelease(path, current string) (autoLatestRelease, error)
 // errChainDiscoveryOff is the fixed answer of chain discovery with no
 // discovery address, which only a testnet node can have: releases are marked
 // on mainnet, and testnet has no release discovery address.
-var errChainDiscoveryOff = errors.New("chain release discovery is off: upgrade.discovery_address is empty")
+var errChainDiscoveryOff = publicerr.New("chain release discovery is off: upgrade.discovery_address is empty")
 
 func resolveChainLatest(cfg *config.Config, current string, automatic bool) (autoLatestRelease, error) {
 	if cfg.Upgrade.DiscoveryAddress == "" {

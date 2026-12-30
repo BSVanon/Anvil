@@ -25,7 +25,7 @@ func cmdDoctor(args []string) {
 	}
 	if options.reportJSON {
 		printDoctorReportJSON(options.configPath)
-		finishDoctorRootObservation(false)
+		finishDoctorCommandObservation(options)
 		return
 	}
 	if options.jsonOut {
@@ -366,7 +366,7 @@ func cmdDoctor(args []string) {
 	section("Automatic Updates")
 	issues += printDoctorAutomaticUpdateChecks(productionAutoUpdateDeps(), options.yes)
 
-	finishDoctorRootObservation(options.yes) // root only; prints nothing on stdout
+	finishDoctorCommandObservation(options)
 
 	// ── Summary ──
 	fmt.Println()

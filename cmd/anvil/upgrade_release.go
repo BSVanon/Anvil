@@ -139,14 +139,18 @@ func fileSHA256(path string) (string, error) {
 
 // killZombieOnPort finds and kills any process listening on the given port.
 // Handles the case where systemctl stop misses processes started outside systemd.
-func killZombieOnPort(port string) {
+func killZombieOnPort(port string, automatic bool) {
 	out, err := combinedOutputWithTimeout(systemctlCommandTimeout, "fuser", fmt.Sprintf("%s/tcp", port))
 	if err != nil || len(out) == 0 {
 		return // nothing on this port
 	}
 	pids := strings.Fields(strings.TrimSpace(string(out)))
 	for _, pid := range pids {
-		fmt.Printf("    killing zombie PID %s on port %s\n", pid, port)
+		if automatic {
+			fmt.Println("    stopping a process still listening after the service stop")
+		} else {
+			fmt.Printf("    killing zombie PID %s on port %s\n", pid, port)
+		}
 		_, _ = combinedOutputWithTimeout(systemctlCommandTimeout, "kill", "-9", pid)
 	}
 	time.Sleep(500 * time.Millisecond)

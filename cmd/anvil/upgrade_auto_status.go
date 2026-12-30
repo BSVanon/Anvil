@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/doctor"
+	anvilrelease "github.com/BSVanon/Anvil/internal/release"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -200,7 +201,10 @@ func printAutomaticUpdateStatus(status updatepolicy.Status, asJSON bool) {
 }
 
 func autoRunSummary(result autoRunResult) string {
-	if result.Result == "waiting" && result.EligibleAt != nil {
+	if anvilrelease.ValidTag(result.Release) != nil {
+		result.Release = ""
+	}
+	if result.Result == "waiting" && result.EligibleAt != nil && result.Release != "" {
 		summary := fmt.Sprintf("automatic update: waiting: %s can be installed after %s", result.Release, formatAutoTime(*result.EligibleAt))
 		if result.DiscoveryIncomplete {
 			summary += fmt.Sprintf("; chain discovery scan incomplete at %s", result.DiscoveryBound)

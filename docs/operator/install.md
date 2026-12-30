@@ -219,8 +219,14 @@ observer as a node.
 
 The first rows do not wait for the timer: right after the units are installed,
 deploy writes every node's file once, and the upgrade's `doctor --yes` run does
-the same when it finishes. Any `sudo anvil doctor` run also writes the
-observation files when it finishes. A run checks before it writes: it
+the same when it finishes. During an automatic upgrade, this repair run
+writes the observation once. A separate doctor report supplies the section,
+ID, and status of each non-OK check to the journal. Non-OK checks for individual
+side-cars use `id=sidecar.configured_entry`. The state-file check uses
+`id=sidecar.state_file`. The journal also shows
+the operation and error class if installing the observation units or writing
+the observation fails. Run `sudo anvil doctor` for details. A manual
+`sudo anvil doctor` run writes the observation files when it finishes. A run checks before it writes: it
 leaves a file alone when a run that started up to 15 minutes after it has
 already written it. A file dated further ahead (a clock set back) is replaced,
 and a run that checks just before a later run writes can still overwrite that
@@ -294,6 +300,11 @@ error. Fix the unit or systemd, then run `sudo anvil doctor`. The node's own
 API keeps its last recorded check for that unit until root can query it again.
 Updating stays `sudo anvil upgrade`. An unreadable unit directory still fails
 the whole scan, because there is no unit to name.
+
+The automatic upgrade journal gives the post-upgrade doctor outcome and the
+section, check ID and status of each non-OK result. Run
+`sudo anvil doctor` for the detailed report. A manual `sudo anvil upgrade`
+prints the doctor repair output in the terminal.
 
 After rolling back to an older release, the newer scheduler unit fails
 harmlessly because the older binary does not recognize its policy marker. Run

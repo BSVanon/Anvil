@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -99,6 +100,36 @@ func upgradeServiceState(name string) (diagnostics.ServiceState, string, error) 
 	return state, fragmentPath, nil
 }
 
+func cleanUpgradeOrphans(orphans []diagnostics.AnvilProcess, kill func(diagnostics.AnvilProcess) error, automatic bool) {
+	for _, orphan := range orphans {
+		if automatic {
+			fmt.Printf("    killing orphan anvil PID %d\n", orphan.PID)
+		} else {
+			fmt.Printf("    killing orphan anvil PID %d (%s)\n", orphan.PID, truncateCmd(orphan.CmdLine, 70))
+		}
+		if killErr := kill(orphan); killErr != nil {
+			printUpgradeWarning(automatic, fmt.Sprintf("failed to kill orphan PID %d", orphan.PID), killErr)
+		}
+	}
+}
+
+func runUpgradeMigration(cmd *exec.Cmd, automatic bool, completed func()) error {
+	var output []byte
+	var err error
+	if automatic {
+		err = cmd.Run()
+	} else {
+		output, err = cmd.CombinedOutput()
+	}
+	completed()
+	if !automatic {
+		fmt.Print(string(output))
+	} else if err != nil {
+		fmt.Printf("    WARNING: overlay-migrate failed (%s)\n", upgradeProcessExitReason(err))
+	}
+	return err
+}
+
 func findUpgradeOrphans() ([]diagnostics.AnvilProcess, error) {
 	processes, err := diagnostics.EnumerateAnvilProcesses()
 	if err != nil {
@@ -134,13 +165,13 @@ func automaticUpgradePreflight(systemdDir string, enumerate func() ([]string, er
 	if len(failures) == 0 {
 		return nil
 	}
-	var details []string
+	var details []error
 	for _, service := range services {
 		if failure := failures[service]; failure != nil {
-			details = append(details, fmt.Sprintf("%s: %v", service, failure))
+			details = append(details, fmt.Errorf("%s: %w", service, failure))
 		}
 	}
-	return fmt.Errorf("running service health configuration is unreadable: %s", strings.Join(details, "; "))
+	return fmt.Errorf("running service health configuration is unreadable: %w", errors.Join(details...))
 }
 
 func combinedOutputWithTimeout(timeout time.Duration, name string, args ...string) ([]byte, error) {

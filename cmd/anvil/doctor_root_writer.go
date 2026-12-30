@@ -39,18 +39,32 @@ var rootDoctorDepsProvider = productionRootDoctorDeps
 // units are refreshed by the doctor run of sudo anvil upgrade; then it writes
 // every node's file at once, so the first rows never wait for the timer. It
 // writes nothing on standard output, so the doctor's report is unchanged.
+func finishDoctorCommandObservation(options doctorOptions) {
+	if !options.upgradeJournal {
+		finishDoctorRootObservation(!options.reportJSON && options.yes)
+	} else if !options.reportJSON {
+		finishDoctorRootObservationWithWarnings(options.yes, writeUpgradeObservationWarning)
+	}
+}
+
 func finishDoctorRootObservation(installUnits bool) {
+	finishDoctorRootObservationWithWarnings(installUnits, func(operation string, err error) {
+		fmt.Fprintf(os.Stderr, "%s: %v\n", operation, err)
+	})
+}
+
+func finishDoctorRootObservationWithWarnings(installUnits bool, reportFailure func(string, error)) {
 	if effectiveUID() != 0 || !rootObservationSupported {
 		return
 	}
 	deps := rootDoctorDepsProvider()
 	if installUnits {
 		if err := installDoctorObserveUnits(deps.auto); err != nil {
-			fmt.Fprintf(os.Stderr, "doctor observation units: %v\n", err)
+			reportFailure("doctor observation units", err)
 		}
 	}
 	if err := writeRootObservations(deps, time.Now()); err != nil {
-		fmt.Fprintf(os.Stderr, "doctor root observation: %v\n", err)
+		reportFailure("doctor root observation", err)
 	}
 }
 

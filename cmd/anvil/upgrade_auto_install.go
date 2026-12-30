@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -54,6 +53,9 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 	step("Verifying new binary")
 	out, err := combinedOutputWithTimeout(newBinaryHelpTimeout, verifiedPath, "help")
 	if err != nil {
+		if opts.automatic {
+			return &newBinaryCheckError{err: err}
+		}
 		return &newBinaryCheckError{err: fmt.Errorf("new binary failed to run: %v\n%s", err, string(out))}
 	}
 	ok("Binary verified")
@@ -68,7 +70,9 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 	} else {
 		services = runningAnvilServices()
 	}
-	if len(services) > 0 {
+	if opts.automatic && len(services) > 0 {
+		fmt.Printf("    running services: %d\n", len(services))
+	} else if len(services) > 0 {
 		fmt.Printf("    running: %s\n", strings.Join(services, ", "))
 	} else {
 		fmt.Println("    no anvil services running")
@@ -80,10 +84,10 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 		if len(configFailures) > 0 {
 			for _, svc := range services {
 				if configErr := configFailures[svc]; configErr != nil {
-					fmt.Printf("    %s: not checked: %v\n", svc, configErr)
+					fmt.Printf("    %s\n", upgradeDiagnostic("service not checked; verify the node configuration in the systemd unit", configErr))
 				}
 			}
-			return errors.New("automatic upgrade requires readable health configuration for every running service")
+			return &upgradeDiagnosticError{message: "automatic upgrade requires readable health configuration for every running service"}
 		}
 	}
 
@@ -93,7 +97,7 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 			return err
 		}
 	}
-	prepared, err := prepareUpgradeBinary(verifiedPath, opts.installDir, "/usr/local/bin/anvil")
+	prepared, err := prepareUpgradeBinary(verifiedPath, opts.installDir, "/usr/local/bin/anvil", opts.automatic)
 	if err != nil {
 		return err
 	}
@@ -107,46 +111,45 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 	if err != nil {
 		return err
 	}
-	prepared.finishSymlink()
+	prepared.finishSymlink(opts.automatic)
 	state := prepared.state
 	noteUpgradeMutation(opts.mutationBoundary, "binary_installed")
 	destBin, backupBin, backedUp := state.destination, state.backup, state.backupAvailable
-	ok("Binary installed: " + destBin)
+	if opts.automatic {
+		ok("Binary installed")
+	} else {
+		ok("Binary installed: " + destBin)
+	}
 
 	// Stop units first, then sweep processes systemd no longer tracks. This
 	// releases LevelDB locks before migrations and restart.
-	if stopUpgradeServices(services, runSystemctl, opts.mutationBoundary) {
+	if stopUpgradeServices(services, runSystemctl, opts.mutationBoundary, opts.automatic) {
 		result.warnings = true
 	}
 	if len(services) > 0 {
 		time.Sleep(time.Second)
 		for _, svc := range services {
-			killZombieOnPort(apiPort(strings.TrimPrefix(svc, "anvil-")))
+			killZombieOnPort(apiPort(strings.TrimPrefix(svc, "anvil-")), opts.automatic)
 		}
 		ok("Services stopped")
 	}
 	orphans, findErr := findUpgradeOrphans()
 	if findErr == nil && len(orphans) > 0 {
-		for _, orphan := range orphans {
-			fmt.Printf("    killing orphan anvil PID %d (%s)\n", orphan.PID, truncateCmd(orphan.CmdLine, 70))
-			if killErr := diagnostics.KillOrphan(orphan); killErr != nil {
-				fmt.Printf("    WARNING: failed to kill orphan PID %d: %v\n", orphan.PID, killErr)
-			}
-		}
+		cleanUpgradeOrphans(orphans, diagnostics.KillOrphan, opts.automatic)
 	}
 
-	if added := ensureExecStartPreHookIn(opts.systemdDir); added > 0 {
+	if added := ensureExecStartPreHookInWithDiagnostics(opts.systemdDir, opts.automatic); added > 0 {
 		noteUpgradeMutation(opts.mutationBoundary, "exec_start_pre_units_rewritten")
 		if reloadErr := runSystemctl("daemon-reload"); reloadErr != nil {
-			fmt.Printf("    WARNING: systemctl daemon-reload failed: %v\n", reloadErr)
+			printUpgradeWarning(opts.automatic, "systemctl daemon-reload failed", reloadErr)
 			result.warnings = true
 		}
 		fmt.Printf("    added self-heal ExecStartPre hook to %d unit file(s)\n", added)
 	}
-	if added := ensureGatewayCapabilitiesIn(opts.systemdDir); added > 0 {
+	if added := ensureGatewayCapabilitiesInWithDiagnostics(opts.systemdDir, opts.automatic); added > 0 {
 		noteUpgradeMutation(opts.mutationBoundary, "gateway_units_rewritten")
 		if reloadErr := runSystemctl("daemon-reload"); reloadErr != nil {
-			fmt.Printf("    WARNING: systemctl daemon-reload failed: %v\n", reloadErr)
+			printUpgradeWarning(opts.automatic, "systemctl daemon-reload failed", reloadErr)
 			result.warnings = true
 		}
 		fmt.Printf("    added gateway bind capabilities to %d unit file(s)\n", added)
@@ -167,17 +170,22 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 				if !found {
 					continue
 				}
-				fmt.Printf("    %s → %s (as user %s)\n", svc, cfgPath, migrateUser)
+				if !opts.automatic {
+					fmt.Printf("    %s → %s (as user %s)\n", svc, cfgPath, migrateUser)
+				}
 				cmd := exec.Command("sudo", "-u", migrateUser, destBin, "overlay-migrate", "-config", cfgPath)
 				migrationRan = true
-				migrationOut, runErr := cmd.CombinedOutput()
-				noteUpgradeMutation(opts.mutationBoundary, "migration_completed:"+svc)
-				fmt.Print(string(migrationOut))
+				runErr := runUpgradeMigration(cmd, opts.automatic, func() {
+					noteUpgradeMutation(opts.mutationBoundary, "migration_completed:"+svc)
+				})
 				if runErr != nil {
 					migrateFails = append(migrateFails, svc)
 				}
 			}
 			if len(migrateFails) > 0 {
+				if opts.automatic {
+					return &upgradeDiagnosticError{message: fmt.Sprintf("overlay-migrate failed for %d node(s); automatic rollback is unsafe after migration starts; keep the new binary and inspect the affected services", len(migrateFails))}
+				}
 				fmt.Printf("    overlay-migrate failed for: %s\n", strings.Join(migrateFails, ", "))
 				return fmt.Errorf("overlay-migrate failed after a data migration was started; automatic rollback is unsafe because an older binary may not read migrated data\n"+
 					"manual intervention required for units: %s\n"+
@@ -203,13 +211,15 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 			services: services, endpoints: endpoints, markerPaths: markerPaths,
 			destination: destBin, backup: backupBin, backupAvailable: backedUp,
 			migrationRan: migrationRan, timeout: opts.healthTimeout,
-			targetVersion: opts.target, previousVersion: opts.current, mutationBoundary: opts.mutationBoundary,
+			targetVersion: opts.target, previousVersion: opts.current, mutationBoundary: opts.mutationBoundary, automatic: opts.automatic,
 			uncheckedIsWarning: !opts.automatic,
 		}
 		if restartErr := restartServicesWithHealth(plan, productionUpgradeHealthDeps()); restartErr != nil {
 			return restartErr
 		}
-		if reportRestartedServices(services, endpoints) {
+		if opts.automatic {
+			ok(fmt.Sprintf("Services restarted and healthy: %d", len(services)))
+		} else if reportRestartedServices(services, endpoints) {
 			result.warnings = true
 		}
 	}
@@ -218,11 +228,7 @@ func applyVerifiedUpgrade(verifiedPath string, opts upgradeApplyOptions) (return
 		_ = os.Remove(backupBin)
 		noteUpgradeMutation(opts.mutationBoundary, "backup_removed")
 	}
-	step("Running post-upgrade self-heal (anvil doctor --yes)")
-	if doctorErr := runWithTimeout(doctorCommandTimeout, destBin, os.Stdout, os.Stderr, "doctor", "--yes"); doctorErr != nil {
-		fmt.Printf("    WARNING: post-upgrade doctor reported unresolved issues: %v\n", doctorErr)
-		result.doctorWarnings = true
-	}
+	result.doctorWarnings = runPostUpgradeDoctor(destBin, opts.automatic, doctorCommandTimeout)
 	noteUpgradeMutation(opts.mutationBoundary, "doctor_completed")
 	return nil
 }
@@ -254,10 +260,14 @@ func noteUpgradeMutation(boundary func(string), name string) {
 	}
 }
 
-func stopUpgradeServices(services []string, systemctl func(...string) error, boundary func(string)) (warnings bool) {
+func stopUpgradeServices(services []string, systemctl func(...string) error, boundary func(string), automatic bool) (warnings bool) {
 	for _, svc := range services {
 		if err := systemctl("stop", svc); err != nil {
-			fmt.Printf("    WARNING: systemctl stop %s failed: %v\n", svc, err)
+			if automatic {
+				fmt.Printf("    WARNING: %s\n", upgradeDiagnostic("systemctl stop failed; check the affected services", err))
+			} else {
+				fmt.Printf("    WARNING: systemctl stop %s failed: %v\n", svc, err)
+			}
 			warnings = true
 		}
 		noteUpgradeMutation(boundary, "service_stop:"+svc)

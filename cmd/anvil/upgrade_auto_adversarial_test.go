@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ func TestPostInstallStateWriteFailureNeedsAttentionAndKeepsMarker(t *testing.T) 
 	deps.writeState = func(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
 		writes++
 		if writes == 2 {
-			return errors.New("state filesystem became read-only")
+			return &os.PathError{Op: "write", Path: path, Err: syscall.EROFS}
 		}
 		return writeAutoUpdateState(path, state, scope)
 	}
@@ -30,7 +31,7 @@ func TestPostInstallStateWriteFailureNeedsAttentionAndKeepsMarker(t *testing.T) 
 	}
 
 	got := runAutomaticUpdate(defaultAutoUpdateDelay, deps)
-	if got.Result != "needs_attention" || !strings.Contains(got.Message, "state filesystem became read-only") {
+	if got.Result != "needs_attention" || !strings.Contains(got.Message, "persist automatic-update outcome (error_class=read_only)") || strings.Contains(got.Message, deps.paths.statePath) {
 		t.Fatalf("post-install state failure = %+v", got)
 	}
 	state, err := readAutoUpdateState(deps.paths.statePath)
@@ -58,7 +59,7 @@ func TestTerminalWriteFailureNeedsAttentionForEveryPostApplyOutcome(t *testing.T
 			deps.writeState = func(path string, state autoUpdateState, scope updatepolicy.RootScope) error {
 				writes++
 				if writes == 2 {
-					return errors.New("terminal write failed")
+					return &os.PathError{Op: "write", Path: path, Err: syscall.ENOSPC}
 				}
 				return writeAutoUpdateState(path, state, scope)
 			}
@@ -69,7 +70,7 @@ func TestTerminalWriteFailureNeedsAttentionForEveryPostApplyOutcome(t *testing.T
 				return test.run()
 			}
 			got := runAutomaticUpdate(defaultAutoUpdateDelay, deps)
-			if got.Result != "needs_attention" || !strings.Contains(got.Message, "terminal write failed") {
+			if got.Result != "needs_attention" || !strings.Contains(got.Message, "persist automatic-update outcome (error_class=disk_full)") || strings.Contains(got.Message, deps.paths.statePath) {
 				t.Fatalf("outcome=%+v", got)
 			}
 			state, err := readAutoUpdateState(deps.paths.statePath)

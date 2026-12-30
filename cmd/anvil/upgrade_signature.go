@@ -278,7 +278,7 @@ type preparedUpgradeBinary struct {
 	symlinkPath string
 }
 
-func prepareUpgradeBinary(source, installDir, symlinkPath string) (preparedUpgradeBinary, error) {
+func prepareUpgradeBinary(source, installDir, symlinkPath string, automatic bool) (preparedUpgradeBinary, error) {
 	destination := filepath.Join(installDir, "anvil")
 	if err := os.MkdirAll(installDir, 0755); err != nil {
 		return preparedUpgradeBinary{}, fmt.Errorf("create install dir: %w", err)
@@ -287,7 +287,7 @@ func prepareUpgradeBinary(source, installDir, symlinkPath string) (preparedUpgra
 	backedUp := false
 	if _, err := os.Stat(destination); err == nil {
 		if err := copyFileE(destination, backup, 0755); err != nil {
-			fmt.Printf("    WARNING: could not backup old binary: %v\n", err)
+			printUpgradeWarning(automatic, "could not backup old binary", err)
 		} else {
 			backedUp = true
 		}
@@ -313,16 +313,16 @@ func prepareUpgradeBinary(source, installDir, symlinkPath string) (preparedUpgra
 	}, nil
 }
 
-func (prepared preparedUpgradeBinary) finishSymlink() {
+func (prepared preparedUpgradeBinary) finishSymlink(automatic bool) {
 	if prepared.symlinkPath != "" {
 		if err := atomicReplaceSymlink(prepared.symlinkPath, prepared.state.destination); err != nil {
-			fmt.Printf("    WARNING: symlink create failed: %v\n", err)
+			printUpgradeWarning(automatic, "symlink create failed", err)
 		}
 	}
 }
 
 func installUpgradeBinary(source, installDir, symlinkPath string) (upgradeInstallState, error) {
-	prepared, err := prepareUpgradeBinary(source, installDir, symlinkPath)
+	prepared, err := prepareUpgradeBinary(source, installDir, symlinkPath, false)
 	if err != nil {
 		return upgradeInstallState{}, err
 	}
@@ -330,6 +330,6 @@ func installUpgradeBinary(source, installDir, symlinkPath string) (upgradeInstal
 	if err := prepared.commit(); err != nil {
 		return upgradeInstallState{}, err
 	}
-	prepared.finishSymlink()
+	prepared.finishSymlink(false)
 	return prepared.state, nil
 }

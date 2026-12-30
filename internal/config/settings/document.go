@@ -84,8 +84,8 @@ func mergeMaps(base, overlay map[string]any) map[string]any {
 	return out
 }
 
-// DocumentKeys returns recognized leaf keys, with a best-effort lexical
-// fallback so startup warnings can still name a syntactically broken key.
+// DocumentKeys reports leaf keys for source attribution, with a best-effort
+// lexical fallback. Use WarningDocumentKeys for display.
 func DocumentKeys(data []byte, schema any) []string {
 	keys, err := documentKeys(data, schema, false, false)
 	if err == nil {
@@ -96,12 +96,22 @@ func DocumentKeys(data []byte, schema any) []string {
 
 func documentKeys(data []byte, schema any, strict, rejectRoot bool) ([]string, error) {
 	var document map[string]any
-	if _, err := toml.Decode(string(data), &document); err != nil {
+	md, err := toml.Decode(string(data), &document)
+	if err != nil {
 		return nil, fmt.Errorf("parse settings overlay: %w", err)
 	}
 	specs := keySpecs(schema)
 	var keys []string
 	if err := walkDocument(document, "", specs, strict, rejectRoot, &keys); err != nil {
+		if unknown, ok := err.(UnknownKeyError); ok {
+			for index, key := range md.Keys() {
+				path := strings.Join(key, ".")
+				if path == unknown.path || strings.HasPrefix(path, unknown.path+".") {
+					unknown.ordinal = index + 1
+					return nil, unknown
+				}
+			}
+		}
 		return nil, err
 	}
 	sort.Strings(keys)
@@ -121,10 +131,10 @@ func walkDocument(document map[string]any, prefix string, specs map[string]keySp
 			}
 			_, known := specs[path]
 			if known && rejectRoot && isRootOnlySpec(specs, path) {
-				return fmt.Errorf("%s is root-only and cannot be set in the overlay", path)
+				return RootOnlyKeyError{path: path}
 			}
 			if !known && !hasKeyPrefix(specs, path+".") && strict {
-				return fmt.Errorf("unknown config key %q", path)
+				return UnknownKeyError{path: path}
 			}
 			continue
 		}
@@ -140,7 +150,7 @@ func walkDocument(document map[string]any, prefix string, specs map[string]keySp
 		}
 		if spec, ok := specs[path]; ok {
 			if rejectRoot && isRootOnlySpec(specs, path) {
-				return fmt.Errorf("%s is root-only and cannot be set in the overlay", path)
+				return RootOnlyKeyError{path: path}
 			}
 			if spec.assignable {
 				*keys = append(*keys, path)
@@ -155,7 +165,7 @@ func walkDocument(document map[string]any, prefix string, specs map[string]keySp
 		if hasKeyPrefix(specs, path+".") {
 			child, ok := value.(map[string]any)
 			if !ok {
-				return fmt.Errorf("unknown config key %q", path)
+				return UnknownKeyError{path: path}
 			}
 			if err := walkDocument(child, path, specs, strict, rejectRoot, keys); err != nil {
 				return err
@@ -163,7 +173,7 @@ func walkDocument(document map[string]any, prefix string, specs map[string]keySp
 			continue
 		}
 		if strict {
-			return fmt.Errorf("unknown config key %q", path)
+			return UnknownKeyError{path: path}
 		}
 	}
 	return nil

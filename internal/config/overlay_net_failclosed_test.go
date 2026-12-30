@@ -34,8 +34,8 @@ func TestInvalidOverlayKeepsItsProxySettings(t *testing.T) {
 	if cfg.Net.ProxyMode != "all" || cfg.Net.Proxy != "socks5h://127.0.0.1:9050" {
 		t.Fatalf("[net] = %+v after an invalid overlay; the proxy settings were dropped", cfg.Net)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "no_such_key") {
-		t.Fatalf("warnings %q do not name the bad key", got)
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "unknown config key at TOML entry 5") || strings.Contains(got, "no_such_key") {
+		t.Fatalf("warnings %q do not identify the bad entry safely", got)
 	}
 }
 

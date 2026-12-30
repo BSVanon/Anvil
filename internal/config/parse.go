@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/config/settings"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BurntSushi/toml"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 )
@@ -32,7 +34,13 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	}
 	cfg.Content.cacheMaxBytesSet = md.IsDefined("content", "cache_max_bytes")
 	if keys := undecodedContentKeys(md); len(keys) > 0 {
-		cfg.addWarning("content: unknown [content] key(s), check for a typo: " + strings.Join(keys, ", "))
+		var entries []int
+		for index, key := range md.Keys() {
+			if slices.Contains(keys, key.String()) {
+				entries = append(entries, index+1)
+			}
+		}
+		cfg.addWarning(fmt.Sprintf("content: unknown [content] key(s) at TOML entries %v; check for a typo", entries))
 	}
 	if keys := undecodedChannelKeys(md); len(keys) > 0 {
 		return nil, fmt.Errorf("channels: unknown [channels] key(s): %s", strings.Join(keys, ", "))
@@ -108,7 +116,7 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if cfg.Content.Serve == ContentServeScoped && strings.TrimSpace(cfg.API.ExplorerOrigin) != "" {
 		origin, ok := normalizeOutpoint(strings.TrimSpace(cfg.API.ExplorerOrigin))
 		if !ok {
-			cfg.addWarning(fmt.Sprintf("api: explorer_origin %q is not a valid outpoint; omitted from scoped content", cfg.API.ExplorerOrigin))
+			cfg.addWarning("api.explorer_origin is not a valid outpoint; omitted from scoped content")
 		} else {
 			cfg.Content.AllowOrigins = append(cfg.Content.AllowOrigins, origin)
 		}
@@ -240,7 +248,7 @@ func loadBytesWithOverlayReader(data []byte, path string, readOverlay func(strin
 		}
 	} else if !os.IsNotExist(overlayErr) {
 		overlayValid = false
-		warning := fmt.Sprintf("settings: ignored unreadable %s: %v", settings.OverlayFileName, overlayErr)
+		warning := fmt.Sprintf("settings: ignored unreadable %s (error_class=%s); check the settings overlay in node.data_dir", settings.OverlayFileName, errclass.ErrorClass(overlayErr))
 		if errors.Is(overlayErr, fs.ErrPermission) && os.Geteuid() != 0 {
 			warning += "; the operator overrides in it need root, so run with sudo to include them"
 		}
@@ -291,13 +299,13 @@ func finalizeLoadedConfig(cfg *Config) (*Config, error) {
 }
 
 func warnInvalidAllowedPeerPoints(cfg *Config) {
-	for _, peer := range cfg.Mesh.AllowedPeers {
+	for index, peer := range cfg.Mesh.AllowedPeers {
 		encoded, err := hex.DecodeString(peer)
 		if err != nil {
 			continue
 		}
 		if _, err = ec.ParsePubKey(encoded); err != nil {
-			cfg.addWarning(fmt.Sprintf("mesh.allowed_peers: %q has compressed-key shape but is not a secp256k1 curve point", peer))
+			cfg.addWarning(fmt.Sprintf("mesh.allowed_peers: entry %d has compressed-key shape but is not a secp256k1 curve point", index+1))
 		}
 	}
 }

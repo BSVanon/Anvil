@@ -92,8 +92,8 @@ func TestInvalidOverlayNetUnknownKeyIsSkippedAlone(t *testing.T) {
 	if cfg.Net.ProxyMode != "all" || cfg.Net.Proxy != "socks5h://127.0.0.1:9050" || cfg.Net.ProxyUnusable {
 		t.Fatalf("[net] = %+v, want the overlay's valid proxy kept", cfg.Net)
 	}
-	if got := warnings(cfg); !strings.Contains(got, `"future_key"`) {
-		t.Fatalf("warnings %q do not name the skipped key", got)
+	if got := warnings(cfg); !strings.Contains(got, "unknown key(s) at sorted [net] entries [1]") || strings.Contains(got, "future_key") {
+		t.Fatalf("warnings %q do not safely locate the skipped key", got)
 	}
 	// An unknown key alone asks for nothing: the base stays.
 	cfg, _, err = loadWithOverlay(t, baseAllProxy, "[net]\nproxy_mod = 'off'\n"+badOverlayKey)

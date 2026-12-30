@@ -42,7 +42,7 @@ func finishAutoRun(state *autoUpdateState, result autoRunResult, eventAt time.Ti
 	}
 	state.LastRun = &autoLastRun{At: formatAutoTime(eventAt), Result: result.Result, Release: result.Release, EligibleAt: eligible, Message: storedAutoResultCode(result.Result), DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 	if err := writeAutoState(deps, *state); err != nil {
-		message := result.Message + "; persist automatic-update outcome: " + err.Error()
+		message := result.Message + "; " + upgradeDiagnostic("persist automatic-update outcome", err)
 		if installationStarted {
 			return autoRunResult{Result: "needs_attention", Release: result.Release, Message: message, DiscoveryConfigStatus: result.DiscoveryConfigStatus, DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 		}

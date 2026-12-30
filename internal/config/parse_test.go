@@ -33,7 +33,7 @@ func TestParseRecordsWarningsWithoutPrinting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "content.serv") {
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "at TOML entries [2]") || strings.Contains(got, "content.serv") {
 		t.Fatalf("warnings = %q", got)
 	}
 	if got := printed.String(); got != "" {

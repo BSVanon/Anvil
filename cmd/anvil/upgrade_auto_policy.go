@@ -24,7 +24,7 @@ func readAutomaticPolicies(deps autoUpdateDeps) ([]autoPolicyCandidate, map[stri
 func policiesFromJudgments(deps autoUpdateDeps, judgments []nodeJudgment, judgeErr error) ([]autoPolicyCandidate, map[string]string) {
 	reasons := make(map[string]string)
 	if judgeErr != nil {
-		fmt.Fprintf(os.Stderr, "automatic update: scan node units: %v\n", judgeErr)
+		fmt.Fprintf(os.Stderr, "automatic update: %s\n", upgradeDiagnostic("scan node units", judgeErr))
 	}
 	reportQueryFailures(judgments)
 	var candidates []autoPolicyCandidate
@@ -37,7 +37,7 @@ func policiesFromJudgments(deps autoUpdateDeps, judgments []nodeJudgment, judgeE
 		desired, reason, readErr := deps.scope.ReadDesired(target.DataDir, target.UID, deps.now().UTC())
 		reasons[target.Service] = reason
 		if readErr != nil {
-			fmt.Fprintf(os.Stderr, "automatic update: %s desired state refused: %v\n", target.Service, readErr)
+			fmt.Fprintf(os.Stderr, "automatic update: %s\n", upgradeDiagnostic("node desired state refused; check automatic-update policy for the node", readErr))
 		}
 		if reason == updatepolicy.ReasonValid {
 			candidates = append(candidates, autoPolicyCandidate{Target: target, Desired: desired})
@@ -95,7 +95,7 @@ func automaticPolicyRun(legacyDelay *time.Duration, deps autoUpdateDeps) autoRun
 	if err != nil {
 		result := autoRunResult{Result: "failed", Message: "take upgrade lock"}
 		result = recordAutomaticObservation(deps, autoPolicyCandidate{}, reasons, "install_failed", result)
-		fmt.Fprintf(os.Stderr, "automatic update: take upgrade lock: %v\n", err)
+		fmt.Fprintf(os.Stderr, "automatic update: %s\n", upgradeDiagnostic("take upgrade lock", err))
 		return result
 	}
 	if !acquired {
@@ -111,7 +111,7 @@ func automaticPolicyRun(legacyDelay *time.Duration, deps autoUpdateDeps) autoRun
 			fmt.Fprintf(os.Stderr, "automatic update: %s\n", missingDesiredMessage(report.Missing, report.MissingPolicy))
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "automatic update: migration: %v\n", err)
+			fmt.Fprintf(os.Stderr, "automatic update: %s\n", upgradeDiagnostic("migration", err))
 			result := autoRunResult{Result: "failed", Message: "migrate automatic-update policy"}
 			return recordAutomaticObservation(deps, autoPolicyCandidate{}, reasons, "install_failed", result)
 		}
@@ -128,7 +128,7 @@ func automaticPolicyRun(legacyDelay *time.Duration, deps autoUpdateDeps) autoRun
 		return recordAutomaticObservation(deps, effective, reasons, "disabled", result)
 	}
 	if err := deps.hasKeys(); err != nil {
-		fmt.Fprintf(os.Stderr, "automatic update: trusted release key: %v\n", err)
+		fmt.Fprintf(os.Stderr, "automatic update: %s\n", upgradeDiagnostic("trusted release key", err))
 		result := autoRunResult{Result: "failed", Message: "no trusted release key"}
 		return recordAutomaticObservation(deps, effective, reasons, "no_trusted_key", result)
 	}
@@ -182,7 +182,7 @@ func observedOutcome(result autoRunResult) string {
 	case "disabled":
 		return "disabled"
 	}
-	if strings.HasPrefix(result.Message, "resolve latest release:") {
+	if strings.HasPrefix(result.Message, "resolve latest release (") {
 		return "resolve_failed"
 	}
 	if strings.Contains(result.Message, "signature") || strings.Contains(result.Message, "checksum") {
@@ -230,7 +230,7 @@ func observedRunResult(result string) string {
 
 func recordAutomaticObservation(deps autoUpdateDeps, policy autoPolicyCandidate, reasons map[string]string, outcome string, result autoRunResult) autoRunResult {
 	if err := writeAutomaticObservation(deps, policy, reasons, outcome, result); err != nil {
-		fmt.Fprintf(os.Stderr, "automatic update: write observed state: %v\n", err)
+		fmt.Fprintf(os.Stderr, "automatic update: %s\n", upgradeDiagnostic("write observed state", err))
 		if result.Result != "installed" && result.Result != "installed_with_warnings" {
 			return autoRunResult{Result: "failed", Release: result.Release, Message: "write observed state", DiscoveryIncomplete: result.DiscoveryIncomplete, DiscoveryBound: result.DiscoveryBound}
 		}

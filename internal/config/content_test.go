@@ -67,7 +67,7 @@ func TestLoadContentTxFolderExplicitValues(t *testing.T) {
 
 // TestLoadContentTxFolderMissingDirWarnsAndDoesNotFail: Load must succeed
 // when tx_folder names a directory that does not exist yet, recording one
-// warning naming it.
+// warning naming the setting.
 func TestLoadContentTxFolderMissingDirWarnsAndDoesNotFail(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "does-not-exist-yet")
@@ -78,8 +78,8 @@ func TestLoadContentTxFolderMissingDirWarnsAndDoesNotFail(t *testing.T) {
 	if cfg.Content.TxFolder != missing {
 		t.Fatalf("got tx_folder=%q, want %q", cfg.Content.TxFolder, missing)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, missing) {
-		t.Fatalf("expected a warning naming %q, got warnings:\n%s", missing, got)
+	if got := strings.Join(cfg.Warnings, "\n"); strings.Contains(got, missing) || !strings.Contains(got, "content.tx_folder does not exist") {
+		t.Fatalf("expected a missing-folder diagnosis without the path, got %q", got)
 	}
 }
 
@@ -106,13 +106,13 @@ func TestLoadContentMissingTxFolderWarningDependsOnDataDir(t *testing.T) {
 			}
 			if !test.warn {
 				for _, warning := range cfg.Warnings {
-					if strings.HasPrefix(warning, "content: tx_folder ") {
+					if strings.HasPrefix(warning, "content.tx_folder ") {
 						t.Errorf("unexpected tx_folder warning %q", warning)
 					}
 				}
 				return
 			}
-			want := fmt.Sprintf("content: tx_folder %q does not exist yet; reads will miss until it is created", test.folder)
+			want := "content.tx_folder does not exist yet; reads will miss until it is created"
 			if !slices.Contains(cfg.Warnings, want) {
 				t.Errorf("warnings = %q, want %q", cfg.Warnings, want)
 			}
@@ -133,8 +133,8 @@ func TestLoadContentTxFolderRegularFileWarns(t *testing.T) {
 	if cfg.Content.TxFolder != notDir {
 		t.Fatalf("tx_folder = %q, want %q", cfg.Content.TxFolder, notDir)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, notDir) || !strings.Contains(got, "is not a directory") {
-		t.Fatalf("warnings = %q, want path and directory diagnosis", got)
+	if got := strings.Join(cfg.Warnings, "\n"); strings.Contains(got, notDir) || !strings.Contains(got, "is not a directory") {
+		t.Fatalf("warnings = %q, want directory diagnosis without the path", got)
 	}
 }
 
@@ -153,7 +153,7 @@ func TestLoadContentTxFolderInaccessibleWarns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an inaccessible tx_folder must warn without failing startup: %v", err)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, folder) || !strings.Contains(got, "cannot be inspected") {
+	if got := strings.Join(cfg.Warnings, "\n"); strings.Contains(got, folder) || !strings.Contains(got, "cannot be inspected (error_class=permission)") {
 		t.Fatalf("warnings = %q, want inaccessible-folder diagnosis", got)
 	}
 }

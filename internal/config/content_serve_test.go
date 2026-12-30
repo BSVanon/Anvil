@@ -77,7 +77,7 @@ func TestLoadWarnsOnUnknownContentKey(t *testing.T) {
 	if cfg.Content.Serve != ContentServeAll {
 		t.Fatalf("serve = %q, want the default to still apply", cfg.Content.Serve)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "content: unknown [content] key(s)") || !strings.Contains(got, "content.serv") {
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "content: unknown [content] key(s)") || !strings.Contains(got, "at TOML entries [2]") || strings.Contains(got, "content.serv") {
 		t.Fatalf("expected a warning naming content.serv, got: %s", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestLoadRecordsWarningsWithoutPrinting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "content.serv") {
+	if len(cfg.Warnings) != 1 || !strings.Contains(cfg.Warnings[0], "at TOML entries [2]") || strings.Contains(cfg.Warnings[0], "content.serv") {
 		t.Fatalf("warnings = %v", cfg.Warnings)
 	}
 	if got := printed.String(); got != "" {
@@ -133,14 +133,14 @@ func TestLoadScopedContentAddsValidExplorerOrigin(t *testing.T) {
 }
 
 func TestLoadScopedContentWarnsForInvalidExplorerOrigin(t *testing.T) {
-	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[api]\nexplorer_origin = \"invalid\"\n[content]\nserve = \"scoped\"\n"))
+	cfg, err := Load(writeTestConfig(t, t.TempDir(), "[api]\nexplorer_origin = \"/private/explorer-origin\"\n[content]\nserve = \"scoped\"\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(cfg.Content.AllowOrigins) != 0 {
 		t.Fatalf("allow_origins = %v, want none", cfg.Content.AllowOrigins)
 	}
-	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "explorer_origin") || !strings.Contains(got, "invalid") {
+	if got := strings.Join(cfg.Warnings, "\n"); !strings.Contains(got, "api.explorer_origin is not a valid outpoint") || strings.Contains(got, "/private/explorer-origin") {
 		t.Fatalf("warnings = %q, want invalid explorer_origin warning", got)
 	}
 }

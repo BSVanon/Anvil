@@ -40,6 +40,7 @@ type upgradeRestartPlan struct {
 	backup           string
 	backupAvailable  bool
 	migrationRan     bool
+	automatic        bool
 	timeout          time.Duration
 	targetVersion    string
 	previousVersion  string
@@ -127,7 +128,7 @@ func probeUpgradeStatusWithClient(client *http.Client, url, expected string) err
 	running := strings.TrimPrefix(status.Version, "v")
 	want := strings.TrimPrefix(expected, "v")
 	if running == "" || running != want {
-		return fmt.Errorf("GET %s reported version %q, expected %q", url, status.Version, expected)
+		return &upgradeStatusVersionError{url: url, reported: status.Version, expected: expected}
 	}
 	return nil
 }
@@ -139,14 +140,17 @@ func probeUpgradeStatusWithClient(client *http.Client, url, expected string) err
 // snapshot could not be read.
 func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) error {
 	markerSnapshots, markerSnapshotErr := snapshotMigrationMarkers(plan.services, plan.markerPaths)
-	failures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, plan.targetVersion, plan.uncheckedIsWarning, plan.mutationBoundary, deps)
+	failures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, plan.targetVersion, plan.uncheckedIsWarning, plan.mutationBoundary, deps, plan.automatic)
 	if len(failures) == 0 {
 		return nil
 	}
 
 	failedUnits := healthFailureUnits(failures)
-	failureDetail := formatHealthFailures(failures)
+	failureDetail := formatHealthFailures(failures, plan.automatic)
 	if markerSnapshotErr != nil {
+		if plan.automatic {
+			return newUpgradeDiagnosticError(failureDetail+"; "+upgradeDiagnostic("rollback withheld because a migration marker could not be read before restart; inspect the affected services before manual repair", markerSnapshotErr), markerSnapshotErr)
+		}
 		return fmt.Errorf("upgrade health check failed: %s\n"+
 			"automatic rollback was not attempted because a migration marker could not be read before services started, so a startup migration cannot be ruled out: %v\n"+
 			"manual intervention required for units: %s\n"+
@@ -156,6 +160,9 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 	}
 	markerChanges := changedMigrationMarkers(plan.services, plan.markerPaths, markerSnapshots)
 	if plan.migrationRan || len(markerChanges) > 0 {
+		if plan.automatic {
+			return &upgradeDiagnosticError{message: failureDetail + "; rollback withheld because data migration started or a migration marker changed or became unreadable; keep the new binary and inspect the affected services"}
+		}
 		reason := "a data migration ran during this upgrade"
 		markerDetail := ""
 		if len(markerChanges) > 0 {
@@ -170,6 +177,9 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 			failureDetail, reason, markerDetail, strings.Join(failedUnits, ", "), journalUnitArgs(failedUnits), strings.Join(failedUnits, " "))
 	}
 	if !plan.backupAvailable {
+		if plan.automatic {
+			return &upgradeDiagnosticError{message: failureDetail + "; no previous binary backup is available; inspect the affected services and repair manually"}
+		}
 		return fmt.Errorf("upgrade health check failed: %s\n"+
 			"automatic rollback was not possible because no previous binary backup is available\n"+
 			"manual intervention required for units: %s",
@@ -184,6 +194,9 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 		noteUpgradeMutation(plan.mutationBoundary, "rollback_service_stop:"+unit)
 	}
 	if err := os.Rename(plan.backup, plan.destination); err != nil {
+		if plan.automatic {
+			return newUpgradeDiagnosticError(failureDetail+"; "+upgradeDiagnostic("rollback could not restore the previous binary; manual repair required", err), err)
+		}
 		return fmt.Errorf("upgrade health check failed: %s\n"+
 			"automatic rollback could not restore the previous binary: %v\n"+
 			"manual intervention required for units: %s",
@@ -191,23 +204,30 @@ func restartServicesWithHealth(plan upgradeRestartPlan, deps upgradeHealthDeps) 
 	}
 	noteUpgradeMutation(plan.mutationBoundary, "rollback_binary_restored")
 
-	rollbackFailures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, plan.previousVersion, plan.uncheckedIsWarning, plan.mutationBoundary, deps)
+	rollbackFailures := startAndCheckUpgradeServices(plan.services, plan.endpoints, plan.timeout, plan.previousVersion, plan.uncheckedIsWarning, plan.mutationBoundary, deps, plan.automatic)
 	for _, unit := range plan.services {
 		if err, ok := stopFailures[unit]; ok {
 			rollbackFailures = append(rollbackFailures, serviceHealthFailure{
-				unit: unit, reason: fmt.Sprintf("could not stop upgraded service before rollback: %v", err),
+				unit: unit, reason: healthErrorDetail(plan.automatic, "could not stop upgraded service before rollback", err),
 			})
 		}
 	}
 	if len(rollbackFailures) > 0 {
+		if plan.automatic {
+			return &upgradeDiagnosticError{message: failureDetail + "; previous binary restored but its services also failed checks: " + formatHealthFailures(rollbackFailures, true) + "; inspect the affected services and repair manually"}
+		}
 		rollbackUnits := healthFailureUnits(rollbackFailures)
 		return fmt.Errorf("upgrade rolled back because health checks failed: %s\n"+
 			"the previous binary was restored, but it also failed health checks: %s\n"+
 			"manual intervention required for units: %s\n"+
 			"inspect logs: sudo journalctl %s",
-			failureDetail, formatHealthFailures(rollbackFailures), strings.Join(rollbackUnits, ", "), journalUnitArgs(rollbackUnits))
+			failureDetail, formatHealthFailures(rollbackFailures, false), strings.Join(rollbackUnits, ", "), journalUnitArgs(rollbackUnits))
 	}
 
+	if plan.automatic {
+		message := failureDetail + "; previous binary restored and services healthy"
+		return newUpgradeDiagnosticError(message, &cleanRollbackError{message: message})
+	}
 	return &cleanRollbackError{message: fmt.Sprintf("upgrade rolled back because health checks failed: %s\n"+
 		"the previous binary was restored and the restarted services are healthy",
 		failureDetail)}
@@ -279,7 +299,7 @@ func formatMigrationMarkerChanges(changes []migrationMarkerChange) string {
 	return strings.Join(lines, "\n")
 }
 
-func startAndCheckUpgradeServices(services []string, endpoints map[string]string, timeout time.Duration, expectedVersion string, uncheckedIsWarning bool, boundary func(string), deps upgradeHealthDeps) []serviceHealthFailure {
+func startAndCheckUpgradeServices(services []string, endpoints map[string]string, timeout time.Duration, expectedVersion string, uncheckedIsWarning bool, boundary func(string), deps upgradeHealthDeps, automatic bool) []serviceHealthFailure {
 	startFailures := make(map[string]error)
 	for _, unit := range services {
 		if err := deps.service.start(unit); err != nil {
@@ -293,8 +313,11 @@ func startAndCheckUpgradeServices(services []string, endpoints map[string]string
 	for _, unit := range services {
 		if err, failed := probeFailures[unit]; failed {
 			reason := err.Error()
+			if automatic {
+				reason = upgradeHealthProbeDiagnostic(err)
+			}
 			if startErr, startFailed := startFailures[unit]; startFailed {
-				reason = fmt.Sprintf("systemctl start failed: %v; %s", startErr, reason)
+				reason = healthErrorDetail(automatic, "systemctl start failed", startErr) + "; " + reason
 			}
 			failures = append(failures, serviceHealthFailure{unit: unit, reason: reason})
 			continue
@@ -307,7 +330,7 @@ func startAndCheckUpgradeServices(services []string, endpoints map[string]string
 		}
 		reason := "not checked: health configuration unavailable"
 		if err, failed := startFailures[unit]; failed {
-			reason = fmt.Sprintf("systemctl start failed: %v; %s", err, reason)
+			reason = healthErrorDetail(automatic, "systemctl start failed", err) + "; " + reason
 		}
 		failures = append(failures, serviceHealthFailure{unit: unit, reason: reason})
 	}
@@ -348,14 +371,6 @@ func waitForUpgradeHealth(services []string, endpoints map[string]string, timeou
 		lastFailure[unit] = fmt.Errorf("did not answer with HTTP 200 within %v: %w", timeout, lastFailure[unit])
 	}
 	return lastFailure
-}
-
-func formatHealthFailures(failures []serviceHealthFailure) string {
-	parts := make([]string, 0, len(failures))
-	for _, failure := range failures {
-		parts = append(parts, fmt.Sprintf("%s (%s)", failure.unit, failure.reason))
-	}
-	return strings.Join(parts, "; ")
 }
 
 func healthFailureUnits(failures []serviceHealthFailure) []string {

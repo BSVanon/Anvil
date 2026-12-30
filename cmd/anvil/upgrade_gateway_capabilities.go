@@ -35,6 +35,10 @@ func ensureGatewayCapabilities() int {
 // ensureGatewayCapabilities, mirroring ensureExecStartPreHookIn's shape:
 // tests pass a tempdir, production calls use /etc/systemd/system.
 func ensureGatewayCapabilitiesIn(systemdDir string) int {
+	return ensureGatewayCapabilitiesInWithDiagnostics(systemdDir, false)
+}
+
+func ensureGatewayCapabilitiesInWithDiagnostics(systemdDir string, automatic bool) int {
 	entries, err := os.ReadDir(systemdDir)
 	if err != nil {
 		return 0
@@ -63,7 +67,11 @@ func ensureGatewayCapabilitiesIn(systemdDir string) int {
 		if !unitHasExactLine(newContent, gatewayCapabilityReset) {
 			withReset, ok := insertBeforeAnchorOnce(newContent, gatewayCapabilityInsertAnchor, gatewayCapabilityReset+"\n")
 			if !ok {
-				fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+				if automatic {
+					fmt.Printf("    WARNING: gateway unit unchanged; expected exactly one %q directive\n", gatewayCapabilityInsertAnchor)
+				} else {
+					fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+				}
 				continue
 			}
 			newContent, changed = withReset, true
@@ -73,7 +81,11 @@ func ensureGatewayCapabilitiesIn(systemdDir string) int {
 		if unitReferencesGatewayConfig(newContent) && (!hasAmbient || !hasBoundingSet) {
 			withCapabilities, ok := insertAfterAnchorOnce(newContent, gatewayCapabilityInsertAnchor, missingGatewayCapabilityLines(hasAmbient, hasBoundingSet))
 			if !ok {
-				fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+				if automatic {
+					fmt.Printf("    WARNING: gateway unit unchanged; expected exactly one %q directive\n", gatewayCapabilityInsertAnchor)
+				} else {
+					fmt.Printf("    WARNING: %s: %q anchor not found exactly once — leaving this unit untouched\n", unitPath, gatewayCapabilityInsertAnchor)
+				}
 				continue
 			}
 			newContent, changed = withCapabilities, true
@@ -87,7 +99,11 @@ func ensureGatewayCapabilitiesIn(systemdDir string) int {
 		// reads these on daemon-reload, and a partial write would be a
 		// bad state.
 		if err := atomicReplaceBytes(unitPath, []byte(newContent), 0644, nil); err != nil {
-			fmt.Printf("    WARNING: replace unit %s: %v\n", unitPath, err)
+			if automatic {
+				printUpgradeWarning(true, "replace systemd unit; check permissions and storage", err)
+			} else {
+				fmt.Printf("    WARNING: replace unit %s: %v\n", unitPath, err)
+			}
 			continue
 		}
 		modified++

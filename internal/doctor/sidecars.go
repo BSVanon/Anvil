@@ -8,6 +8,12 @@ import (
 
 const SidecarStateID = "sidecar.state_file"
 
+// IsNamedSidecarID reports whether an ID includes a configured side-car name.
+func IsNamedSidecarID(id string) bool {
+	name, ok := strings.CutPrefix(id, "sidecar.")
+	return ok && id != SidecarStateID && sidecar.ValidName(name)
+}
+
 func sidecarDefinition(id string) (Definition, bool) {
 	if id == SidecarStateID {
 		return check("sidecar", id, "side-car state can be read and loaded", "warn when side-car state is unavailable",
@@ -16,8 +22,7 @@ func sidecarDefinition(id string) (Definition, bool) {
 			FieldSchema{Name: "unavailable_binding_count", Type: FieldInteger},
 			boolField("all_data_topics_held")), true
 	}
-	name, ok := strings.CutPrefix(id, "sidecar.")
-	if !ok || !sidecar.ValidName(name) {
+	if !IsNamedSidecarID(id) {
 		return Definition{}, false
 	}
 	return check("sidecar", id, "the side-car is configured", "warn when unhealthy, a binding is unavailable, or headers were dropped",

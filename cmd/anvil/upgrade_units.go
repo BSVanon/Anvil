@@ -32,6 +32,10 @@ func ensureExecStartPreHook() int {
 // ensureExecStartPreHookIn is the testable core of ensureExecStartPreHook.
 // Tests pass a tempdir; production calls use /etc/systemd/system.
 func ensureExecStartPreHookIn(systemdDir string) int {
+	return ensureExecStartPreHookInWithDiagnostics(systemdDir, false)
+}
+
+func ensureExecStartPreHookInWithDiagnostics(systemdDir string, automatic bool) int {
 	entries, err := os.ReadDir(systemdDir)
 	if err != nil {
 		return 0
@@ -96,7 +100,11 @@ func ensureExecStartPreHookIn(systemdDir string) int {
 		// as the binary install): systemd reads these on daemon-reload
 		// and a partial write would be a bad state.
 		if err := atomicReplaceBytes(unitPath, []byte(newContent), 0644, nil); err != nil {
-			fmt.Printf("    WARNING: replace unit %s: %v\n", unitPath, err)
+			if automatic {
+				printUpgradeWarning(true, "replace systemd unit; check permissions and storage", err)
+			} else {
+				fmt.Printf("    WARNING: replace unit %s: %v\n", unitPath, err)
+			}
 			continue
 		}
 		modified++

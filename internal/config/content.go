@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // ContentConfig configures version tracking for /content: the BRC-159
@@ -180,11 +182,11 @@ func warnContentFolder(cfg *Config) {
 		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
 			return
 		}
-		cfg.addWarning(fmt.Sprintf("content: tx_folder %q does not exist yet; reads will miss until it is created", c.TxFolder))
+		cfg.addWarning("content.tx_folder does not exist yet; reads will miss until it is created")
 	case err != nil:
-		cfg.addWarning(fmt.Sprintf("content: tx_folder %q cannot be inspected (%v); reads will miss until it is accessible", c.TxFolder, err))
+		cfg.addWarning(fmt.Sprintf("content.tx_folder cannot be inspected (error_class=%s); reads will miss until it is accessible", errclass.ErrorClass(err)))
 	case !info.IsDir():
-		cfg.addWarning(fmt.Sprintf("content: tx_folder %q is not a directory; reads will miss until it names a directory", c.TxFolder))
+		cfg.addWarning("content.tx_folder is not a directory; reads will miss until it names a directory")
 	}
 }
 

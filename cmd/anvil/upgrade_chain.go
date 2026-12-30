@@ -158,7 +158,7 @@ func selectManifestBinary(manifest *releasechain.Manifest, name string) (*releas
 func installAutomaticChainRelease(target releaseTarget, beforeApply func() error, commitInstall func(func() error) error, boundary func(string)) (upgradeApplyResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), binaryRequestLimit)
 	defer cancel()
-	manifest, signer, err := fetchVerifiedManifest(ctx, target.manifestTxid, target.chainVerifyDeps)
+	manifest, _, err := fetchVerifiedManifest(ctx, target.manifestTxid, target.chainVerifyDeps)
 	if err != nil {
 		return upgradeApplyResult{}, err
 	}
@@ -174,7 +174,7 @@ func installAutomaticChainRelease(target releaseTarget, beforeApply func() error
 	if err := os.Chmod(verified.Path, 0755); err != nil {
 		return upgradeApplyResult{}, fmt.Errorf("make verified binary executable: %w", err)
 	}
-	fmt.Printf("  tag: %s\n  signer: %s\n  binary: %s (%d bytes, %s)\n", manifest.Tag, publicKeyHex(signer), selected.Name, verified.Size, verified.SHA256)
+	ok(fmt.Sprintf("Release manifest and binary verified (%d bytes)", verified.Size))
 	var applied upgradeApplyResult
 	err = applyVerifiedUpgrade(verified.Path, upgradeApplyOptions{
 		current: anvilversion.Version, target: manifest.Tag, installDir: "/opt/anvil", healthTimeout: 300 * time.Second,

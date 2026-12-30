@@ -117,8 +117,8 @@ func productionAutoUpdateDeps() autoUpdateDeps {
 			var applied upgradeApplyResult
 			_, err := verifyReleaseThen(target, "", allowUnsigned, artifactDeps, func(verified verifiedRelease) error {
 				ok(fmt.Sprintf("Downloaded %s (%.1f MB)", target.tag, float64(verified.size)/(1024*1024)))
-				ok("Release signature verified: " + publicKeyHex(verified.signer))
-				ok("SHA256 verified: " + verified.sha256[:16] + "...")
+				ok("Release signature verified")
+				ok("SHA256 verified")
 				return applyVerifiedUpgrade(verified.tempPath, upgradeApplyOptions{
 					current: anvilversion.Version, target: target.tag, installDir: "/opt/anvil", healthTimeout: 300 * time.Second,
 					automatic: true, systemdDir: "/etc/systemd/system", runningServices: strictRunningAnvilServices,
@@ -178,7 +178,7 @@ func resolveLatestAutoReleaseAt(apiURL, downloadBase, binary string, client *htt
 func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation autoRunResult) {
 	unlock, acquired, err := deps.lock(deps.paths.lockPath)
 	if err != nil {
-		return autoRunResult{Result: "failed", Message: "take upgrade lock: " + err.Error()}
+		return autoRunResult{Result: "failed", Message: upgradeDiagnostic("take upgrade lock", err)}
 	}
 	if !acquired {
 		return autoRunResult{Result: "busy", Message: "another anvil upgrade is running"}
@@ -186,7 +186,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 	defer unlock()
 	state, err := readAutoUpdateState(deps.paths.statePath, deps.scope)
 	if err != nil {
-		return autoRunResult{Result: "needs_attention", Message: err.Error() + "; the state may hide an interrupted upgrade"}
+		return autoRunResult{Result: "needs_attention", Message: upgradeDiagnostic("read automatic-update state", err) + "; the state may hide an interrupted upgrade"}
 	}
 	decisionAt := deps.now().UTC()
 	pruneAutoFirstSeen(&state, deps.current, decisionAt)
@@ -194,7 +194,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 	if state.Installing != nil {
 		return autoRunResult{
 			Result: "needs_attention", Release: state.Installing.Release,
-			Message: fmt.Sprintf("an interrupted installation of %s from %s was recorded; check the services with 'anvil doctor', then run 'sudo anvil upgrade auto on'", state.Installing.Release, state.Installing.From),
+			Message: "an interrupted installation was recorded; check the services with 'anvil doctor', then run 'sudo anvil upgrade auto on'",
 		}
 	}
 
@@ -211,12 +211,11 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 	deps.discoveryPartial = release.Discovery.Incomplete
 	deps.discoveryBound = release.Discovery.IncompleteBound
 	if err != nil {
-		return finishAutoRun(&state, autoRunResult{Result: "failed", Release: release.Target.tag, Message: "resolve latest release: " + err.Error()}, deps.now().UTC(), deps, false)
+		return finishAutoRun(&state, autoRunResult{Result: "failed", Release: release.Target.tag, Message: automaticDiscoveryDiagnostic(err)}, deps.now().UTC(), deps, false)
 	}
 	tag := release.Target.tag
 	if err := anvilrelease.ValidTag(tag); err != nil {
-		safeTag := quotedUntrustedTag(tag)
-		return failAutoRun(&state, safeTag, "latest release tag "+safeTag+" is invalid: "+err.Error(), deps)
+		return failAutoRun(&state, quotedUntrustedTag(tag), upgradeDiagnostic("invalid latest release tag; expected vMAJOR.MINOR.PATCH", err), deps)
 	}
 	if release.ServerDate.IsZero() {
 		return failAutoRun(&state, tag, "discovery response is missing a valid Date header", deps)
@@ -246,15 +245,15 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 	}
 	comparison, err := semverCompare(tag, deps.current)
 	if err != nil {
-		return failAutoRun(&state, tag, "compare release versions: "+err.Error(), deps)
+		return failAutoRun(&state, tag, upgradeDiagnostic("compare release versions", err), deps)
 	}
 	currentParts, err := parseSemverParts(deps.current)
 	if err != nil {
-		return failAutoRun(&state, tag, "parse current version: "+err.Error(), deps)
+		return failAutoRun(&state, tag, upgradeDiagnostic("parse current version", err), deps)
 	}
 	latestParts, err := parseSemverParts(tag)
 	if err != nil {
-		return failAutoRun(&state, tag, "parse latest version: "+err.Error(), deps)
+		return failAutoRun(&state, tag, upgradeDiagnostic("parse latest version", err), deps)
 	}
 	var firstSeen time.Time
 	if comparison > 0 {
@@ -284,18 +283,18 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 			observation.EligibleAt = &eligibleAt
 		}
 	}()
-	if skipped, found := isSkipped(state, tag); found {
-		return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: skipped.Reason}, deps.now().UTC(), deps, false)
+	if _, found := isSkipped(state, tag); found {
+		return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: "release previously skipped; inspect the node with sudo anvil doctor"}, deps.now().UTC(), deps, false)
 	}
 	if decisionAt.Before(eligibleAt) {
 		return finishAutoRun(&state, autoRunResult{Result: "waiting", Release: tag, EligibleAt: &eligibleAt, Message: "release delay has not elapsed"}, deps.now().UTC(), deps, false)
 	}
 	if err := deps.inspect(release.Target); err != nil {
-		return failAutoRun(&state, tag, "release signature pre-check failed: "+err.Error(), deps)
+		return failAutoRun(&state, tag, upgradeDiagnostic("release signature pre-check failed", err), deps)
 	}
 	if deps.preflight != nil {
 		if err := deps.preflight(); err != nil {
-			return failAutoRun(&state, tag, "automatic-upgrade health preflight failed: "+err.Error(), deps)
+			return failAutoRun(&state, tag, upgradeDiagnostic("automatic-upgrade health preflight failed", err), deps)
 		}
 	}
 	installingWritten := false
@@ -303,7 +302,7 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 		state.Installing = &autoInstalling{Release: tag, From: deps.current, StartedAt: formatAutoTime(deps.now().UTC())}
 		if err := writeAutoState(deps, state); err != nil {
 			state.Installing = nil
-			return fmt.Errorf("record installation in progress: %w", err)
+			return newUpgradeDiagnosticError(upgradeDiagnostic("record installation in progress", err), err)
 		}
 		installingWritten = true
 		return nil
@@ -324,19 +323,19 @@ func runAutomaticUpdate(delay time.Duration, deps autoUpdateDeps) (observation a
 		var rollbackErr *cleanRollbackError
 		switch {
 		case errors.As(err, &binaryErr):
-			rememberSkipped(&state, tag, err.Error(), deps.now().UTC())
+			rememberSkipped(&state, tag, "release_skipped", deps.now().UTC())
 			state.Failure = nil
-			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, deps.now().UTC(), deps, installingWritten)
+			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: automaticInstallFailureMessage(err)}, deps.now().UTC(), deps, installingWritten)
 		case errors.As(err, &rollbackErr):
-			rememberSkipped(&state, tag, err.Error(), deps.now().UTC())
+			rememberSkipped(&state, tag, "release_skipped", deps.now().UTC())
 			state.Failure = nil
-			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: err.Error()}, deps.now().UTC(), deps, installingWritten)
+			return finishAutoRun(&state, autoRunResult{Result: "skipped", Release: tag, Message: automaticInstallFailureMessage(err)}, deps.now().UTC(), deps, installingWritten)
 		case installingWritten || applied.installBegan:
 			eventAt := deps.now().UTC()
 			state.NeedsAttention = &autoNeedsAttention{Reason: "installation_needs_attention", At: formatAutoTime(eventAt)}
-			return finishAutoRun(&state, autoRunResult{Result: "needs_attention", Release: tag, Message: err.Error()}, eventAt, deps, true)
+			return finishAutoRun(&state, autoRunResult{Result: "needs_attention", Release: tag, Message: automaticInstallFailureMessage(err)}, eventAt, deps, true)
 		default:
-			return failAutoRun(&state, tag, err.Error(), deps)
+			return failAutoRun(&state, tag, automaticInstallFailureMessage(err), deps)
 		}
 	}
 

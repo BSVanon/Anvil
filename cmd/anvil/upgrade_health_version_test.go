@@ -69,7 +69,7 @@ func TestFailedInitialStopIsWarningAndContinues(t *testing.T) {
 			return errors.New("job failed")
 		}
 		return nil
-	}, nil)
+	}, nil, false)
 	if !warnings || len(calls) != 2 {
 		t.Fatalf("warnings=%v calls=%v", warnings, calls)
 	}

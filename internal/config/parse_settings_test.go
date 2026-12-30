@@ -92,7 +92,7 @@ func TestLoadStrictOverlayRefusesUnreadableAndKeepsInvalidFallback(t *testing.T)
 	})
 }
 
-func TestLoadSyntacticallyBrokenOverlayNamesLexicalKey(t *testing.T) {
+func TestLoadSyntacticallyBrokenOverlayNamesCanonicalKey(t *testing.T) {
 	path := writeSettingsFixture(t, "\n[content]\nserve = \"off\"\n", "[content]\nserve = [\n")
 	cfg, err := Load(path)
 	if err != nil {

@@ -21,7 +21,12 @@ const (
 func cmdUpgrade(args []string) {
 	if len(args) > 0 && args[0] == "auto" {
 		if err := configureNetworkForCLI(""); err != nil {
-			fatal("net settings: " + err.Error())
+			if len(args) > 1 && args[1] == "run" {
+				fatal(upgradeDiagnostic("network setup failed; check the node configuration referenced by systemd and net.proxy / net.proxy_mode", err))
+			} else {
+				fatal("net settings: " + err.Error())
+			}
+			return
 		}
 		cmdUpgradeAuto(args[1:])
 		return

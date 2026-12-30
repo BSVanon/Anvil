@@ -93,3 +93,61 @@ func TestDeployAutomaticUpdateStepWritesTheFirstObservation(t *testing.T) {
 		t.Fatalf("the deploy step wrote no first observation: %v", err)
 	}
 }
+
+func TestUpgradeDoctorObservationWriteCount(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		commands [][]string
+	}{
+		{"automatic", [][]string{{"--yes", "--upgrade-journal"}, {"--report-json", "--upgrade-journal"}}},
+		{"manual", [][]string{{"--yes"}}},
+		{"operator report", [][]string{{"--report-json"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps, node, _ := firstObservationDeps(t)
+			writes := 0
+			probe := deps.binaryVersion
+			deps.binaryVersion = func() string { writes++; return probe() }
+			useUpgradeObservationDeps(t, deps)
+			for _, args := range tc.commands {
+				finishDoctorCommandObservation(parseDoctorOptions(args))
+			}
+			if writes != 1 {
+				t.Fatalf("observation write attempts = %d, want 1", writes)
+			}
+			readWrittenRootObservation(t, doctor.RootObservationPath(deps.observationDir, node.ConfigPath))
+		})
+	}
+}
+
+func TestUpgradeDoctorObservationReadOnlyJournal(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can write to the read-only fixture directory")
+	}
+	deps, _, _ := firstObservationDeps(t)
+	useUpgradeObservationDeps(t, deps)
+	if err := os.MkdirAll(deps.observationDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(deps.observationDir, 0555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(deps.observationDir, 0755)
+	captured := captureUpgradeJournal(t, func() {
+		finishDoctorCommandObservation(parseDoctorOptions([]string{"--yes", "--upgrade-journal"}))
+	})
+	journal := captureUpgradeJournal(t, func() { printUpgradeObservationWarnings([]byte(captured)) })
+	if !strings.Contains(journal, "doctor root observation failed (error_class=permission)") ||
+		strings.Contains(journal, deps.observationDir) || strings.Contains(journal, "anvil-a.service") {
+		t.Fatalf("journal = %q", journal)
+	}
+}
+
+func useUpgradeObservationDeps(t *testing.T, deps rootDoctorDeps) {
+	t.Helper()
+	uid, provider, supported := effectiveUID, rootDoctorDepsProvider, rootObservationSupported
+	t.Cleanup(func() { effectiveUID, rootDoctorDepsProvider, rootObservationSupported = uid, provider, supported })
+	effectiveUID = func() int { return 0 }
+	rootDoctorDepsProvider = func() rootDoctorDeps { return deps }
+	rootObservationSupported = true
+}
