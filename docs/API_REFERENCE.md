@@ -1406,6 +1406,13 @@ is sampled before the lookup reads the local index. A later failed run leaves
 previously completed topics ready. Browsers can read the header through CORS.
 The existing `X-Overlay-Gasp-Initial-Sync-Done` header still reports node-wide
 readiness, so it can be `false` while a lookup's topic readiness is `true`.
+For an answer from a service with a known topic binding, the header is also
+`false` while index completion work is pending for that service's topics, or
+while the node cannot read that work's state. Pending work for other topics
+does not affect the header on that answer.
+Before a service is selected, or for a service with no known binding, the
+header is `false` while any index completion work is pending or unreadable.
+`/status` and the doctor continue to report node-wide pending work.
 
 ### Lookup pages
 

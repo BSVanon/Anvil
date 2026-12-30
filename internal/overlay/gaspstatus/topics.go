@@ -81,7 +81,11 @@ func (c *LookupClaims) WriteHeader(status int) {
 		c.written = true
 		h := c.Header()
 		topicCurrent := c.topic == nil || c.topic()
-		if name := "X-Overlay-Gasp-Initial-Sync-Done"; h.Get(name) == "true" && c.global != nil && (!topicCurrent || !c.global()) {
+		// Once Select has run (c.topic != nil), only the selected service's
+		// claim can lower Initial-Sync-Done: work owed in other topics does not.
+		// A response written before selection uses the store-wide claim.
+		if name := "X-Overlay-Gasp-Initial-Sync-Done"; h.Get(name) == "true" &&
+			(!topicCurrent || (c.topic == nil && c.global != nil && !c.global())) {
 			h.Set(name, "false")
 		}
 		if !topicCurrent {
