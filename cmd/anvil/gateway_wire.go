@@ -12,7 +12,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/gateway"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
-	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
@@ -103,7 +102,7 @@ func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Ser
 	reloadSiteLimits := func() {
 		limits, err := gateway.ReadSiteLimits(limitsPath)
 		if err != nil {
-			logger.Warn("gateway site limits file invalid, keeping last good limits", "error_class", netguard.ErrorClass(err))
+			warnStartupError(logger, "gateway site limits file invalid, keeping last good limits", err)
 		} else {
 			policy.SetSiteLimits(limits)
 		}

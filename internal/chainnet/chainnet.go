@@ -11,10 +11,10 @@
 package chainnet
 
 import (
-	"errors"
 	"strings"
 	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 	"github.com/libsv/go-p2p/wire"
@@ -31,7 +31,7 @@ const (
 
 // ErrUnknownNetwork is the fixed refusal for a [bsv] network value that is
 // neither "mainnet" nor "testnet".
-var ErrUnknownNetwork = errors.New("bsv.network must be \"mainnet\" or \"testnet\"")
+var ErrUnknownNetwork = errclass.Fixed("bsv.network must be \"mainnet\" or \"testnet\"")
 
 // Parse returns the network a [bsv] network value names. An empty value is
 // Mainnet, so a config without the key keeps running on mainnet.

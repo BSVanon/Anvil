@@ -266,8 +266,8 @@ func TestWarnIfAcmeDirUnwritable_Unwritable(t *testing.T) {
 		!strings.Contains(fix, "mode 0700") || strings.Contains(fix, dir) {
 		t.Errorf("fix attr = %q, want a configuration-relative path, owner and mode", fix)
 	}
-	if attrs["error_class"] != "other" {
-		t.Errorf("error_class = %q, want other", attrs["error_class"])
+	if attrs["error_class"] != "permission" {
+		t.Errorf("error_class = %q, want permission", attrs["error_class"])
 	}
 }
 

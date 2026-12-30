@@ -33,7 +33,7 @@ func configureNetwork(cfg *config.Config) error {
 // with the wrong network settings: it prints the error and exits.
 func mustConfigureNetwork(cfg *config.Config) {
 	if err := configureNetwork(cfg); err != nil {
-		fmt.Fprintln(os.Stderr, "net settings: "+err.Error())
+		fmt.Fprintf(os.Stderr, "network setup failed. Check net.proxy and net.proxy_mode (%s)\n", netguard.ErrorClass(err))
 		os.Exit(1)
 	}
 }

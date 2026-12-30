@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -26,7 +27,7 @@ func (rt *nodeRuntime) openPush() *push.Hub {
 	if err != nil {
 		// Push is optional: a store that cannot be opened turns it off, it
 		// never takes the node down. The error names no key or endpoint.
-		log.Printf("web push is off: the push store could not be opened: %s", netguard.ErrorClass(err))
+		warnStartupError(slog.Default(), "web push is off: the push store could not be opened", err)
 		return nil
 	}
 	subject := push.SubjectClaim(rt.cfg.Node.Contact, rt.cfg.Node.PublicURL)

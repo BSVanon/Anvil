@@ -119,6 +119,7 @@ func scanModule(pkgs []*packages.Package, localOnly bool) scanReport {
 			}
 			checkMessagingImport(pkg, file, name, &report.findings)
 			checkHTTPServers(pkg, file, &report.findings)
+			checkFixedReasons(pkg, file, &report.findings)
 			for _, decl := range file.Decls {
 				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
 					graph.addFunction(pkg, fn)
@@ -186,6 +187,8 @@ func (s *scanner) propagate(body *ast.BlockStmt) {
 				}
 			case *ast.CallExpr:
 				changed = s.decode(n) || changed
+			case *ast.CompositeLit:
+				changed = s.markMeshEnvelopeCallback(n) || changed
 			}
 			return true
 		})

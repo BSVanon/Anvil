@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
@@ -16,14 +17,14 @@ const MarkerFile = "network"
 
 // ErrDataDirNetwork is the fixed refusal to start on a data dir that holds
 // another network's data.
-var ErrDataDirNetwork = errors.New("the data dir holds another network's data; use a fresh data dir for this network")
+var ErrDataDirNetwork = errclass.Fixed("the data dir holds another network's data; use a fresh data dir for this network")
 
 // ErrDataDirMarker is the fixed refusal for a network marker that cannot be
 // read or written, or names no network. It names the usual fix: the marker
 // is written 0600 by whoever first starts the node, so a first start as root
 // leaves it, and the header store and wallet that start creates, root-owned,
 // and the daemon user cannot read them.
-var ErrDataDirMarker = errors.New("the data dir's network record cannot be read or written, or names no network; " +
+var ErrDataDirMarker = errclass.Fixed("the data dir's network record cannot be read or written, or names no network; " +
 	"the data dir's \"network\" file must name the network, and the whole data dir must be owned by the user the node runs as: run chown -R anvil on the data dir")
 
 // chainState lists data-dir entries that only a node that has run holds: its

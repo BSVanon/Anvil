@@ -75,13 +75,13 @@ func startMeshListener(cfg *config.Config, manager *gossip.Manager, listener net
 			log.Printf("mesh listener (wss, TLS)")
 			server.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 			if err := server.ServeTLS(listener, cfg.API.TLSCert, cfg.API.TLSKey); err != nil && !errors.Is(err, net.ErrClosed) {
-				fatalf("mesh listener: %v", err)
+				fatalError("mesh TLS listener failed. Check node.listen, api.tls_cert and api.tls_key", err)
 			}
 			return
 		}
 		log.Printf("mesh listener (ws, no TLS — dev only)")
 		if err := server.Serve(listener); err != nil && !errors.Is(err, net.ErrClosed) {
-			fatalf("mesh listener: %v", err)
+			fatalError("mesh listener failed. Check node.listen", err)
 		}
 	}()
 }

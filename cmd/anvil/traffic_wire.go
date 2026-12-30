@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"log/slog"
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/counters"
@@ -15,7 +16,7 @@ import (
 // memory for this boot, as the spend-watch counters do.
 func (rt *nodeRuntime) wireTraffic() api.TrafficConfig {
 	if err := counters.Default.Open(rt.cfg.Node.DataDir); err != nil {
-		log.Printf("traffic counters: %s (counting in memory for this run)", netguard.ErrorClass(err))
+		warnStartupError(slog.Default(), "traffic counters: counting in memory for this run", err)
 	} else {
 		ctx, cancel := context.WithCancel(context.Background())
 		counters.Default.Start(ctx)

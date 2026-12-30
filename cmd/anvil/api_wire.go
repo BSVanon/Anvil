@@ -46,7 +46,7 @@ func (rt *nodeRuntime) wireAPI() {
 	spentRoute := newSpentRouteWiring(cfg.Spent, spends, logger)
 	paymentSatoshis, payeeScriptHex, err := wireX402Payment(cfg.API, cfg.Identity.WIF, nodeWallet)
 	if err != nil {
-		fatalf("%v", err)
+		fatalError("x402 payment initialization failed. Check identity.wif and api.payment_satoshis", err)
 	}
 	var p2pTxFetcher *p2p.TxFetcher
 	var p2pBlockFetcher *p2p.BlockTxFetcher
@@ -83,11 +83,11 @@ func (rt *nodeRuntime) wireAPI() {
 	rt.hostStore = storageStore
 	ohttpGateway, err := rt.openOHTTP()
 	if err != nil {
-		fatalf("OHTTP gateway: %v", err)
+		fatalError("OHTTP gateway initialization failed. Check ohttp and node.data_dir", err)
 	}
 	channelService, err := rt.openChannels()
 	if err != nil {
-		fatalf("payment channels: %v", err)
+		fatalError("payment channels initialization failed. Check channels and node.data_dir", err)
 	}
 	admin := rt.adminConfig()
 	admin.WalletSpenders = func() []string {
@@ -337,7 +337,7 @@ func (rt *nodeRuntime) wireAPI() {
 		go func() {
 			log.Printf("REST API listening (TLS)")
 			if err := tlsSrv.ListenAndServeTLS(cfg.API.TLSCert, cfg.API.TLSKey); err != nil && err != http.ErrServerClosed {
-				fatalf("api server: %v", err)
+				fatalError("REST API TLS listener failed. Check node.api_listen, api.tls_cert and api.tls_key", err)
 			}
 		}()
 	} else {
@@ -346,7 +346,7 @@ func (rt *nodeRuntime) wireAPI() {
 		go func() {
 			log.Printf("REST API listening (no TLS — use reverse proxy for production)")
 			if err := apiSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				fatalf("api server: %v", err)
+				fatalError("REST API listener failed. Check node.api_listen", err)
 			}
 		}()
 	}

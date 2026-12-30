@@ -10,6 +10,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
+	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
 
@@ -25,7 +26,7 @@ func cmdDoctorWriteRootObservation() {
 		fatal(rootObservationRefusal)
 	}
 	if err := writeRootObservations(productionRootDoctorDeps(), time.Now()); err != nil {
-		fatal("root observation: " + err.Error())
+		fatal(fmt.Sprintf("root observation write failed. Check the doctor observation service (%s)", netguard.ErrorClass(err)))
 	}
 }
 

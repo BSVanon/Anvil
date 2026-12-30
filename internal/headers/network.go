@@ -2,15 +2,15 @@ package headers
 
 import (
 	"bytes"
-	"errors"
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 )
 
 // ErrWrongNetwork is the fixed refusal when a header store holds the other
 // network's genesis block.
-var ErrWrongNetwork = errors.New("header store holds another network's chain")
+var ErrWrongNetwork = errclass.Fixed("header store holds another network's chain")
 
 // NewStoreForNetwork opens or creates a header store for network n: an
 // empty store gets n's genesis block, and every header is checked against

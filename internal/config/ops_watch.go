@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -9,6 +8,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
 )
 
@@ -21,12 +21,12 @@ type WatchSiteConfig struct {
 }
 
 var (
-	errWatchSites     = errors.New("ops.watch_sites lists at most 16 sites and 128 addresses in total")
-	ErrWatchSiteName  = errors.New("ops.watch_sites name must be a unique lowercase DNS name with at least two labels")
-	errWatchSiteAddrs = errors.New("ops.watch_sites addrs must list 1 to 8 unique unicast IP literals")
-	errWatchOrigin    = errors.New("ops.watch_sites origin must be a txid_vout outpoint")
-	errWatchSitePaths = errors.New("ops.watch_sites paths must list at most 64 map keys of 1 to 512 bytes without a leading slash or control characters")
-	errWatchDoH       = errors.New("ops.watch_doh must list at most 8 unique https URLs without userinfo, query or fragment and with ports in 1-65535")
+	errWatchSites     = errclass.Fixed("ops.watch_sites lists at most 16 sites and 128 addresses in total")
+	ErrWatchSiteName  = errclass.Fixed("ops.watch_sites name must be a unique lowercase DNS name with at least two labels")
+	errWatchSiteAddrs = errclass.Fixed("ops.watch_sites addrs must list 1 to 8 unique unicast IP literals")
+	errWatchOrigin    = errclass.Fixed("ops.watch_sites origin must be a txid_vout outpoint")
+	errWatchSitePaths = errclass.Fixed("ops.watch_sites paths must list at most 64 map keys of 1 to 512 bytes without a leading slash or control characters")
+	errWatchDoH       = errclass.Fixed("ops.watch_doh must list at most 8 unique https URLs without userinfo, query or fragment and with ports in 1-65535")
 )
 
 func defaultOpsConfig() OpsConfig {

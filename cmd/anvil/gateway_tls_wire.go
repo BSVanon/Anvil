@@ -121,7 +121,7 @@ func gatewayIPCertManager(cfg *config.Config, logger *slog.Logger) *gateway.IPCe
 		HTTPClient: gatewayIPACMEHTTPClient,
 	})
 	if err != nil {
-		logger.Error("gateway: could not initialize IP certificates", "error_class", netguard.ErrorClass(err))
+		logger.Error("gateway: could not initialize IP certificates", "error_class", netguard.ErrorClass(err), fixedReasonAttr(err))
 	}
 	return manager
 }
@@ -158,7 +158,7 @@ func warnIfAcmeDirUnwritable(dir string, logger *slog.Logger) {
 	}
 	if err := probeWritable(dir); err != nil {
 		logger.Error("gateway: acme directory exists but this process cannot write to it — certificates can never be issued or renewed until this is fixed",
-			"fix", "check that [node].data_dir/acme is writable by anvil, owned by anvil and has mode 0700", "error_class", netguard.ErrorClass(err))
+			"fix", "check that [node].data_dir/acme is writable by anvil, owned by anvil and has mode 0700", "error_class", netguard.ErrorClass(err), fixedReasonAttr(err))
 	}
 }
 

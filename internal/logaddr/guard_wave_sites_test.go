@@ -127,17 +127,20 @@ func checkLogSites(t *testing.T, sites []logSite, check func(*testing.T, *ast.Ca
 }
 
 func fixtureLogMessageIndex(call *ast.CallExpr) int {
-	if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "logf" {
+	if id, ok := call.Fun.(*ast.Ident); ok && (id.Name == "logf" || id.Name == "fatalf" || id.Name == "fatalError" || id.Name == "fatalConfigError") {
 		return 0
+	}
+	if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "warnStartupError" {
+		return 1
 	}
 	sel, ok := call.Fun.(*ast.SelectorExpr)
 	if !ok {
 		return -1
 	}
 	switch sel.Sel.Name {
-	case "Debug", "Info", "Warn", "Error", "Printf", "logf", "debug", "warn", "warnf":
+	case "Debug", "Info", "Warn", "Error", "Print", "Printf", "Sprintf", "logf", "debug", "warn", "warnf":
 		return 0
-	case "DebugContext", "InfoContext", "WarnContext", "ErrorContext":
+	case "DebugContext", "InfoContext", "WarnContext", "ErrorContext", "Fprintf":
 		return 1
 	case "Log":
 		return 2

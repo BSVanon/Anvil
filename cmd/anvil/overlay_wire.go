@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/netguard"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
@@ -63,12 +63,12 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		_, overlayStatErr := os.Stat(ovDir)
 		overlayExisted := overlayStatErr == nil
 		if overlayStatErr != nil && !os.IsNotExist(overlayStatErr) {
-			fatalf("inspect overlay directory: %v", overlayStatErr)
+			fatalError("overlay directory inspection failed. Check node.data_dir/overlay", overlayStatErr)
 		}
 		var err error
 		overlayDir, err = anviloverlay.NewDirectory(ovDir, open...)
 		if err != nil {
-			fatalf("overlay directory: %v", err)
+			fatalError("overlay directory open failed. Check node.data_dir/overlay", err)
 		}
 		rt.addCleanup(func() { _ = overlayDir.Close() })
 		log.Printf("overlay directory opened (topics=%d)", len(cfg.Overlay.Topics))
@@ -90,7 +90,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		// nodes are skipped via the count-based comparison.
 		closedOverlay := len(sanitizeNamedPeers(cfg.Overlay.NamedPeers)) > 0
 		if err := autoMigrateLegacyOverlayKeys(overlayDir.DB(), logger, closedOverlay, migrationStarted); err != nil {
-			fatalf("auto-migrate legacy overlay data: %v", err)
+			fatalError("legacy overlay auto-migration failed. Check node.data_dir/overlay", err)
 		}
 
 		// Wire the v3 canonical engine and legacy compatibility
@@ -110,13 +110,13 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 			logger.Info("overlay GASP node-size backfill progress", "beef_records", processed)
 		})
 		if err != nil {
-			fatalf("backfill overlay GASP node sizes: %v", err)
+			fatalError("overlay GASP node size backfill failed. Check node.data_dir/overlay", err)
 		}
 		if skippedNodeSizes > 0 {
 			logger.Warn("overlay GASP node-size backfill skipped unreadable records", "skipped_records", skippedNodeSizes)
 		}
 		if err := anvilStore.InitializeProvenance(context.Background(), closedOverlay); err != nil {
-			fatalf("initialize overlay provenance: %v", err)
+			fatalError("overlay provenance initialization failed. Check node.data_dir/overlay", err)
 		}
 		migrationSkipped, activationSkipped := anvilStore.ProvenanceSkippedRecords()
 		if migrationSkipped > 0 || activationSkipped > 0 {
@@ -127,7 +127,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 			DB: overlayDir.DB(), TopicMaxBytes: cfg.Overlay.TopicMaxBytes, Logger: logger,
 		})
 		if err != nil {
-			fatalf("seed declared topic migration: %v", err)
+			fatalError("declared topic migration seed failed. Check node.data_dir/overlay", err)
 		}
 		seedRefused = seedResult.Refused
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
@@ -248,7 +248,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 
 		if cfg.Identity.WIF != "" { // local SHIP bootstrap
 			if identityErr != nil {
-				log.Printf("overlay bootstrap: invalid WIF: %s", netguard.ErrorClass(identityErr))
+				warnStartupError(slog.Default(), "overlay bootstrap: invalid WIF", identityErr)
 			} else {
 				domain := cfg.Node.PublicURL
 				if domain == "" {

@@ -161,7 +161,9 @@ func TestTestnetNodeRefusesAMainnetDataDir(t *testing.T) {
 		_ = cmd.Process.Kill()
 		t.Fatal("the testnet node kept running on a mainnet data dir")
 	}
-	if cmd.ProcessState.Success() || !strings.Contains(string(out), chainnet.ErrDataDirNetwork.Error()) {
+	const mismatch = "node data directory belongs to another network. Check bsv.network and use a matching node.data_dir"
+	if cmd.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), mismatch) ||
+		!strings.Contains(string(out), "error_class=network_mismatch") {
 		t.Fatalf("exit without the data-dir refusal:\n%s", lastLines(string(out)))
 	}
 	if _, err := os.Stat(filepath.Join(node.dataDir, chainnet.MarkerFile)); !os.IsNotExist(err) {

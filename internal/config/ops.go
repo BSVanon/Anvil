@@ -1,12 +1,12 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
@@ -23,14 +23,14 @@ const (
 
 // ErrWatchPeers is the fixed refusal for a bad ops.watch_peers entry. It
 // echoes no entry, so it is safe to show on any operator surface.
-var ErrWatchPeers = errors.New("ops.watch_peers entries must be compressed public keys in hex (66 characters)")
+var ErrWatchPeers = errclass.Fixed("ops.watch_peers entries must be compressed public keys in hex (66 characters)")
 
 // MaxWatchPeers caps ops.watch_peers. The mesh holds at most a few dozen
 // direct peers, and each detach scans the list.
 const MaxWatchPeers = 64
 
 // ErrWatchPeersCap is the fixed refusal for a list over MaxWatchPeers.
-var ErrWatchPeersCap = errors.New("ops.watch_peers lists at most 64 peers")
+var ErrWatchPeersCap = errclass.Fixed("ops.watch_peers lists at most 64 peers")
 
 // OpsConfig holds the operator-only [ops] keys. All are off or defaulted.
 // The alert URL is a secret: settings output redacts it, and nothing logs it

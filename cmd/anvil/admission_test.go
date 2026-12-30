@@ -75,7 +75,7 @@ func TestApplyMemoryLimit(t *testing.T) {
 	if got := debug.SetMemoryLimit(-1); got != want {
 		t.Fatalf("unset GOMEMLIMIT: the limit is %d, want %d", got, want)
 	}
-	if len(logged) != 1 || !strings.Contains(logged[0], "5.60 GiB, 70% of the host's memory (8.00 GiB)") {
+	if len(logged) != 1 || !strings.Contains(logged[0], "5.60 GiB, 70% of host memory (8.00 GiB)") {
 		t.Fatalf("logged %q", logged)
 	}
 
@@ -157,5 +157,22 @@ func TestApplyMemoryLimit_WarnsBelowTheGuardsBudget(t *testing.T) {
 	}
 	if len(logged) != 2 || !strings.Contains(logged[0], "300MiB, from GOMEMLIMIT") || !strings.Contains(logged[1], "below the overlay guard's own budget") {
 		t.Fatalf("a low GOMEMLIMIT was not warned about once: %q", logged)
+	}
+}
+
+func TestLogLeakMemoryLimitSource(t *testing.T) {
+	original := debug.SetMemoryLimit(-1)
+	t.Cleanup(func() { debug.SetMemoryLimit(original) })
+	const group = "private-review-cgroup"
+	sources := files{
+		"/proc/self/cgroup":                       "0::/" + group + "\n",
+		"/sys/fs/cgroup/" + group + "/memory.max": "1073741824\n",
+	}
+	var diagnostic string
+	applyMemoryLimit(func(string) string { return "" }, sources.read, func(format string, args ...any) {
+		diagnostic += fmt.Sprintf(format, args...)
+	})
+	if strings.Contains(diagnostic, group) || !strings.Contains(diagnostic, "cgroup v2 memory.max") {
+		t.Fatalf("unexpected memory limit diagnostic %q", diagnostic)
 	}
 }

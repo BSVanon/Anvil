@@ -57,7 +57,15 @@ func applyMemoryLimit(getenv func(string) string, readFile func(string) ([]byte,
 		return
 	}
 	debug.SetMemoryLimit(limit)
-	logf("  gomemlimit: %s, %d%% of %s", gib(limit), memoryLimitPercent, of)
+	// chooseMemoryLimit appends the measured capacity in parentheses.
+	pathEnd := strings.LastIndex(of, " (")
+	source := "host memory"
+	if strings.HasSuffix(of[:pathEnd], "/memory.max") {
+		source = "cgroup v2 memory.max"
+	} else if strings.HasSuffix(of[:pathEnd], "/memory.limit_in_bytes") {
+		source = "cgroup v1 memory.limit_in_bytes"
+	}
+	logf("  gomemlimit: %s, %d%% of %s%s", gib(limit), memoryLimitPercent, source, of[pathEnd:])
 	warnBelowBudget(limit, logf)
 }
 

@@ -192,7 +192,7 @@ func syncNamedPeerProgress(ctx context.Context, eng *engine.Engine, topic, peer 
 	if cursorErr != nil {
 		return progressed, cursorErr
 	}
-	logger.Info("named peer lacks member GASP route; using canonical route for this run", "peer", peer, "code", "GASP_MEMBER_ROUTE_NOT_FOUND")
+	logger.Info("named peer lacks member GASP route; using canonical route for this run", "peer", gaspLogPeer(peer), "code", "GASP_MEMBER_ROUTE_NOT_FOUND")
 	boundedPlainClient := memberGASPResponseCapClient{base: plainClient}
 	fallbackReached, fallbackErr := syncCanonicalGASPPages(ctx, eng, topic, peer, fallbackPeer, strings.TrimRight(peer, "/"), concurrency, fallbackCursor, boundedPlainClient, logger, tracker)
 	return progressed || fallbackReached > fallbackCursor, fallbackErr

@@ -105,7 +105,7 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 		CredentialCacheTTL:  cfg.Content.CredentialCacheTTLDuration(),
 	})
 	if err != nil {
-		logger.Error("version tracking not started", "error_class", netguard.ErrorClass(err))
+		logger.Error("version tracking not started", "error_class", netguard.ErrorClass(err), fixedReasonAttr(err))
 		return nil, func() {}
 	}
 	ctx, cancel := context.WithCancel(ctx)

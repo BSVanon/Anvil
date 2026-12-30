@@ -9,7 +9,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
-	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
@@ -35,10 +34,10 @@ func newOverlayWithAdvertRetention(cfg *v3engine.Config, boot *operations.State,
 		return recoverAdvertNames(cfg, eng, identity[0])
 	})
 	if loadErr != nil {
-		fatalf("v3 canonical engine: %v", loadErr)
+		fatalError("v3 canonical overlay engine initialization failed. Check overlay settings", loadErr)
 	}
 	if retentionErr != nil {
-		logger.Warn("declared advertisement retention unavailable", "error_class", netguard.ErrorClass(retentionErr))
+		warnStartupError(logger, "declared advertisement retention unavailable", retentionErr)
 	}
 	return eng, retentionErr
 }

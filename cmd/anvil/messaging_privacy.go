@@ -102,7 +102,7 @@ func buildStartupMessagingPolicy(cfg *config.Config, v3Eng *engine.Engine, overl
 		policy.PrivateHomes.SetOnAdmissionRemoved(gate.UnpinAdmission)
 		gate.OnRevoke("private_homes", func(identity string) {
 			if _, _, err := policy.PrivateHomes.RevokeMember(identity); err != nil && logger != nil {
-				logger.Error("private home startup revocation failed", "error_class", netguard.ErrorClass(err))
+				logger.Error("private home startup revocation failed", "error_class", netguard.ErrorClass(err), fixedReasonAttr(err))
 			}
 		})
 	}

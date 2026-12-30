@@ -248,7 +248,8 @@ func (s *scanner) call(c *ast.CallExpr, result int) flow {
 	fn := s.callee(c)
 	path := methodPath(fn)
 	if (strings.HasSuffix(path, "/internal/netguard") || strings.HasSuffix(path, "/internal/errclass")) && fn.Name() == "ErrorClass" ||
-		strings.HasSuffix(path, "/internal/publicerr") && fn.Name() == "Message" {
+		strings.HasSuffix(path, "/internal/publicerr") && fn.Name() == "Message" ||
+		strings.HasSuffix(path, "/internal/errclass") && fn.Name() == "Reason" {
 		return nil
 	}
 	if strings.HasSuffix(path, "/internal/clientkey") {
@@ -279,6 +280,9 @@ func (s *scanner) call(c *ast.CallExpr, result int) flow {
 		for _, input := range inputs {
 			f = f.join(input.keep(allTaint &^ (addr | peerAddr)))
 		}
+	case strings.HasSuffix(path, "/cmd/anvil") && fn.Name() == "gaspLogPeer" && fn.Signature().Recv() == nil && len(c.Args) == 1:
+		// This helper emits only the parsed peer authority or an empty string.
+		f = f.join(inputs[2].keep(allTaint &^ peerAddr))
 	case path == "net/http" && fn.Name() == "WithContext":
 		// The request copy preserves its fields. A diagnostic stored in the
 		// replacement context does not become a value in those fields.

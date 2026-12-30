@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"log"
 	"path/filepath"
@@ -37,7 +38,7 @@ func (rt *nodeRuntime) wireHeader() {
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		fatalf("config: %v", err)
+		fatalConfigError("node config load failed", err)
 	}
 	mustConfigureNetwork(cfg) // before the first outbound dial
 	applyOperatorOverlayHosts(cfg)
@@ -50,7 +51,10 @@ func (rt *nodeRuntime) wireHeader() {
 	// Refuse another network's data dir, and record testnet at a testnet
 	// node's first start, before any store opens (internal/chainnet).
 	if err := chainnet.CheckDataDir(cfg.Node.DataDir, cfg.BSV.ChainNetwork(), true); err != nil {
-		fatalf("bsv.network: %v", err)
+		if errors.Is(err, chainnet.ErrDataDirNetwork) {
+			fatalf("node data directory belongs to another network. Check bsv.network and use a matching node.data_dir", "network_mismatch", fixedReasonAttr(err))
+		}
+		fatalError("node data directory network check failed. Check bsv.network and node.data_dir", err)
 	}
 	migrationStarted := migrationmarker.Recorder(cfg.Node.DataDir, anvilversion.Version)
 
@@ -65,9 +69,8 @@ func (rt *nodeRuntime) wireHeader() {
 	rt.addCleanup(netguard.SetOverlayTrafficHook(rt.goodNeighbour))
 
 	log.Printf("anvil node %q v%s starting", cfg.Node.Name, anvilversion.Version)
-	log.Printf("  data_dir:   %s", cfg.Node.DataDir)
-	log.Printf("  mesh:       %s", cfg.Node.Listen)
-	log.Printf("  api:        %s", cfg.Node.APIListen)
+	log.Printf("  mesh listener configured: %t", cfg.Node.Listen != "")
+	log.Printf("  REST listener configured: %t", cfg.Node.APIListen != "")
 	log.Printf("  bsv nodes:  %d configured", len(cfg.BSV.Nodes))
 	log.Printf("  arc:        enabled=%v", cfg.ARC.Enabled)
 	log.Printf("  overlay:    enabled=%v topics=%v gasp_sync=%v",
@@ -81,7 +84,7 @@ func (rt *nodeRuntime) wireHeader() {
 	headerDir := filepath.Join(cfg.Node.DataDir, "headers")
 	headerStore, err := headers.NewStoreForNetwork(headerDir, cfg.BSV.ChainNetwork())
 	if err != nil {
-		fatalf("header store: %v", err)
+		fatalError("header store open failed. Check node.data_dir/headers", err)
 	}
 	rt.addCleanup(func() { _ = headerStore.Close() })
 	log.Printf("header store opened at height %d", headerStore.Tip())
@@ -112,7 +115,7 @@ func (rt *nodeRuntime) wireHeader() {
 			for i, node := range cfg.BSV.Nodes {
 				tip, err := syncer.SyncFrom(node)
 				if err != nil {
-					log.Printf("header sync from BSV peer %d failed: %s", i+1, netguard.ErrorClass(err))
+					log.Printf("header sync from peer %d in effective bsv.nodes (see anvil doctor) failed: %s", i+1, netguard.ErrorClass(err))
 					continue
 				}
 				p2pOK = true

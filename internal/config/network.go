@@ -1,11 +1,11 @@
 package config
 
 import (
-	"errors"
 	"slices"
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BurntSushi/toml"
 )
 
@@ -89,10 +89,10 @@ func finalizeNetwork(cfg *Config) error {
 
 // The fixed refusals for a value of the other network.
 var (
-	errOtherNetworkSeed     = errors.New("bsv.nodes lists a default P2P seed of the other network")
-	errOtherNetworkEndpoint = errors.New("a broadcaster or provider URL is a default endpoint of the other network")
-	errOtherNetworkTopic    = errors.New("overlay.topics lists the other network's default topic")
-	errOtherNetworkRelease  = errors.New("a mesh seed, header-fallback peer or explorer origin is a mainnet release default; testnet has none")
+	errOtherNetworkSeed     = errclass.Fixed("bsv.nodes lists a default P2P seed of the other network")
+	errOtherNetworkEndpoint = errclass.Fixed("a broadcaster or provider URL is a default endpoint of the other network")
+	errOtherNetworkTopic    = errclass.Fixed("overlay.topics lists the other network's default topic")
+	errOtherNetworkRelease  = errclass.Fixed("a mesh seed, header-fallback peer or explorer origin is a mainnet release default; testnet has none")
 )
 
 // refuseOtherNetworkValues refuses, on testnet only, a config value that is

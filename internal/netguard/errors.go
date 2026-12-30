@@ -8,7 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
-// The classes ErrorClass reports. The set is fixed.
+// Network classes reported by ErrorClass, plus the fallback.
 const (
 	// ClassRefused: a Public client may not reach the destination.
 	ClassRefused = errclass.ClassRefused
@@ -32,10 +32,8 @@ const (
 	ClassOther = errclass.ClassOther
 )
 
-// ErrorClass returns the class of err from a netguard Dialer, transport or
-// client, or of an error that wraps one, such as an http.Client's
-// *url.Error: refused, onion_needs_proxy, proxy_unreachable, timeout, dns,
-// connect, tls or other. It returns "" for a nil err.
+// ErrorClass returns a fixed diagnostic class, including for wrapped network
+// and filesystem errors. It returns "" for a nil err.
 //
 // Errors from Public Dialers, transports and clients carry a class and a
 // fixed description only: never the destination's name, its address or the

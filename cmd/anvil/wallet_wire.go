@@ -4,12 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/api"
-	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 
 	"github.com/BSVanon/Anvil/internal/bond"
@@ -41,12 +41,9 @@ func (rt *nodeRuntime) wireWallet() {
 		nw, err := anvilwallet.New(cfg.Identity.WIF, walletDir, headerStore, proofStore, broadcaster, arcClient, logger, migrationStarted)
 		if err != nil {
 			if strings.Contains(err.Error(), "CGO_ENABLED") || strings.Contains(err.Error(), "cgo to work") {
-				fatalf("FATAL: binary was built with CGO_ENABLED=0 but the wallet requires CGO.\n"+
-					"  Rebuild with: CGO_ENABLED=1 go build -tags nobdk ./cmd/anvil\n"+
-					"  Or use: make build\n"+
-					"  Error: %v", err)
+				fatalError("wallet requires CGO. Rebuild with CGO_ENABLED=1 go build -tags nobdk ./cmd/anvil or make build", err)
 			}
-			log.Printf("wallet init failed (non-fatal): %s", netguard.ErrorClass(err))
+			warnStartupError(slog.Default(), "wallet init failed (non-fatal)", err)
 		} else {
 			nodeWallet = nw
 			nodeWallet.SetBondSats(cfg.Wallet.BondSats)
@@ -56,7 +53,7 @@ func (rt *nodeRuntime) wireWallet() {
 	}
 	txFolder, providers, proofFetcher, err := buildTxSources(cfg, arcClient, headerStore, logger)
 	if err != nil {
-		fatalf("providers: %v", err)
+		fatalError("transaction provider initialization failed. Check providers settings", err)
 	}
 	if nodeWallet != nil {
 		// The wallet's tx status and merkle path answers come from upstream
@@ -80,7 +77,7 @@ func (rt *nodeRuntime) wireWallet() {
 		sources.automatic.logger = logger
 		if err := rt.nodePoster.MigrateLegacyDelivery(); err != nil {
 			sources.automatic.blocked = true
-			logger.Warn("publication delivery migration pending", "error_class", netguard.ErrorClass(err))
+			warnStartupError(logger, "publication delivery migration pending", err)
 		}
 		if rt.overlayBroadcast != nil {
 			rt.overlayBroadcast.SetJournaled(sources.automatic.journaled)

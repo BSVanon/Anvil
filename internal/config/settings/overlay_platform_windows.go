@@ -3,11 +3,12 @@
 package settings
 
 import (
-	"errors"
 	"os"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
-var errSettingsUnsupported = errors.New("settings updates are unsupported on this system")
+var errSettingsUnsupported = errclass.Fixed("settings updates are unsupported on this system")
 
 func openSettingsLock(string) (*os.File, bool, error) {
 	return nil, false, errSettingsUnsupported

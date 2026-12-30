@@ -14,7 +14,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -100,7 +99,7 @@ func (a faultProcessAttempt) run(t *testing.T, dir string, injection faultKind, 
 		var exit *exec.ExitError
 		require.ErrorAs(t, err, &exit, "%s", log)
 		require.Equal(t, 1, exit.ExitCode(), "%s", log)
-		require.Contains(t, string(log), syscall.ENOSPC.Error(), "boot failed for an unexpected reason")
+		require.Contains(t, string(log), "error_class=disk_full", "boot failed for an unexpected reason")
 	} else {
 		require.NoError(t, err, "%s", log)
 	}

@@ -30,7 +30,7 @@ func (rt *nodeRuntime) loadSidecars() {
 	}
 	registry.SetBindingCatalog(catalog)
 	if err := registry.Load(); errors.Is(err, sidecar.ErrSavedDecisionBindings) {
-		fatalf("sidecar registry: %v", err)
+		fatalError("sidecar saved decision bindings unavailable. Check node.data_dir", err)
 	}
 }
 

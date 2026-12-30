@@ -1,9 +1,10 @@
 package config
 
 import (
-	"errors"
 	"slices"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // MaxAlertLabel is the longest ops.alert_label.
@@ -11,7 +12,7 @@ const MaxAlertLabel = 64
 
 // ErrAlertLabel is the fixed refusal for a bad ops.alert_label. It echoes no
 // value.
-var ErrAlertLabel = errors.New("ops.alert_label must be 1 to 64 printable ASCII characters (0x20 to 0x7E)")
+var ErrAlertLabel = errclass.Fixed("ops.alert_label must be 1 to 64 printable ASCII characters (0x20 to 0x7E)")
 
 // AlertLabelIgnoredWarning is the one fixed advisory a bad ops.alert_label adds
 // at load. The label is dropped and the node boots without one.

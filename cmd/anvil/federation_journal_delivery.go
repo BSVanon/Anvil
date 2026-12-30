@@ -93,12 +93,8 @@ func advertJournalDelivery(eng *engine.Engine, verify func(context.Context, node
 		Retire: func(ctx context.Context, _ nodepost.Entry, c nodepost.Candidate) error {
 			return removeLosingAdvertOutputs(ctx, eng, c)
 		},
-		Expired: func(e nodepost.Entry, tracker nodepost.Tracker) {
-			id := e.Outcome
-			if id == "" {
-				id = e.Original.TxID
-			}
-			logger.Warn("publication delivery expired after seven days", "txid", id, "topics", tracker.Topics)
+		Expired: func(_ nodepost.Entry, tracker nodepost.Tracker) {
+			logger.Warn("publication delivery expired after seven days", "topics", len(tracker.Topics))
 		},
 	}
 }

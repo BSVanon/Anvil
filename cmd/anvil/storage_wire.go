@@ -23,15 +23,15 @@ func (rt *nodeRuntime) openStorage() (*storage.Store, storage.Options) {
 		if _, err := os.Stat(filepath.Join(rt.cfg.Node.DataDir, storage.DirName)); os.IsNotExist(err) {
 			return nil, opts
 		} else if err != nil {
-			fatalf("storage: inspect storage directory: %v", err)
+			fatalError("host storage directory inspection failed. Check node.data_dir", err)
 		}
 		store, err := storage.Open(opts)
 		if err != nil {
-			fatalf("storage: %v", err)
+			fatalError("host storage open failed. Check node.data_dir and storage settings", err)
 		}
 		if _, err := store.ExpireObjects(); err != nil {
 			_ = store.Close()
-			fatalf("storage: expire stored files: %v", err)
+			fatalError("host storage expiry failed. Check node.data_dir", err)
 		}
 		if store.UnexpiredFileCount() == 0 {
 			_ = store.Close()
@@ -42,7 +42,7 @@ func (rt *nodeRuntime) openStorage() (*storage.Store, storage.Options) {
 	}
 	store, err := storage.Open(opts)
 	if err != nil {
-		fatalf("storage: %v", err)
+		fatalError("host storage open failed. Check node.data_dir and storage settings", err)
 	}
 	rt.addCleanup(func() { _ = store.Close() })
 	return store, opts

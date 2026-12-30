@@ -39,7 +39,7 @@ func (rt *nodeRuntime) openQueues(payeeScriptHex string) *capbox.Store {
 		TollMaxBindingsPerOwner: c.TollMaxBindingsPerOwner,
 	})
 	if err != nil {
-		fatalf("capability box store: %v", err)
+		fatalError("capability box store open failed. Check node.data_dir and capbox settings", err)
 	}
 	rt.addCleanup(func() { _ = store.Close() })
 	rt.openFeeds(store)

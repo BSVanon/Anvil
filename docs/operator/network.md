@@ -119,14 +119,15 @@ provider that is off, and is `ok` once every one has an operator-set base
   never sets the key leaves its data dir unchanged. A mainnet node refuses a data
   dir that records testnet; a testnet node refuses a data dir that holds a
   header store or wallet but no record (a mainnet data dir). The header store
-  also refuses to open when its genesis block is the other network's. The
-  refusal is `the data dir holds another network's data; use a fresh data dir
-  for this network`, and the node exits before any store opens or any outbound
-  call. The `network` file is written 0600 by whoever starts the node first, so
-  a first start as root leaves a file the `anvil` user cannot read, and the
-  header store and wallet that start creates are root-owned too. The node then
-  refuses to start with a message that names the fix: make the whole data dir
-  owned by the user the node runs as, for example
+  also refuses to open when its genesis block is the other network's. That
+  refusal logs `reason="header store holds another network's chain"`. For a
+  data directory mismatch the daemon logs `error_class=network_mismatch` and
+  points to `bsv.network` and `node.data_dir`. It exits before any store opens
+  or any outbound call. The process that creates the testnet marker
+  writes it with mode 0600. If that process runs as root, the `anvil` user
+  cannot read the marker. An unreadable or empty marker stops startup with a
+  `reason` that names the `network` file and tells you to make the whole data
+  directory owned by the user the node runs as. For example, run
   `sudo chown -R anvil <data dir>`.
 - **The mesh.** A testnet node puts `"network":"testnet"` in its interest frame,
   the first frame each side sends on a new connection; a mainnet node sends no
@@ -232,6 +233,10 @@ hold another block there, so that comparison proves nothing.
 
 ### Notes for operators
 
+- **Header sync diagnostics.** A failed peer is identified by its one-based
+  position in the effective `bsv.nodes` list. When `bsv.default_seeds = true`,
+  the list removes duplicates and appends any missing default seeds. Use the
+  peer order shown by `anvil doctor` or the effective config.
 - **Upgrading boxes with both networks.** `sudo anvil upgrade` run as root
   loads each node's config in turn to find its release discovery source. The
   providers it builds for that (WhatsOnChain, Bitails, BananaBlocks) take their

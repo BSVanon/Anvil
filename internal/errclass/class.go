@@ -7,9 +7,11 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"strings"
+	"syscall"
 )
 
 // The classes ErrorClass reports. The set is fixed.
@@ -32,6 +34,14 @@ const (
 	ClassCanceled = "canceled"
 	// ClassTLS: the TLS handshake failed.
 	ClassTLS = "tls"
+	// ClassDiskFull means the filesystem is out of space or quota.
+	ClassDiskFull = "disk_full"
+	// ClassPermission means the operation lacks filesystem permission.
+	ClassPermission = "permission"
+	// ClassNotFound means the filesystem entry does not exist.
+	ClassNotFound = "not_found"
+	// ClassReadOnly means the filesystem is read-only.
+	ClassReadOnly = "read_only"
 	// ClassOther: anything else.
 	ClassOther = "other"
 )
@@ -74,6 +84,16 @@ func ErrorClass(err error) string {
 	var opErr *net.OpError
 	if errors.As(err, &opErr) {
 		return ClassConnect
+	}
+	switch {
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return ClassDiskFull
+	case errors.Is(err, fs.ErrPermission):
+		return ClassPermission
+	case errors.Is(err, fs.ErrNotExist):
+		return ClassNotFound
+	case errors.Is(err, syscall.EROFS):
+		return ClassReadOnly
 	}
 	return ClassOther
 }

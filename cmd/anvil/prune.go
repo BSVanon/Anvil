@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -33,28 +34,28 @@ func cmdPruneAds(args []string) {
 
 	cfg, err := loadConfigCLI(*configPath)
 	if err != nil {
-		fatalf("config load: %v", err)
+		fatalConfigError("prune-ads config load failed", err)
 	}
 	domain := cfg.Node.PublicURL
 	if domain == "" {
-		fatalf("%v", "node.public_url is empty in config; nothing of ours to prune")
+		fatalf("node.public_url is empty in config; nothing of ours to prune", "missing_public_url")
 	}
 
 	ovDir := filepath.Join(cfg.Node.DataDir, "overlay")
 	dir, err := anviloverlay.NewDirectory(ovDir)
 	if err != nil {
-		fatalf("open overlay directory (is the anvil daemon stopped?): %v", err)
+		fatalError("prune-ads could not open the overlay directory. Stop the daemon and check node.data_dir/overlay", err)
 	}
 	defer dir.Close()
 
 	ctx := context.Background()
 	shipPlan, err := federation.NewSHIPStorage(dir.DB()).PruneDuplicatesByDomain(ctx, domain, *apply)
 	if err != nil {
-		fatalf("prune SHIP: %v", err)
+		fatalError("prune-ads SHIP cleanup failed. Check node.data_dir/overlay", err, slog.Int("deleted", shipPlan.Deleted))
 	}
 	slapPlan, err := federation.NewSLAPStorage(dir.DB()).PruneDuplicatesByDomain(ctx, domain, *apply)
 	if err != nil {
-		fatalf("prune SLAP: %v", err)
+		fatalError("prune-ads SLAP cleanup failed. Check node.data_dir/overlay", err, slog.Int("deleted", slapPlan.Deleted))
 	}
 
 	mode, verb := "DRY RUN — no changes (re-run with -apply to delete)", "would delete"

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -15,7 +16,6 @@ import (
 	"github.com/BSVanon/Anvil/internal/envelope"
 	"github.com/BSVanon/Anvil/internal/feeds"
 	anvilgossip "github.com/BSVanon/Anvil/internal/gossip"
-	"github.com/BSVanon/Anvil/internal/netguard"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/libsv/go-p2p/wire"
@@ -65,7 +65,7 @@ func (rt *nodeRuntime) wireMesh() {
 		var connLog *anvilgossip.ConnectionLog
 		connLogPath := filepath.Join(cfg.Node.DataDir, "mesh", "connections.jsonl")
 		if cl, err := openMeshConnectionLog(cfg, connLogPath); err != nil {
-			log.Printf("mesh connection log disabled: %s", netguard.ErrorClass(err))
+			warnStartupError(slog.Default(), "mesh connection log disabled", err)
 		} else {
 			connLog = cl
 			if cfg.Mesh.ConnectionLogMaxBytes == 0 {
@@ -106,9 +106,9 @@ func (rt *nodeRuntime) wireMesh() {
 				var firstData sync.Once
 				return func(env *envelope.Envelope) {
 					firstData.Do(func() {
-						log.Printf("mesh: receiving live data from peers (first: %s)", env.Topic)
+						log.Print("mesh: receiving live data from peers")
 					})
-					logger.Debug("mesh envelope received", "topic", env.Topic, "from", env.Pubkey[:16])
+					logger.Debug("mesh envelope received")
 
 					mergePublicHeartbeatDemand(envStore, gossipMgr, env)
 				}
@@ -118,7 +118,7 @@ func (rt *nodeRuntime) wireMesh() {
 		rt.addCleanup(gossipMgr.Stop)
 		listener, err := reserveMeshListener(cfg.Node.Listen)
 		if err != nil {
-			fatalf("mesh listener: %v", err)
+			fatalError("mesh listener failed. Check node.listen", err)
 		}
 		if listener != nil {
 			rt.addCleanup(func() { _ = listener.Close() })

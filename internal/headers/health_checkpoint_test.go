@@ -111,11 +111,12 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 		name   string
 		damage func(s *Store) error
 		public string // CheckpointStatus.Error
+		class  string
 	}{
 		{"undecodable", func(s *Store) error { return s.db.Put(heightToKey(prefixHeader, cp), make([]byte, 79), nil) },
-			"stored header cannot be decoded"},
+			"stored header cannot be decoded", "other"},
 		{"missing", func(s *Store) error { return s.db.Delete(heightToKey(prefixHeader, cp), nil) },
-			"no header stored at this height"},
+			"no header stored at this height", "other"},
 		{"read error", func(s *Store) error {
 			s.failHeaderRead = func(h uint32) error {
 				if h == cp {
@@ -124,7 +125,7 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 				return nil
 			}
 			return nil
-		}, "storage read error (see the node log)"},
+		}, "storage read error (see the node log)", "not_found"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureLog(t)
@@ -145,7 +146,7 @@ func TestCheckpointUnreadableIsUnknown(t *testing.T) {
 			if got := strings.Count(out, logCheckpointUnreadable); got != 1 || strings.Contains(out, logCheckpointMismatch) {
 				t.Fatalf("logged unreadable %d times (want 1) or as a mismatch:\n%s", got, out)
 			}
-			if !strings.Contains(out, fmt.Sprintf("height=%d kind=unreadable error_class=other", cp)) || strings.Contains(out, fileName) {
+			if !strings.Contains(out, fmt.Sprintf("height=%d kind=unreadable error_class=%s", cp, tc.class)) || strings.Contains(out, fileName) {
 				t.Fatalf("want checkpoint height, unreadable kind and fixed class without the file name:\n%s", out)
 			}
 			if err := s.AddHeaders(976101, c.span(976101, 976101)); err != nil {

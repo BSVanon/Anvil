@@ -127,14 +127,15 @@ func TestWindowDamageKinds(t *testing.T) {
 	readErr, fileName := readErrorNamingAFile(t)
 	for _, tc := range []struct {
 		kind   string
+		class  string
 		damage func(t *testing.T, s *Store)
 	}{
-		{damageMissing, func(t *testing.T, s *Store) {
+		{damageMissing, "other", func(t *testing.T, s *Store) {
 			if err := s.db.Delete(heightToKey(prefixHeader, 976450), nil); err != nil {
 				t.Fatal(err)
 			}
 		}},
-		{damageUnreadable, func(t *testing.T, s *Store) {
+		{damageUnreadable, "not_found", func(t *testing.T, s *Store) {
 			s.failHeaderRead = func(h uint32) error {
 				if h == 976450 {
 					return readErr
@@ -142,8 +143,8 @@ func TestWindowDamageKinds(t *testing.T) {
 				return nil
 			}
 		}},
-		{damageUndecodable, func(t *testing.T, s *Store) { putStored(t, s, 976450, make([]byte, 79)) }},
-		{damageUnlinked, func(t *testing.T, s *Store) { putStored(t, s, 976450, headerBytes(t, c.at(976449))) }},
+		{damageUndecodable, "other", func(t *testing.T, s *Store) { putStored(t, s, 976450, make([]byte, 79)) }},
+		{damageUnlinked, "other", func(t *testing.T, s *Store) { putStored(t, s, 976450, headerBytes(t, c.at(976449))) }},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			logs := captureLog(t)
@@ -154,7 +155,7 @@ func TestWindowDamageKinds(t *testing.T) {
 			}
 			wantDamage(t, s, 976450, tc.kind)
 			out := logs.String()
-			if !strings.Contains(out, "height=976450 kind="+tc.kind+" error_class=other") || strings.Contains(out, fileName) {
+			if !strings.Contains(out, "height=976450 kind="+tc.kind+" error_class="+tc.class) || strings.Contains(out, fileName) {
 				t.Fatalf("want damage height, kind and fixed class without storage detail:\n%s", out)
 			}
 		})

@@ -87,7 +87,7 @@ func TestStatusShowsNoStorageErrorText(t *testing.T) {
 	}
 
 	out := logs.String()
-	for _, field := range []string{"height=976000 kind=unreadable error_class=other", "height=976050 kind=unreadable error_class=other"} {
+	for _, field := range []string{"height=976000 kind=unreadable error_class=not_found", "height=976050 kind=unreadable error_class=not_found"} {
 		if !strings.Contains(out, field) {
 			t.Errorf("the log lacks %q:\n%s", field, out)
 		}

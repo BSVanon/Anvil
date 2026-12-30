@@ -50,6 +50,8 @@ func (s *scanner) peerAddressFields(t types.Type) []string {
 			return []string{"Seeds"}
 		case "BSVConfig":
 			return []string{"Nodes", "HeaderFallbackPeers"}
+		case "OverlayConfig":
+			return []string{"NamedPeers"}
 		}
 	}
 	return nil

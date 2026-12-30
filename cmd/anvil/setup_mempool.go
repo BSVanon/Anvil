@@ -9,7 +9,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/config"
 	mempoolpkg "github.com/BSVanon/Anvil/internal/mempool"
-	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/p2p"
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
 	"github.com/libsv/go-p2p/chaincfg/chainhash"
@@ -43,7 +42,7 @@ func setupMempool(cfg *config.Config, logger *slog.Logger) *mempoolComponents {
 	watchDir := filepath.Join(cfg.Node.DataDir, "watch")
 	watchDB, err := anvilstore.OpenWithRecover(watchDir, nil)
 	if err != nil {
-		log.Printf("watch store failed (non-fatal, in-memory only): %s", netguard.ErrorClass(err))
+		warnStartupError(slog.Default(), "watch store failed (non-fatal, in-memory only)", err)
 	}
 	watcher := mempoolpkg.NewWatcher(watchDB, logger)
 
