@@ -163,7 +163,8 @@ func (c *owedCompletion) replayOutputs(ctx context.Context, pair storage.OwedPai
 
 func abandonedLookup(record *storage.OwedRecord, vout uint32, name string) bool {
 	return slices.ContainsFunc(record.Abandoned, func(failure storage.AbandonedLookup) bool {
-		return failure.Vout == vout && (failure.Service == "" || failure.Service == name)
+		return failure.ErrorClass != storage.AbandonmentUnreadableSpendBEEF &&
+			failure.Vout == vout && (failure.Service == "" || failure.Service == name)
 	})
 }
 
@@ -186,13 +187,16 @@ func (c *owedCompletion) abandonLookup(pair storage.OwedPair, point *transaction
 }
 
 func (c *owedCompletion) abandonLookupFailure(pair storage.OwedPair, point *transaction.Outpoint, service, class string, correction bool) error {
-	failure := storage.AbandonedLookup{Vout: point.Index, Service: service, ErrorClass: class, Correction: correction}
+	added, err := c.recordAbandonedLookup(pair, storage.AbandonedLookup{Vout: point.Index, Service: service, ErrorClass: class, Correction: correction})
+	return c.reportAbandonment(class, added, err)
+}
+
+func (c *owedCompletion) recordAbandonedLookup(pair storage.OwedPair, failure storage.AbandonedLookup) (bool, error) {
 	var guard func(func() error) error
 	if declared := c.coord.services[pair.Topic]; declared != nil && (failure.Service == "" || failure.Service == declared.CompletionServiceName()) {
 		guard = declared.WithCompletionAvailable
 	}
-	added, err := c.store.AbandonLookupGuarded(pair, failure, guard)
-	return c.reportAbandonment(class, added, err)
+	return c.store.AbandonLookupGuarded(pair, failure, guard)
 }
 
 func (c *owedCompletion) dropUndecodable(eng *engine.Engine, pair storage.OwedPair) error {

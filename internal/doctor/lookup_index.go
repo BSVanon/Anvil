@@ -40,28 +40,34 @@ func declaredReindexCheck() Definition {
 const IndexCompletionPendingID = "overlay.index_completion_pending"
 const codeIndexCompletionPending Code = "index_completion_pending"
 const codeIndexCompletionUnreadable Code = "index_completion_unreadable"
+const CodeIndexCompletionBuiltinWaiting Code = "builtin_lookup_unavailable"
+const IndexCompletionBuiltinWaitingSummary = "index completion pending while a built-in topic lookup is not enabled"
 
 func indexCompletionPendingCheck() Definition {
 	def := check("overlay", IndexCompletionPendingID, "overlay runtime state is available",
 		"warn while index completion is pending", intField("count"))
 	def.Optional = true
-	def.ReasonCodes = append(def.ReasonCodes, codeIndexCompletionPending, codeIndexCompletionUnreadable)
+	def.ReasonCodes = append(def.ReasonCodes, codeIndexCompletionPending, codeIndexCompletionUnreadable, CodeIndexCompletionBuiltinWaiting)
 	return def
 }
 
 // ApplyIndexCompletion finalizes the completion observations after all probes.
-func (r *Report) ApplyIndexCompletion(count int, readable, current bool) {
-	if current {
+func (r *Report) ApplyIndexCompletion(count, waiting int, readable, current bool) {
+	if current && waiting == 0 {
 		return
 	}
-	r.Results = slices.DeleteFunc(r.Results, func(row Result) bool {
-		return row.ID == "overlay.declared_reindex" && row.Status == StatusOK
-	})
+	if !current {
+		r.Results = slices.DeleteFunc(r.Results, func(row Result) bool {
+			return row.ID == "overlay.declared_reindex" && row.Status == StatusOK
+		})
+	}
 	warning := Result{Section: "overlay", ID: IndexCompletionPendingID, Status: StatusWarn, Code: codeIndexCompletionPending,
-		Summary: overlayctx.IndexCompletionPending, Fields: map[string]any{"count": count}}
+		Summary: overlayctx.IndexCompletionPending, Fields: map[string]any{"count": count + waiting}}
 	if !readable {
 		warning.Code, warning.Summary = codeIndexCompletionUnreadable, overlayctx.IndexCompletionUnreadable
 		warning.Fields = nil
+	} else if waiting > 0 {
+		warning.Code, warning.Summary = CodeIndexCompletionBuiltinWaiting, IndexCompletionBuiltinWaitingSummary
 	}
 	r.Results = append(r.Results, warning)
 	sortResults(r.Results)

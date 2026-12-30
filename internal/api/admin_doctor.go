@@ -98,8 +98,8 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 	return report, checks
 }
 
-func (s *Server) prepareAdminDoctor(ctx context.Context, scoped bool) (doctor.Report, []adminDoctorCheck, func() (int, bool, bool)) {
-	completion := s.beginOverlayCompletionSnapshot()
+func (s *Server) prepareAdminDoctor(ctx context.Context, scoped bool) (doctor.Report, []adminDoctorCheck, func() (int, int, bool, bool)) {
+	completion := s.beginOverlayCompletionStatus()
 	checks := make([]adminDoctorCheck, 0, len(s.healthChecks))
 	inputs := s.adminDoctorInputs()
 	inputs.Sidecars = nil

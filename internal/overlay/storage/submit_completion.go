@@ -238,6 +238,7 @@ type completionCounters struct {
 	mu           sync.Mutex
 	topics       map[string]completionState
 	all          completionState
+	waitTopics   func() []string
 	invalid      bool
 	failedTopics map[string]bool
 	ready        bool
@@ -331,26 +332,62 @@ func (s *Storage) BeginCompletionClaim(topics ...string) func() bool {
 // BeginCompletionSnapshot reports count, readability and claim validity from
 // the same emission-side read.
 func (s *Storage) BeginCompletionSnapshot(topics ...string) func() (count int, readable, current bool) {
+	snapshot := s.beginCompletionStatus(topics)
+	return func() (int, bool, bool) {
+		count, _, readable, current := snapshot()
+		return count, readable, current
+	}
+}
+
+// SetCompletionWaitTopics identifies topics whose absent lookup makes their
+// debt relevant to that topic and to doctor, but irrelevant to public health.
+func (s *Storage) SetCompletionWaitTopics(waitTopics func() []string) {
 	c := &s.completion
-	read := func() (completionState, bool, uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waitTopics = waitTopics
+	c.epoch++
+}
+
+// BeginCompletionStatus brackets an operator report of active and waiting debt.
+func (s *Storage) BeginCompletionStatus() func() (count, waiting int, readable, current bool) {
+	return s.beginCompletionStatus(nil)
+}
+
+func (s *Storage) beginCompletionStatus(topics []string) func() (int, int, bool, bool) {
+	c := &s.completion
+	read := func() (completionState, int, bool, uint64) {
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		readable := c.ready && !c.invalid
 		if len(topics) == 0 {
-			return c.all, c.ready && !c.invalid && len(c.failedTopics) == 0, c.epoch
+			state := c.all
+			waiting, failed := 0, len(c.failedTopics)
+			if c.waitTopics != nil {
+				for _, topic := range c.waitTopics() {
+					wait := c.topics[topic]
+					waiting += wait.owed
+					state.owed -= wait.owed
+					state.gen -= wait.gen
+					if c.failedTopics[topic] {
+						failed--
+					}
+				}
+			}
+			return state, waiting, readable && failed == 0, c.epoch
 		}
 		var state completionState
-		readable := c.ready && !c.invalid
 		for _, topic := range topics {
 			readable = readable && !c.failedTopics[topic]
 			current := c.topics[topic]
 			state.owed += current.owed
 			state.gen += current.gen
 		}
-		return state, readable, c.epoch
+		return state, 0, readable, c.epoch
 	}
-	before, ok, epoch := read()
-	return func() (int, bool, bool) {
-		after, readable, currentEpoch := read()
-		return after.owed, readable, ok && readable && before.owed == 0 && before == after && epoch == currentEpoch
+	before, _, ok, epoch := read()
+	return func() (int, int, bool, bool) {
+		after, waiting, readable, currentEpoch := read()
+		return after.owed, waiting, readable, ok && readable && before.owed == 0 && before == after && epoch == currentEpoch
 	}
 }

@@ -221,11 +221,22 @@ func cmdDoctor(args []string) {
 	// had to report twice — trips OUR check in seconds instead of landing only
 	// in logs nobody watches.
 	section("Overlay Health")
+	pendingSummary := "index completion pending"
+	var pendingTotal float64
+	for _, row := range doctorOperatorResults(operatorResponse) {
+		if row.ID == doctor.IndexCompletionPendingID && row.Code == doctor.CodeIndexCompletionBuiltinWaiting {
+			if count, ok := row.Fields["count"].(float64); ok && count > 0 {
+				pendingTotal = count
+				pendingSummary = doctor.IndexCompletionBuiltinWaitingSummary
+			}
+		}
+	}
 	if apiAvailable {
 		if oh, ok := statusResp["overlay_health"].(map[string]interface{}); ok {
 			issues += doctorDeclaredReindexSuggestions(oh)
-			if count, _ := oh["index_completion_pending"].(float64); count > 0 {
-				warn("index completion pending (%.0f)", count)
+			count, _ := oh["index_completion_pending"].(float64)
+			if pendingTotal = max(pendingTotal, count); pendingTotal > 0 {
+				warn("%s (%.0f)", pendingSummary, pendingTotal)
 			}
 			recent, _ := oh["lookup_errors_recent_1h"].(float64)
 			total, _ := oh["lookup_errors_total"].(float64)

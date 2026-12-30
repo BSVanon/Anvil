@@ -80,10 +80,11 @@ func (c *LookupClaims) WriteHeader(status int) {
 	if !c.written {
 		c.written = true
 		h := c.Header()
-		if name := "X-Overlay-Gasp-Initial-Sync-Done"; h.Get(name) == "true" && c.global != nil && !c.global() {
+		topicCurrent := c.topic == nil || c.topic()
+		if name := "X-Overlay-Gasp-Initial-Sync-Done"; h.Get(name) == "true" && c.global != nil && (!topicCurrent || !c.global()) {
 			h.Set(name, "false")
 		}
-		if c.topic != nil && !c.topic() {
+		if !topicCurrent {
 			for _, name := range []string{TopicSyncDoneHeader, "X-Overlay-Complete"} {
 				if h.Get(name) == "true" {
 					h.Set(name, "false")

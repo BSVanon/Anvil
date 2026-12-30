@@ -35,15 +35,6 @@ const AbandonmentUnreadableSpendBEEF = "unreadable_spending_beef"
 const AbandonmentMissingBEEF = "missing_admission_beef"
 const AbandonmentLegacyWithoutBEEF = "legacy_without_beef"
 
-// AbandonedLookup identifies a terminal replay failure. An empty service
-// identifies a failure in the stored admission before any lookup was called.
-type AbandonedLookup struct {
-	Vout       uint32 `json:"vout"`
-	Service    string `json:"service"`
-	ErrorClass string `json:"error_class"`
-	Correction bool   `json:"correction,omitempty"`
-}
-
 // Abandonment is an operator record. An undecodable debt has no trusted vout.
 type Abandonment struct {
 	OwedPair
@@ -68,7 +59,9 @@ func (s *Storage) AbandonLookupGuarded(pair OwedPair, failure AbandonedLookup, g
 	}
 	var pairCounted bool
 	for _, prior := range record.Abandoned {
-		if prior.Vout == failure.Vout && prior.Service == failure.Service {
+		if sameSpendingBEEFDamage(prior, failure) ||
+			(prior.Vout == failure.Vout && prior.Service == failure.Service &&
+				prior.ErrorClass != AbandonmentUnreadableSpendBEEF && failure.ErrorClass != AbandonmentUnreadableSpendBEEF) {
 			return false, nil
 		}
 		pairCounted = pairCounted || (prior.ErrorClass == failure.ErrorClass && pairWideAbandonment(failure.ErrorClass))

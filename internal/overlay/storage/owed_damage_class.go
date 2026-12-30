@@ -1,6 +1,29 @@
 package storage
 
-import "github.com/syndtr/goleveldb/leveldb/util"
+import (
+	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/syndtr/goleveldb/leveldb/util"
+)
+
+// AbandonedLookup identifies a terminal replay failure. An empty service
+// identifies a failure in the stored admission before any lookup was called.
+type AbandonedLookup struct {
+	Vout         uint32          `json:"vout"`
+	Service      string          `json:"service"`
+	ErrorClass   string          `json:"error_class"`
+	Correction   bool            `json:"correction,omitempty"`
+	SpendingTxid *chainhash.Hash `json:"spending_txid,omitempty"`
+}
+
+func sameSpendingBEEFDamage(prior, next AbandonedLookup) bool {
+	if prior.ErrorClass != AbandonmentUnreadableSpendBEEF || next.ErrorClass != AbandonmentUnreadableSpendBEEF {
+		return false
+	}
+	if prior.SpendingTxid == nil || next.SpendingTxid == nil {
+		return prior.Vout == next.Vout
+	}
+	return *prior.SpendingTxid == *next.SpendingTxid
+}
 
 func pairWideAbandonment(class string) bool {
 	switch class {

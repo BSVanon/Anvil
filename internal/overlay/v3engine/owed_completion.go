@@ -124,6 +124,10 @@ var errDeclaredLookupUnavailable = &errclass.FixedClass{
 	Class: "declared_lookup_unavailable", Message: "declared lookup unavailable for this boot",
 }
 
+var errBuiltinLookupUnavailable = &errclass.FixedClass{
+	Class: "builtin_lookup_unavailable", Message: "built-in topic lookup is not enabled",
+}
+
 type owedCompletion struct {
 	lookupDB        *leveldb.DB
 	declarationsDir string
@@ -208,7 +212,7 @@ func (c *owedCompletion) completeOwed(ctx context.Context, eng *engine.Engine, p
 		return err
 	}
 	services := owedLookups(eng)
-	if err := c.checkDeclaredLookup(pair.Topic, services); err != nil {
+	if err := c.checkOwedLookup(pair.Topic, services); err != nil {
 		return err
 	}
 	record, err := c.readIdleOwed(pair)
@@ -288,7 +292,10 @@ func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPai
 	if present {
 		beef, err = c.store.CompletionAtomicBEEF(spender)
 		if errors.Is(err, storage.ErrUnreadableCompletionBEEF) {
-			err = c.abandonLookup(pair, point, "", storage.AbandonmentUnreadableSpendBEEF)
+			added, writeErr := c.recordAbandonedLookup(pair, storage.AbandonedLookup{
+				Vout: point.Index, ErrorClass: storage.AbandonmentUnreadableSpendBEEF, SpendingTxid: spender,
+			})
+			err = c.reportAbandonment(storage.AbandonmentUnreadableSpendBEEF, added, writeErr)
 		}
 		if err != nil {
 			return err
@@ -317,6 +324,7 @@ func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPai
 	}
 	return err
 }
+
 func (c *owedCompletion) call(ctx context.Context, callback func() error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err

@@ -78,7 +78,7 @@ func (c *owedCompletion) retryAbandonment(ctx context.Context, entry storage.Aba
 		return nil
 	}
 	pair := entry.OwedPair
-	if err := c.checkDeclaredLookup(pair.Topic, services); err != nil {
+	if err := c.checkOwedLookup(pair.Topic, services); err != nil {
 		return err
 	}
 	flight := new(owedFlight)

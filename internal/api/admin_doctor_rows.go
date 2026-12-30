@@ -19,6 +19,21 @@ func (s *Server) beginOverlayCompletionSnapshot() func() (int, bool, bool) {
 	return func() (int, bool, bool) { return 0, true, true }
 }
 
+func (s *Server) beginOverlayCompletionStatus() func() (int, int, bool, bool) {
+	if s.admin != nil {
+		if source, ok := s.admin.cfg.TopicCompletion.(interface {
+			BeginCompletionStatus() func() (int, int, bool, bool)
+		}); ok {
+			return source.BeginCompletionStatus()
+		}
+	}
+	snapshot := s.beginOverlayCompletionSnapshot()
+	return func() (int, int, bool, bool) {
+		count, readable, current := snapshot()
+		return count, 0, readable, current
+	}
+}
+
 func (s *Server) adminDoctorDeclaredReindexResults() []doctor.Result {
 	if len(s.admin.cfg.TopicBoot.Loaded) == 0 {
 		return []doctor.Result{{

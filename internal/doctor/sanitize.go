@@ -131,6 +131,8 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 			summary = overlayctx.IndexCompletionPending
 		case codeIndexCompletionUnreadable:
 			summary = overlayctx.IndexCompletionUnreadable
+		case CodeIndexCompletionBuiltinWaiting:
+			summary = IndexCompletionBuiltinWaitingSummary
 		}
 	}
 	if def.ID == "overlay.declared_reindex" && code == CodeAbandonmentCountUnavailable {

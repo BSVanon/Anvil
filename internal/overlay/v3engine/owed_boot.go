@@ -31,6 +31,16 @@ func (c *owedCompletion) resumeOwedOnBoot(eng *engine.Engine) {
 
 func (c *owedCompletion) resumeOwedOnBootWithScan(eng *engine.Engine, scanOwed func(context.Context, func(storage.OwedPair, bool)) error) {
 	ctx := context.Background()
+	builtins := ReservedTopicNames()
+	c.store.SetCompletionWaitTopics(func() []string {
+		var waiting []string
+		for _, topic := range builtins {
+			if c.unregisteredOwedLookup(topic, eng.HasLookupService) == errBuiltinLookupUnavailable {
+				waiting = append(waiting, topic)
+			}
+		}
+		return waiting
+	})
 	started := time.Now()
 	group := make([]storage.UnappliedPair, 0, 128)
 	failedTopics := make(map[string]bool)

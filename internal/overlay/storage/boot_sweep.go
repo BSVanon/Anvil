@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -83,10 +84,27 @@ func (s *Storage) StageUnappliedPair(candidate UnappliedPair) (bool, error) {
 func (s *Storage) StageUnappliedPairs(candidates []UnappliedPair) (int, error) {
 	s.insertMu.Lock()
 	defer s.insertMu.Unlock()
+	c := &s.completion
+	c.mu.Lock()
+	var waiting []string
+	if c.waitTopics != nil {
+		waiting = c.waitTopics()
+	}
+	c.mu.Unlock()
 	batch := new(leveldb.Batch)
 	var staged int
 	var abandonments []Abandonment
 	for _, candidate := range candidates {
+		// Leave any existing debt and its fence intact until its lookup runs.
+		if slices.Contains(waiting, candidate.Topic) {
+			owed, err := s.HasOwed(candidate.Topic, &candidate.Txid)
+			if err != nil {
+				return 0, err
+			}
+			if owed {
+				continue
+			}
+		}
 		ok, err := s.stageUnappliedPair(batch, candidate, &abandonments)
 		if err != nil {
 			return 0, err

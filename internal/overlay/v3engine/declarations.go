@@ -16,6 +16,8 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
+	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -26,18 +28,30 @@ const declaredLookupInitCode = "lookup_init_failed"
 var newDeclaredLookup = declaredlookup.New
 
 type builtinSpec struct {
+	lookup  string
 	manager func(*Config, *slog.Logger) engine.TopicManager
 	service func(*leveldb.DB) engine.LookupService
 }
 
 var canonicalBuiltins = map[string]builtinSpec{
-	topics.UHRPTopicName: {func(cfg *Config, logger *slog.Logger) engine.TopicManager {
+	topics.UHRPTopicName: {topics.UHRPLookupServiceName, func(cfg *Config, logger *slog.Logger) engine.TopicManager {
 		return topics.UHRPCanonicalWith(logger, !cfg.UHRPLegacyRefuse)
 	}, func(db *leveldb.DB) engine.LookupService { return lookups.NewUHRPLookupService(db) }},
-	topics.UMPTopicName:        {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.UMPCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewUMPLookupService(db) }},
-	topics.IdentityTopicName:   {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.IdentityCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewIdentityLookupService(db) }},
-	topics.KVStoreTopicName:    {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.KVStoreCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewKVStoreLookupService(db) }},
-	topics.MessageBoxTopicName: {func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.MessageBoxCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewMessageBoxLookupService(db) }},
+	topics.UMPTopicName:        {topics.UMPLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.UMPCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewUMPLookupService(db) }},
+	topics.IdentityTopicName:   {topics.IdentityLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.IdentityCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewIdentityLookupService(db) }},
+	topics.KVStoreTopicName:    {topics.KVStoreLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.KVStoreCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewKVStoreLookupService(db) }},
+	topics.MessageBoxTopicName: {topics.MessageBoxLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.MessageBoxCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewMessageBoxLookupService(db) }},
+}
+
+func builtinLookupName(topic string) string {
+	switch topic {
+	case ship.Topic:
+		return ship.Service
+	case slap.Topic:
+		return slap.Service
+	default:
+		return canonicalBuiltins[topic].lookup
+	}
 }
 
 func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]engine.TopicManager, services map[string]engine.LookupService) error {
@@ -52,7 +66,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		}
 		manager, service := constructor.manager(cfg, logger), constructor.service(cfg.LookupDB)
 		managers[name] = manager
-		services[service.GetMetaData().Name] = service
+		services[constructor.lookup] = service
 	}
 	if cfg.DeclaredDir == "" {
 		return nil
@@ -169,19 +183,27 @@ func canDeclareOwedTopic(topic string) bool {
 }
 
 func (c *owedCompletion) missingDeclaredLookup(eng *engine.Engine, topic string) bool {
-	if service := c.coord.services[topic]; service != nil {
-		return !eng.HasLookupService(service.CompletionServiceName())
-	}
-	return canDeclareOwedTopic(topic)
+	return c.unregisteredOwedLookup(topic, eng.HasLookupService) == errDeclaredLookupUnavailable ||
+		c.coord.services[topic] == nil && canDeclareOwedTopic(topic)
 }
 
-func (c *owedCompletion) checkDeclaredLookup(topic string, services []owedLookup) error {
+func (c *owedCompletion) unregisteredOwedLookup(topic string, registered func(string) bool) error {
+	if name := builtinLookupName(topic); name != "" && !registered(name) {
+		return errBuiltinLookupUnavailable
+	}
 	if declaredService := c.coord.services[topic]; declaredService != nil {
-		name := declaredService.CompletionServiceName()
-		if slices.ContainsFunc(services, func(service owedLookup) bool { return service.name == name }) {
-			return nil
+		if !registered(declaredService.CompletionServiceName()) {
+			return errDeclaredLookupUnavailable
 		}
-		return errDeclaredLookupUnavailable
+	}
+	return nil
+}
+
+func (c *owedCompletion) checkOwedLookup(topic string, services []owedLookup) error {
+	if err := c.unregisteredOwedLookup(topic, func(name string) bool {
+		return slices.ContainsFunc(services, func(service owedLookup) bool { return service.name == name })
+	}); err != nil || c.coord.services[topic] != nil {
+		return err
 	}
 	if !canDeclareOwedTopic(topic) {
 		return nil
@@ -262,6 +284,6 @@ func ReservedTopicNames() []string {
 		topics.IdentityTopicName, topics.IdentityLookupServiceName,
 		topics.KVStoreTopicName, topics.KVStoreLookupServiceName,
 		topics.MessageBoxTopicName, topics.MessageBoxLookupServiceName,
-		"tm_ship", "ls_ship", "tm_slap", "ls_slap",
+		ship.Topic, ship.Service, slap.Topic, slap.Service,
 	}
 }
