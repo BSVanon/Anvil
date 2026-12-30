@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 func (pg *PaymentGate) openPaymentReplayStore(dataDir string) {
@@ -180,7 +182,7 @@ func (pg *PaymentGate) logReplayOperationFailure(message string, now time.Time, 
 		}
 		return
 	}
-	pg.logger.Warn(message, "error", err)
+	pg.logger.Warn(message, "error_class", errclass.ErrorClass(err))
 }
 
 func (pg *PaymentGate) recordReplayCleanupFailure(now time.Time, err error) {
@@ -196,7 +198,7 @@ func (pg *PaymentGate) recordReplayCleanupFailure(now time.Time, err error) {
 	failures := pg.replayCounts.cleanupFailures
 	pg.replayCounts.mu.Unlock()
 	if due {
-		pg.logger.Warn("direct-payment replay temporary-file cleanup failed", "failures_so_far", failures, "error", errPaymentReplayTempCleanup)
+		pg.logger.Warn("direct-payment replay temporary-file cleanup failed", "failures_so_far", failures, "error_class", errclass.ErrorClass(errPaymentReplayTempCleanup))
 	}
 }
 

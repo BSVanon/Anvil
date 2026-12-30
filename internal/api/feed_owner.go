@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -264,7 +265,7 @@ func (s *Server) writeFeedOwnerError(w http.ResponseWriter, err error) {
 		writeCodedError(w, http.StatusForbidden, "ERR_OWNER_SUSPENDED", "The node operator has suspended this feed or identity.")
 	default:
 		// The error only: never the feed, secret, post or client address.
-		s.logger.Error("feed owner request failed", "error", err)
+		s.logger.Error("feed owner request failed", "error_class", errclass.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The feed request could not be completed.")
 	}
 }

@@ -193,12 +193,12 @@ func logPackageInTrees(pkg string, trees []string) bool {
 
 func inEnforcedLogPackage(root string, f finding) bool {
 	pkg := logFindingPackage(root, f)
-	return pkg == "internal/api" || logPackageInTrees(pkg, enforcedLogTrees) || logPackageInTrees(pkg, typedLogTrees)
+	return logPackageInTrees(pkg, enforcedLogTrees) || logPackageInTrees(pkg, typedLogTrees)
 }
 
 func enforcedLogFinding(root string, f finding) bool {
-	// Keep the existing request and address enforcement in prior waves. This
-	// wave enforces the new diagnostic category in the six service trees.
+	// Keep request and address enforcement in the earlier trees while the
+	// remaining packages clear their private diagnostics.
 	if f.bits == privateDiagnostic {
 		return logPackageInTrees(logFindingPackage(root, f), typedLogTrees)
 	}
@@ -218,6 +218,8 @@ var enforcedLogTrees = []string{
 }
 
 var typedLogTrees = []string{
+	"internal/api",
+	"internal/overlay",
 	"internal/wallet",
 	"internal/ordtrack",
 	"internal/content",
@@ -250,6 +252,7 @@ func TestLogPrivacyTypedPackageScope(t *testing.T) {
 	for pkg, want := range map[string]bool{
 		"wallet": true, "ordtrack": true, "content": true, "spv": true, "channels": true, "capbox": true,
 		"wallet/nested": true, "walletextra": false, "gateway": false, "headers": false,
+		"api": true, "overlay": true, "overlay/v3engine": true, "overlayextra": false,
 	} {
 		sink := token.Position{Filename: filepath.Join(root, "internal", pkg, "log.go"), Line: 1}
 		f := finding{sink: sink, bits: privateDiagnostic}

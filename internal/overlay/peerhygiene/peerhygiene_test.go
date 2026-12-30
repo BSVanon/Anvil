@@ -148,6 +148,42 @@ func TestFacilitator_SuccessClearsBackoff(t *testing.T) {
 	}
 }
 
+func TestLogLookupRecoveryHost(t *testing.T) {
+	previous := logaddr.Current()
+	t.Cleanup(func() { logaddr.SetMode(previous) })
+	const endpoint = "https://192.0.2.45:8033/private-lookup-path?token=private-lookup-query"
+	for _, tc := range []struct {
+		mode logaddr.Mode
+		host string
+	}{
+		{logaddr.Off, `host=""`},
+		{logaddr.Prefix, "host=192.0.2.0/24"},
+		{logaddr.Full, "host=192.0.2.45:8033"},
+	} {
+		t.Run(tc.mode.String(), func(t *testing.T) {
+			logaddr.SetMode(tc.mode)
+			clock := &fakeClock{t: time.Unix(1700000000, 0)}
+			inner := &fakeFacilitator{err: errors.New("unavailable")}
+			var logs bytes.Buffer
+			f := newFacilitatorWithClock(inner, slog.New(slog.NewTextHandler(&logs, nil)), clock.Now)
+			for range 2 {
+				if _, err := f.Lookup(t.Context(), endpoint, nil); err == nil {
+					t.Fatal("lookup succeeded before recovery")
+				}
+			}
+			clock.Advance(2 * time.Minute)
+			inner.setResult(&lookup.LookupAnswer{}, nil)
+			if _, err := f.Lookup(t.Context(), endpoint, nil); err != nil {
+				t.Fatalf("lookup did not recover: %v", err)
+			}
+			line := `msg="overlay peer recovered, backoff cleared" ` + tc.host + "\n"
+			if !strings.Contains(logs.String(), line) || strings.Contains(logs.String(), "private-lookup-") {
+				t.Errorf("want recovery record ending with %q, got %s", line, &logs)
+			}
+		})
+	}
+}
+
 // TestFacilitator_ContextCanceledNotPenalised: our own cancellation (shutdown)
 // must not count against a host.
 func TestFacilitator_ContextCanceledNotPenalised(t *testing.T) {

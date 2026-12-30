@@ -3,6 +3,7 @@ package spendwatch
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"strings"
@@ -60,7 +61,7 @@ func TestSpendVerificationPanicDoesNotReportIdentifiers(t *testing.T) {
 	var logs bytes.Buffer
 	w := New(Config{
 		RequestGap: time.Nanosecond,
-		Logger:     slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Logger:     slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		Verifier:   func(context.Context, string, string) (int, error) { panic(marker) },
 		Providers:  provider.providers(t, txsource.WhatsOnChain),
 	})
@@ -81,12 +82,23 @@ func TestSpendVerificationPanicDoesNotReportIdentifiers(t *testing.T) {
 			t.Errorf("unsafe spend verification error: %q", got)
 		}
 		matched := 0
-		for _, line := range strings.Split(logs.String(), "\n") {
-			if strings.Contains(line, "spend verifier panicked: string") {
-				matched++
-				if !strings.Contains(line, " level="+run.level+" ") {
-					t.Errorf("expected %s verification report, got %s", run.level, line)
-				}
+		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+			var record struct {
+				Level string `json:"level"`
+				Class string `json:"error_class"`
+				Panic string `json:"panic"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatalf("decode spend verification report: %v", err)
+			}
+			if record.Panic == "" {
+				continue
+			}
+			matched++
+			if record.Panic != "spend verifier panicked: string" || record.Level != run.level ||
+				record.Class != "other" || record.Error != "" {
+				t.Errorf("unexpected %s verification report: %s", run.level, line)
 			}
 		}
 		if got := logs.String(); matched != 1 || strings.Contains(got, marker) ||

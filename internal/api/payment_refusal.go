@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 )
@@ -65,6 +65,35 @@ const (
 	codePaymentRecording = "ERR_PAYMENT_RECORDING"
 )
 
+func paymentRefusalLogCode(code string) string {
+	switch code {
+	case codeDirectPaymentUnavailable:
+		return codeDirectPaymentUnavailable
+	case codePaymentMalformed:
+		return codePaymentMalformed
+	case codeDirectPaymentUnverifiable:
+		return codeDirectPaymentUnverifiable
+	case codePaymentNotAccepted:
+		return codePaymentNotAccepted
+	case codePaymentReplayed:
+		return codePaymentReplayed
+	case codePaymentReplayFull:
+		return codePaymentReplayFull
+	case codePaymentTooOld:
+		return codePaymentTooOld
+	case codePaymentHeadersBehind:
+		return codePaymentHeadersBehind
+	case codeDirectPaymentBusy:
+		return codeDirectPaymentBusy
+	case codePaymentSubmitUncertain:
+		return codePaymentSubmitUncertain
+	case codePaymentRecording:
+		return codePaymentRecording
+	default:
+		return "payment_refused"
+	}
+}
+
 // paymentRefusal is a payment refused with one of the codes above. One with a
 // retryAfter is temporary or ambiguous, not proof that the payment is wrong:
 // it is answered 503 with that Retry-After.
@@ -106,7 +135,7 @@ func errPaymentMalformed(msg string, cause ...error) error {
 // refused by its size (paymentRejectionStatus, payment_bounds.go), a coded
 // 503 for a busy paymentRefusal, a coded 402 for any other paymentRefusal,
 // and a plain 402 for any other payment failure. The public description is
-// fixed; details can contain wallet or upstream text and are logged only.
+// fixed; diagnostics record the status, error class, and known code or reason.
 func (pg *PaymentGate) writePaymentRejection(w http.ResponseWriter, r *http.Request, err error) {
 	logger := pg.logger
 	if logger == nil {
@@ -115,10 +144,16 @@ func (pg *PaymentGate) writePaymentRejection(w http.ResponseWriter, r *http.Requ
 	status := paymentRejectionStatus(r, err)
 	var refusal *paymentRefusal
 	isRefusal := errors.As(err, &refusal)
+	logStatus := status
+	if status == http.StatusPaymentRequired && isRefusal && refusal.retryAfter > 0 {
+		logStatus = http.StatusServiceUnavailable
+	}
 	if isRefusal {
-		logger.Debug("direct payment rejected", "code", refusal.code, "error_class", netguard.ErrorClass(err))
+		logger.Debug("direct payment rejected", "status", logStatus, "error_class", errclass.ErrorClass(err), "code", paymentRefusalLogCode(refusal.code))
+	} else if reason := errclass.Reason(err); reason != "" {
+		logger.Debug("direct payment rejected", "status", logStatus, "error_class", errclass.ErrorClass(err), "reason", reason)
 	} else {
-		logger.Debug("direct payment rejected", "error_class", netguard.ErrorClass(err))
+		logger.Debug("direct payment rejected", "status", logStatus, "error_class", errclass.ErrorClass(err))
 	}
 	if status == http.StatusPaymentRequired && isRefusal {
 		message := "direct payment rejected: " + publicerr.Message(err, "payment refused")

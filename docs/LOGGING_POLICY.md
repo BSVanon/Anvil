@@ -19,13 +19,15 @@ The setting covers the connecting address of any client or inbound mesh peer and
 
 Seed and mesh advertise URL diagnostics record an empty address in `off` mode, the IP network when available in `prefix` mode, and the host and optional port in `full` mode. They omit the scheme, user info, path, query and fragment in every mode.
 
+Overlay lookup recovery uses the same address formatting in its `host` field.
+
 New events in `<data_dir>/mesh/connections.jsonl` and the in-memory `recent_connections` status views follow the same policy. The `endpoint` field is omitted when the filtered address is empty. Existing journal lines are kept until rotation removes them.
 
 ## What each family logs
 
 | Family | Logs | Never logs |
 |---|---|---|
-| Chain access, overlay, content, payment, auth, admin | route, status, reason, counts, durations, txids and other public chain data | request bodies, tokens, keys; a client address unless the setting allows it |
+| Chain access, overlay, content, payment, auth, admin | route, status, reason, error class, counts, durations and public chain data allowed by the rules below | request bodies, tokens, keys; a client address unless the setting allows it |
 | Route guards and abuse limits (refusals, per-client limits) | route, status, reason, how many refusals were suppressed; the client address only as the setting allows | anything beyond that |
 | Mesh (node to node) | peer identity keys; mode-filtered addresses in seed and mesh advertise URL diagnostics and connection history | full dial URLs in these diagnostics and the journal; inbound socket addresses unless the setting allows them |
 | Messaging, queue, feed, claim, push, relay, OHTTP | counts, sizes, durations, error classes | **a client address or a destination, whatever the setting says** |
@@ -69,4 +71,6 @@ Go's `net/http` writes client addresses into its own error log ("TLS handshake e
 
 All client-address logging goes through `internal/logaddr` (`Args` and `Value`). A guard test, `TestNoClientAddressReachesALogOutsideLogaddr`, scans the non-test Go code of the whole module. It fails when a value from `RemoteAddr`, `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, or the `internal/clientkey` address helpers reaches a `log`, `log/slog` or logger-wrapper call without passing through `logaddr`. It also fails when messaging-family code imports `logaddr`. A fixture test plants offending lines and checks the guard rejects them.
 
-Use fixed messages, reason codes, registered route patterns and error classes. At every level, including Debug, keep request paths, queries, forms, Referer values, decoded bodies and upstream response text out of log records. Gateway logs omit transaction IDs and outpoints from every source. The source guard scans non-test Go code under the default and `nobdk` tags, following assignments and calls it can resolve by type. The address setting applies only to addresses formatted by `logaddr`.
+Use fixed messages, reason codes, registered route patterns and error classes. At every level, including Debug, keep request paths, queries, forms, Referer values, decoded bodies and upstream response text out of log records. This includes transaction IDs and outpoints derived from requests. Gateway logs omit transaction IDs and outpoints from every source. The source guard scans non-test Go code under the default and `nobdk` tags, following assignments and calls it can resolve by type. The address setting applies only to addresses formatted by `logaddr`.
+
+Declared-topic logs report refusal codes, rebuild status and quota use. For the affected declaration and its detailed status, use `anvil doctor`, `/admin/topics` or `sudo anvil topic list`.

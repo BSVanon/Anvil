@@ -77,14 +77,23 @@ func (r deadlineResolver) Query(ctx context.Context, _ *lookup.LookupQuestion) (
 
 // syncBuffer is a log destination safe for the loop goroutine and the test.
 type syncBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu       sync.Mutex
+	buf      bytes.Buffer
+	failure  string
+	recorded chan struct{}
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	n, err := b.buf.Write(p)
+	if err == nil && b.recorded != nil && bytes.Contains(p, []byte(b.failure)) {
+		select {
+		case b.recorded <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
 }
 
 func (b *syncBuffer) String() string {
@@ -93,19 +102,30 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
-// runLoopUntil waits for the second run and its failure diagnostic before
-// canceling, so cancellation cannot race the diagnostic being asserted.
+// runLoopUntil waits until a failure diagnostic is recorded once the loop has
+// made at least two runs, then cancels, so cancellation cannot race the
+// diagnostic being asserted. A diagnostic every run writes (the first run's
+// included) keeps the wait going until the second run has started.
 func runLoopUntil(t *testing.T, calls *atomic.Int64, logged *syncBuffer, failure string, loop func(ctx context.Context)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
+	recorded := make(chan struct{}, 1)
+	logged.mu.Lock()
+	logged.failure = failure
+	logged.recorded = recorded
+	logged.mu.Unlock()
 	go func() {
 		defer close(done)
 		loop(ctx)
 	}()
-	for deadline := time.Now().Add(10 * time.Second); calls.Load() < 2 || !strings.Contains(logged.String(), failure); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			cancel()
+	deadline := time.After(10 * time.Second)
+	for waiting := true; waiting; {
+		select {
+		case <-recorded:
+			waiting = calls.Load() < 2
+		case <-deadline:
 			t.Fatalf("the loop made %d runs in 10s, want two runs and the diagnostic %q", calls.Load(), failure)
 		}
 	}

@@ -179,7 +179,7 @@ func (f *Facilitator) Lookup(ctx context.Context, url string, question *lookup.L
 	}
 
 	if f.tracker.recordSuccess(url) {
-		f.logger.Info("overlay peer recovered, backoff cleared", "host", logaddr.Value(url))
+		f.logger.Info("overlay peer recovered, backoff cleared", "host", logaddr.URLHost(url))
 	}
 	return answer, nil
 }

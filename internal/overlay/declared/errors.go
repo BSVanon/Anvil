@@ -23,6 +23,36 @@ const (
 	CodeTooManyEntries     Code = "too_many_entries"
 )
 
+// RefusalLogCode returns a known refusal code or a fixed fallback for logging.
+func RefusalLogCode(code Code) Code {
+	switch code {
+	case CodeBadName:
+		return CodeBadName
+	case CodeBadMode:
+		return CodeBadMode
+	case CodeNameMismatch:
+		return CodeNameMismatch
+	case CodeReservedName:
+		return CodeReservedName
+	case CodeDuplicateName:
+		return CodeDuplicateName
+	case CodeInvalid:
+		return CodeInvalid
+	case CodeCapExceeded:
+		return CodeCapExceeded
+	case CodeUnsafeFile:
+		return CodeUnsafeFile
+	case CodeUnsupportedVersion:
+		return CodeUnsupportedVersion
+	case CodeTooManyFiles:
+		return CodeTooManyFiles
+	case CodeTooManyEntries:
+		return CodeTooManyEntries
+	default:
+		return "declaration_refused"
+	}
+}
+
 // Error is a parse or validation error with a stable refusal code.
 type Error struct {
 	Code     Code

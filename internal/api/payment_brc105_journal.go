@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // brc105PrefixSweepEvery is how often the store checks its journal for the
@@ -57,7 +59,7 @@ func (s *brc105PrefixStore) compactStale() error {
 		// Never makes the store unavailable: the journal is unchanged, so the
 		// next tick retries and paid requests are still served meanwhile.
 		if s.log != nil {
-			s.log.Warn("BRC-105 prefix journal compaction failed; it is retried on the next tick", "error", err)
+			s.log.Warn("BRC-105 prefix journal compaction failed; it is retried on the next tick", "error_class", errclass.ErrorClass(err))
 		}
 		return fmt.Errorf("compact BRC-105 prefix store: %w", err)
 	}

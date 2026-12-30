@@ -51,7 +51,6 @@ var logSiteFixtures = []logSite{
 	{"api/handlers_status.go", "header range read failed"},
 	{"api/handlers_status.go", "tx status lookup failed"},
 	{"api/isolated_host_scope.go", "isolated content origin is unknown"},
-	{"api/payment_refusal.go", "direct payment rejected"},
 	{"api/payment_verify.go", "accepted direct payment could not be inserted into earnings"},
 	{"api/pool_claim.go", "pool claim failed"},
 	{"api/private_home_reconcile.go", "private home admission reconciliation failed"},
@@ -183,8 +182,11 @@ func checkFixtureLogFields(t *testing.T, call *ast.CallExpr, site logSite, posit
 			errClass, ok := fields[i+1].(*ast.CallExpr)
 			if ok {
 				sel, ok := errClass.Fun.(*ast.SelectorExpr)
-				if ok && fixtureLogLabel(sel.X) == "netguard" && sel.Sel.Name == "ErrorClass" {
-					continue
+				if ok && sel.Sel.Name == "ErrorClass" {
+					switch fixtureLogLabel(sel.X) {
+					case "errclass", "netguard":
+						continue
+					}
 				}
 			}
 		case "status", "removed", "output", "outputs", "outputIndex", "output_index",

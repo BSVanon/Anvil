@@ -6,6 +6,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/counters"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -70,14 +71,14 @@ func deriveBroadcastStatus(confidence string, arc *ARCStatus) string {
 func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 	beefBytes, err := readBEEF(r)
 	if err != nil {
-		s.logger.Debug("invalid broadcast BEEF", "error", err)
+		s.logger.Debug("invalid broadcast BEEF", "error_class", errclass.ErrorClass(err))
 		writeError(w, http.StatusBadRequest, "invalid BEEF request")
 		return
 	}
 
 	result, err := s.validator.ValidateBEEF(r.Context(), beefBytes)
 	if err != nil {
-		s.logger.Debug("broadcast BEEF validation failed", "error", err)
+		s.logger.Debug("broadcast BEEF validation failed", "error_class", errclass.ErrorClass(err))
 		writeError(w, http.StatusInternalServerError, "BEEF validation failed")
 		return
 	}
@@ -133,7 +134,7 @@ func (s *Server) handleBroadcast(w http.ResponseWriter, r *http.Request) {
 				})
 				if aerr != nil {
 					// Configuration error (e.g. ARC not wired). Submitted stays false.
-					s.logger.Debug("ARC broadcast failed", "error", aerr)
+					s.logger.Debug("ARC broadcast failed", "error_class", errclass.ErrorClass(aerr))
 					arcStatus.Error = "transaction could not be submitted to ARC"
 				} else if arcResult.Status == "error" {
 					// Transport failure — BroadcastToARCTx swallows the HTTP error

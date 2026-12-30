@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
@@ -135,7 +136,7 @@ func (s *Server) handlePrivateHome(w http.ResponseWriter, r *http.Request) {
 		!s.certificateGate.Gate.AdmissionMatches(identity, admissionOutpoint) {
 		before, changed, revokeErr := s.messagingPolicy.PrivateHomes.RevokeMember(identity)
 		if revokeErr != nil {
-			s.logger.Error("private home admission race cleanup failed", "error", revokeErr)
+			s.logger.Error("private home admission race cleanup failed", "error_class", errclass.ErrorClass(revokeErr))
 			writeCodedError(w, http.StatusInternalServerError, "ERR_CLAIM_STORE", "The private home claim could not be stored.")
 			return
 		}
@@ -172,7 +173,7 @@ func (s *Server) wirePrivateHomeRevocations() {
 	s.certificateGate.Gate.OnRevoke("private_homes", func(identity string) {
 		before, changed, err := s.messagingPolicy.PrivateHomes.RevokeMember(identity)
 		if err != nil {
-			s.logger.Error("private home revocation failed", "error", err)
+			s.logger.Error("private home revocation failed", "error_class", errclass.ErrorClass(err))
 			return
 		}
 		if changed && s.gossipMgr != nil {

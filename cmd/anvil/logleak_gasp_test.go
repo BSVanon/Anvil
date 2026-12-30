@@ -1,12 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -204,7 +207,8 @@ func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
 	}}
 	ctx := withGASPDiscoveryPolicy(t.Context(), gaspDiscoveryPolicy{scope: config.GASPPeersSHIP})
 	mux := canonicalGASPMux(source)
-	var pages, nodes int
+	var since []float64
+	var nodeRequests []int
 	client := syncHandlerClient{handler: http.StripPrefix(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Host != host {
 			t.Errorf("dialed host = %q, want %q", r.URL.Host, host)
@@ -213,14 +217,33 @@ func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
 		}
 		switch r.URL.Path {
 		case "/requestSyncResponse":
-			pages++
-			if pages == 2 {
-				// End the run after a single page containing the refused item.
-				_ = json.NewEncoder(w).Encode(gasp.InitialResponse{UTXOList: []*gasp.Output{}})
+			var request gasp.InitialRequest
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read page request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if err := json.Unmarshal(body, &request); err != nil {
+				t.Errorf("decode page request: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			since = append(since, request.Since)
+			nodeRequests = append(nodeRequests, 0)
+			if len(since) > 2 {
+				t.Error("inclusive second page did not end the pull")
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
 		case "/requestForeignGASPNode":
-			nodes++
+			if len(nodeRequests) == 0 {
+				t.Error("node was requested before a page")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			nodeRequests[len(nodeRequests)-1]++
 		}
 		mux.ServeHTTP(w, r)
 	}))}
@@ -230,8 +253,10 @@ func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
 	capture := testlog.Start(t)
 	require.NoError(t, syncStandardPeersOnce(ctx, target, client, slog.Default(), nil, newGASPSyncBackoff(60, 60)))
 	output := capture.Finish()
-	require.Equal(t, 2, pages)
-	require.Positive(t, nodes)
+	require.Equal(t, []float64{0, wantCursor}, since)
+	for _, count := range nodeRequests {
+		require.Positive(t, count)
+	}
 	require.False(t, held(t, targetStore, refused))
 	cursor, err := targetStore.GetLastInteraction(ctx, endpoint, memberSyncTestTopic)
 	require.NoError(t, err)
@@ -244,12 +269,15 @@ func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
 	attrs := "topic=" + memberSyncTestTopic
 	require.Contains(t, output.AnvilLog, `msg="Processing GASP page" `+attrs)
 	require.Contains(t, output.AnvilLog, `msg="GASP sync completed" `+attrs)
-	require.Equal(t, 1, strings.Count(output.AnvilLog, "GASP page items not admitted"))
+	require.Equal(t, 2, strings.Count(output.AnvilLog, "GASP page items not admitted"))
+	var processing int
 	for _, line := range strings.Split(output.AnvilLog, "\n") {
 		switch {
 		case strings.Contains(line, `msg="Processing GASP page"`):
 			requireGASPPeerField(t, line, wantPeer)
-			require.Contains(t, line, " count=1 since=0")
+			require.Less(t, processing, len(since))
+			require.Contains(t, line, " count=1 since="+strconv.FormatFloat(since[processing], 'g', -1, 64))
+			processing++
 		case strings.Contains(line, "GASP page items not admitted"):
 			requireGASPPeerField(t, line, wantPeer)
 			require.Contains(t, line, `msg="GASP page items not admitted"`)
@@ -259,6 +287,7 @@ func logLeakGASPSHIPPage(t *testing.T, mode logaddr.Mode) {
 			}
 		}
 	}
+	require.Equal(t, 2, processing)
 }
 
 type logLeakCursorStorage struct {

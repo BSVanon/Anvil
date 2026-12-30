@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/netguard"
 )
 
@@ -34,7 +35,7 @@ func (s *Server) handleAdminBoxes(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := store.AdminList()
 	if err != nil {
-		s.logger.Error("admin box list failed", "error", err)
+		s.logger.Error("admin box list failed", "error_class", errclass.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The box list could not be read.")
 		return
 	}
@@ -120,7 +121,7 @@ func (s *Server) adminBoxesSet(w http.ResponseWriter, r *http.Request, suspend b
 	case errors.Is(err, capbox.ErrInvalidOwner):
 		writeError(w, http.StatusBadRequest, "owner must be a compressed public key")
 	default:
-		s.logger.Error("admin box change failed", "error", err)
+		s.logger.Error("admin box change failed", "error_class", errclass.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The box change could not be saved.")
 	}
 }

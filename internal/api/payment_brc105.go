@@ -15,6 +15,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/storage"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
@@ -45,12 +46,14 @@ type brc105Gate struct {
 	recovery *brc105RecoveryStore
 }
 
+var errBRC105RequiresWallet = errclass.Fixed("BRC-105 requires the node wallet")
+
 // enableBRC105 uses the canonical payment middleware for nonce creation,
 // wallet verification and internalization. The prefix store is Anvil's
 // stricter, durable single-use extension described in payment_brc105_prefix.go.
 func (pg *PaymentGate) enableBRC105(nodeWallet wallet.Interface, dataDir string) error {
 	if nodeWallet == nil {
-		return errors.New("BRC-105 requires the node wallet")
+		return errBRC105RequiresWallet
 	}
 	recovery, err := openBRC105RecoveryStore(dataDir)
 	if err != nil {

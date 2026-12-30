@@ -67,13 +67,18 @@ func Current() Mode { return Mode(mode.Load()) }
 // nothing may be logged. addr may be host:port, a bare IP or a bracketed IPv6.
 func Value(addr string) string { return Format(Current(), addr) }
 
-// URLHost applies Value to the host and optional port of a WebSocket URL.
+// URLHost applies Value to the host and optional port of an HTTP or WebSocket URL.
 func URLHost(endpoint string) string {
 	u, err := url.Parse(strings.TrimSpace(endpoint))
-	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") {
+	if err != nil {
 		return ""
 	}
-	return Value(u.Host)
+	switch u.Scheme {
+	case "http", "https", "ws", "wss":
+		return Value(u.Host)
+	default:
+		return ""
+	}
 }
 
 // Args is the slog key/value pair for addr under key, or nil when the mode

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/messaging"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -210,7 +211,7 @@ func (s *Server) writeQueueOwnerError(w http.ResponseWriter, err error) {
 	case errors.Is(err, capbox.ErrOwnerSuspended):
 		writeCodedError(w, http.StatusForbidden, "ERR_OWNER_SUSPENDED", "The node operator has suspended this identity's queues.")
 	default:
-		s.logger.Error("queue owner request failed", "error", err)
+		s.logger.Error("queue owner request failed", "error_class", errclass.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The queue request could not be completed.")
 	}
 }

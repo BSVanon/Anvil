@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/capbox"
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // maxPoolOwnerBody bounds an owner route's JSON body. A publish batch fits
@@ -242,7 +243,7 @@ func (s *Server) writePoolOwnerError(w http.ResponseWriter, err error) {
 	case errors.Is(err, capbox.ErrInvalidOwner):
 		writeCodedError(w, http.StatusBadRequest, "ERR_INVALID_POOL_REQUEST", "The request is not valid.")
 	default:
-		s.logger.Error("pool owner request failed", "error", err)
+		s.logger.Error("pool owner request failed", "error_class", errclass.ErrorClass(err))
 		writeCodedError(w, http.StatusInternalServerError, "ERR_INTERNAL", "The pool request could not be completed.")
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilwallet "github.com/BSVanon/Anvil/internal/wallet"
@@ -187,7 +188,7 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 	pg.openPaymentReplayStore(cfg.DataDir)
 	if cfg.Wallet != nil {
 		if err := pg.enableBRC105(cfg.Wallet, cfg.DataDir); err != nil {
-			pg.logger.Warn("BRC-105 payments are off", "error", err)
+			pg.logger.Warn("BRC-105 payments are off", "error_class", errclass.ErrorClass(err), "reason", errclass.Reason(err))
 		}
 	}
 	return pg

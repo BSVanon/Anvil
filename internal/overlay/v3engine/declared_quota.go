@@ -49,7 +49,7 @@ func storedBytesAdmission(store *anvilstorage.Storage, topic string, quota int64
 		}
 		warning.Unlock()
 		if logWarning {
-			logger.Warn("declared topic storage near quota", "topic", topic, "used_percent", usedPercent)
+			logger.Warn("declared topic storage near quota", "used_percent", usedPercent)
 		}
 	}
 	if quota > 0 {

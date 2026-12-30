@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/admission"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
@@ -103,7 +104,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		namespace := DeclaredNamespace(item.Decl.Manager, item.Fingerprint)
 		invalidated, err := invalidateRestoredDeclaredCoverage(cfg, item)
 		if err != nil {
-			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
+			logger.Warn("declared topic refused", "code", declaredLookupInitCode)
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
 		}
@@ -113,7 +114,7 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 			Sidecars:      cfg.Sidecars, Storage: cfg.Storage,
 		})
 		if err != nil {
-			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
+			logger.Warn("declared topic refused", "code", declaredLookupInitCode)
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
 		}
@@ -121,9 +122,9 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		if cfg.Storage != nil {
 			started := time.Now()
 			if size, err := cfg.Storage.RebuildTopicSize(context.Background(), item.Decl.Manager); err != nil {
-				logger.Warn("declared topic size cannot be counted", "manager", item.Decl.Manager)
+				logger.Warn("declared topic size cannot be counted", "error_class", errclass.ErrorClass(err))
 			} else {
-				logger.Info("declared topic size counted", "manager", item.Decl.Manager, "records", size.Outputs, "bytes", size.Bytes, "duration_ms", time.Since(started).Milliseconds())
+				logger.Info("declared topic size counted", "records", size.Outputs, "bytes", size.Bytes, "duration_ms", time.Since(started).Milliseconds())
 			}
 			admit = storedBytesAdmission(cfg.Storage, item.Decl.Manager, cfg.TopicMaxBytes, cfg.TopicQuotaWarnPercent, logger, service.CheckAdmission)
 		}
@@ -153,8 +154,8 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		}
 		accepted = append(accepted, item)
 	}
-	for _, item := range refused {
-		logger.Warn("declared topic refused", "file", item.File, "code", item.Code)
+	for _, refusal := range refused {
+		logger.Warn("declared topic refused", "code", declared.RefusalLogCode(refusal.Code))
 	}
 	if cfg.OnDeclaredLoad != nil {
 		cfg.OnDeclaredLoad(accepted, refused, declaredServices, reindexSuggested)
@@ -266,11 +267,11 @@ func rebuildUnknownDeclaredCoverage(ctx context.Context, cfg *Config, logger *sl
 	}
 	duration := time.Since(started)
 	if err != nil || !current {
-		logger.Warn("declared topic boot rebuild incomplete", "manager", item.Decl.Manager, "code", "declared_rebuild_incomplete", "duration_ms", duration.Milliseconds())
+		logger.Warn("declared topic boot rebuild incomplete", "code", "declared_rebuild_incomplete", "duration_ms", duration.Milliseconds(), "error_class", errclass.ErrorClass(err))
 		return false
 	}
 	if current, err := service.HasCoverageMarker(); err == nil && current {
-		logger.Info("declared topic boot rebuild complete", "manager", item.Decl.Manager, "duration_ms", duration.Milliseconds())
+		logger.Info("declared topic boot rebuild complete", "duration_ms", duration.Milliseconds())
 	}
 	return true
 }

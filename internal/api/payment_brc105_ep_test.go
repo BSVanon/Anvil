@@ -42,8 +42,8 @@ func TestBRC105EnablingTheGateStartsThePrefixSweep(t *testing.T) {
 	}
 }
 
-// A failed timer compaction is logged with its cause and retried on the next
-// tick; it never makes the journal unavailable, so a paid request is served.
+// A failed timer compaction logs its error class and retries on the next tick.
+// The journal remains available to paid requests.
 func TestBRC105FailedTimerCompactionIsLoggedRetriedAndNeverUnavailable(t *testing.T) {
 	node := brc105AcceptingNode(t)
 	var runs atomic.Int32
@@ -61,10 +61,13 @@ func TestBRC105FailedTimerCompactionIsLoggedRetriedAndNeverUnavailable(t *testin
 		t.Fatal(err)
 	}
 	store.now = time.Now
-	store.renameFile = func(string, string) error { return errors.New("injected rename failure") }
+	const privatePath = "compaction-private-path"
+	store.renameFile = func(string, string) error {
+		return &os.LinkError{Op: "rename", Old: privatePath, New: "journal", Err: os.ErrPermission}
+	}
 
-	if err := store.compactStale(); err == nil {
-		t.Fatal("the injected compaction failure returned no error")
+	if err := store.compactStale(); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("compaction error = %v, want permission error", err)
 	}
 	store.mu.Lock()
 	unavailable := store.unavailable
@@ -72,8 +75,9 @@ func TestBRC105FailedTimerCompactionIsLoggedRetriedAndNeverUnavailable(t *testin
 	if unavailable {
 		t.Fatal("a failed timer compaction set the journal unavailable")
 	}
-	if logged := logs.String(); !strings.Contains(logged, "level=WARN") || !strings.Contains(logged, "injected rename failure") {
-		t.Fatalf("log = %q, want a warning carrying the cause", logged)
+	const warning = `level=WARN msg="BRC-105 prefix journal compaction failed; it is retried on the next tick" error_class=permission`
+	if logged := logs.String(); !strings.HasSuffix(logged, warning+"\n") || strings.Contains(logged, privatePath) {
+		t.Fatalf("log = %q, want the retry warning with the permission class", logged)
 	}
 
 	clientWallet := wallet.NewTestWalletForRandomKey(t)

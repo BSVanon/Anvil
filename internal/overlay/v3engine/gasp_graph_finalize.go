@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -48,7 +49,7 @@ func (s submitFinallyGASPStorage) finalizeRecordedGraph(ctx context.Context, rec
 			// No txid at Error level: the error text may carry one, so it
 			// goes to Debug.
 			slog.Error("GASP graph finalize: a transaction was refused", "topic", s.topic, "step", i+1, "of", len(plan.order))
-			slog.Debug("GASP graph finalize error", "topic", s.topic, "error", err)
+			slog.Debug("GASP graph finalize error", "topic", s.topic, "error_class", errclass.ErrorClass(err))
 			return err
 		}
 	}

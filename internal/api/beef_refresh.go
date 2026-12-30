@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/spv"
@@ -137,7 +138,7 @@ func (s *Server) fetchedBEEFVerified(ctx context.Context, beef []byte) ([]byte, 
 	}
 	result, err := s.validator.ValidateBEEF(ctx, beef)
 	if err != nil {
-		s.logger.Warn("fetched BEEF validation error", "error", err)
+		s.logger.Warn("fetched BEEF validation error", "error_class", errclass.ErrorClass(err))
 		return nil, err
 	}
 	if result.Confidence == spv.ConfidenceInvalid {
@@ -164,7 +165,7 @@ func (s *Server) fetchedBEEFSPVVerified(ctx context.Context, beef []byte) ([]byt
 	}
 	result, err := s.validator.ValidateBEEF(ctx, beef)
 	if err != nil {
-		s.logger.Warn("refreshed BEEF validation error", "error", err)
+		s.logger.Warn("refreshed BEEF validation error", "error_class", errclass.ErrorClass(err))
 		return nil, err
 	}
 	if result.Confidence != spv.ConfidenceSPVVerified {

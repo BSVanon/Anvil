@@ -28,7 +28,7 @@ func (s *Server) WireContentServe(ctx context.Context, cfg *config.Config, logge
 		return nil
 	default:
 		cs.SetServePolicy(content.ServeOff, nil)
-		logger.Error("unknown [content] serve value: serving no content", "serve", cfg.Content.Serve)
+		logger.Error("unknown [content] serve value: serving no content")
 		return nil
 	}
 	var versions gateway.Versions = gateway.DefaultVersions{}

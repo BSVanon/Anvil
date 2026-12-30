@@ -32,13 +32,19 @@ func TestGASPPageLoggingUsesConfiguredTopicAndFilteredPeer(t *testing.T) {
 	prev := logaddr.Current()
 	logaddr.SetMode(logaddr.Full)
 	t.Cleanup(func() { logaddr.SetMode(prev) })
-	for _, scheme := range []string{"https", "wss"} {
+	for _, tc := range []struct {
+		endpoint string
+		fields   string
+	}{
+		{"https://user:password@192.0.2.45:8443/private?query#fragment", "topic=tm_test peer=192.0.2.45:8443"},
+		{"wss://user:password@192.0.2.45:8443/private?query#fragment", "topic=tm_test peer=192.0.2.45:8443"},
+		{"https://192.0.2.45:invalid/private?query#fragment", "topic=tm_test"},
+	} {
 		var output strings.Builder
-		endpoint := scheme + "://user:password@192.0.2.45:8443/private?query#fragment"
-		logger, prefix := gaspPageLogging(slog.New(slog.NewTextHandler(&output, nil)), "tm_test", endpoint)
+		logger, prefix := gaspPageLogging(slog.New(slog.NewTextHandler(&output, nil)), "tm_test", tc.endpoint)
 		logger.Info("GASP sync completed")
-		if prefix != "[GASP Sync of tm_test]" || !strings.HasSuffix(output.String(), "topic=tm_test peer=192.0.2.45:8443\n") {
-			t.Errorf("%s SDK prefix %q, record %q", scheme, prefix, output.String())
+		if prefix != "[GASP Sync of tm_test]" || !strings.HasSuffix(output.String(), tc.fields+"\n") {
+			t.Errorf("SDK prefix %q, record %q", prefix, output.String())
 		}
 	}
 }

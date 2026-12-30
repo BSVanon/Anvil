@@ -30,6 +30,7 @@ func gaspLogPeerArgs(endpoint string) []any {
 	return nil
 }
 
+// The SDK prefix names the topic even when the endpoint yields no peer field.
 func gaspPageLogging(logger *slog.Logger, topic, endpoint string) (*slog.Logger, string) {
 	return logger.With(append([]any{"topic", topic}, gaspLogPeerArgs(endpoint)...)...), "[GASP Sync of " + topic + "]"
 }

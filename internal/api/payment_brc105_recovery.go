@@ -83,7 +83,7 @@ type brc105RecoveryStore struct {
 
 func openBRC105RecoveryStore(dataDir string) (*brc105RecoveryStore, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		return nil, errors.New("BRC-105 requires a data directory")
+		return nil, errBRC105RequiresDataDir
 	}
 	dir := filepath.Join(dataDir, brc105RecoveryDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

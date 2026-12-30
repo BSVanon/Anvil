@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 const (
@@ -35,6 +37,18 @@ var (
 	errBRC105PrefixIdentity    = errors.New("payment derivation prefix belongs to another identity")
 	errBRC105PrefixFull        = errors.New("payment derivation prefix store is full")
 	errBRC105PrefixUnavailable = errors.New("payment derivation prefix store is unavailable")
+	errBRC105RequiresDataDir   = errclass.Fixed("BRC-105 requires a data directory")
+	errBRC105InvalidHeader     = errclass.Fixed("BRC-105 prefix store has an invalid header")
+
+	errBRC105InvalidChecksumFraming = errclass.Fixed("invalid checksum framing")
+	errBRC105ChecksumMismatch       = errclass.Fixed("checksum mismatch")
+	errBRC105InvalidStoredPrefix    = errclass.Fixed("invalid prefix")
+	errBRC105InvalidStoredExpiry    = errclass.Fixed("invalid expiry")
+	errBRC105DuplicateStoredIssue   = errclass.Fixed("duplicate issue")
+	errBRC105InvalidPriceBinding    = errclass.Fixed("invalid price binding")
+	errBRC105InvalidStoredClaim     = errclass.Fixed("invalid claim")
+	errBRC105InvalidStoredRelease   = errclass.Fixed("invalid release")
+	errBRC105UnknownStoredOperation = errclass.Fixed("unknown operation")
 )
 
 type brc105PrefixEntry struct {
@@ -87,7 +101,7 @@ func openBRC105PrefixStore(dataDir string) (*brc105PrefixStore, error) {
 // function, which a new journal's creation and every compaction call.
 func openBRC105PrefixStoreWith(dataDir string, syncDir func(string) error, recovery ...*brc105RecoveryStore) (*brc105PrefixStore, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		return nil, errors.New("BRC-105 requires a data directory")
+		return nil, errBRC105RequiresDataDir
 	}
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create BRC-105 data directory: %w", err)
@@ -144,7 +158,7 @@ func (s *brc105PrefixStore) load() error {
 	r := bufio.NewReader(s.file)
 	header, err := r.ReadString('\n')
 	if err != nil || header != brc105PrefixHeader {
-		return errors.New("BRC-105 prefix store has an invalid header")
+		return errBRC105InvalidHeader
 	}
 	for lineNo := 2; ; lineNo++ {
 		line, readErr := r.ReadString('\n')
@@ -172,11 +186,11 @@ func (s *brc105PrefixStore) load() error {
 func decodeBRC105PrefixRecord(line string, rec *brc105PrefixRecord) error {
 	checksum, payload, ok := strings.Cut(line, " ")
 	if !ok || len(checksum) != 8 {
-		return errors.New("invalid checksum framing")
+		return errBRC105InvalidChecksumFraming
 	}
 	want, err := hex.DecodeString(checksum)
 	if err != nil || len(want) != 4 || hex.EncodeToString(crc32Bytes([]byte(payload))) != checksum {
-		return errors.New("checksum mismatch")
+		return errBRC105ChecksumMismatch
 	}
 	if err := json.Unmarshal([]byte(payload), rec); err != nil {
 		return fmt.Errorf("invalid JSON: %w", err)
@@ -191,37 +205,37 @@ func crc32Bytes(payload []byte) []byte {
 
 func (s *brc105PrefixStore) applyLoaded(rec brc105PrefixRecord) error {
 	if rec.Prefix == "" || len(rec.Prefix) > brc105MaxPrefixBytes {
-		return errors.New("invalid prefix")
+		return errBRC105InvalidStoredPrefix
 	}
 	switch rec.Op {
 	case "issue":
 		if rec.Expires <= 0 {
-			return errors.New("invalid expiry")
+			return errBRC105InvalidStoredExpiry
 		}
 		if _, exists := s.entries[rec.Prefix]; exists {
-			return errors.New("duplicate issue")
+			return errBRC105DuplicateStoredIssue
 		}
 		bound := brc105PriceBinding{price: rec.Price, scope: rec.Scope}
 		if !bound.valid() {
-			return errors.New("invalid price binding")
+			return errBRC105InvalidPriceBinding
 		}
 		s.entries[rec.Prefix] = brc105PrefixEntry{expires: time.Unix(0, rec.Expires), identity: rec.Identity, bound: bound}
 	case "claim", "use":
 		entry, exists := s.entries[rec.Prefix]
 		if !exists || entry.used || rec.TxID == "" {
-			return errors.New("invalid claim")
+			return errBRC105InvalidStoredClaim
 		}
 		entry.used, entry.txid = true, rec.TxID
 		s.entries[rec.Prefix] = entry
 	case "release":
 		entry, exists := s.entries[rec.Prefix]
 		if !exists || !entry.used || rec.TxID == "" || entry.txid != rec.TxID {
-			return errors.New("invalid release")
+			return errBRC105InvalidStoredRelease
 		}
 		entry.used, entry.txid = false, ""
 		s.entries[rec.Prefix] = entry
 	default:
-		return errors.New("unknown operation")
+		return errBRC105UnknownStoredOperation
 	}
 	return nil
 }
