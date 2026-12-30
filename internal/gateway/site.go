@@ -11,6 +11,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/clientkey"
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // originHeader/outpointHeader identify the served origin and outpoint. A HEAD
@@ -216,7 +217,7 @@ func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, 
 				http.Error(w, "pinned version unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			sh.logger.Warn("gateway latest version lookup failed", "origin", origin)
+			sh.logger.Warn("gateway latest version lookup failed", "error_class", errclass.ErrorClass(err))
 			http.Error(w, "latest version unavailable", http.StatusBadGateway)
 			return
 		}
@@ -242,7 +243,7 @@ func (sh *SiteHandler) serveContentPath(w http.ResponseWriter, r *http.Request, 
 	}
 	data, contentType, err := sh.content.Inscription(r.Context(), txid, vout)
 	if err != nil {
-		sh.logger.Warn("gateway content fetch failed", "txid", txid)
+		sh.logger.Warn("gateway content fetch failed", "error_class", errclass.ErrorClass(err))
 		http.Error(w, "fetch failed", http.StatusBadGateway)
 		return
 	}

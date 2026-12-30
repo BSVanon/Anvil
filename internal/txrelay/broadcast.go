@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -23,13 +25,14 @@ const (
 
 // BroadcastResult holds the outcome of a transaction broadcast.
 type BroadcastResult struct {
-	TxID         string `json:"txid"`
-	Accepted     bool   `json:"accepted"`
-	AlreadyKnown bool   `json:"already_known,omitempty"`
-	PeerCount    int    `json:"peer_count,omitempty"` // peers that accepted the tx
-	ARC          bool   `json:"arc,omitempty"`        // submitted to ARC
-	Status       string `json:"status,omitempty"`     // ARC txStatus if applicable
-	Message      string `json:"message,omitempty"`
+	TxID                string `json:"txid"`
+	Accepted            bool   `json:"accepted"`
+	AlreadyKnown        bool   `json:"already_known,omitempty"`
+	PeerCount           int    `json:"peer_count,omitempty"` // peers that accepted the tx
+	ARC                 bool   `json:"arc,omitempty"`        // submitted to ARC
+	Status              string `json:"status,omitempty"`     // ARC txStatus if applicable
+	Message             string `json:"message,omitempty"`
+	submitFailureReason string // fixed reason for a submit error folded into Status "error"
 }
 
 // MeshAnnouncer is called when a new transaction should be announced to the mesh.
@@ -100,7 +103,6 @@ func (b *Broadcaster) BroadcastBEEF(beef []byte) (*BroadcastResult, error) {
 	}
 
 	b.logger.Info("mempool admit",
-		"txid", txid,
 		"size", len(rawBytes),
 	)
 
@@ -113,8 +115,7 @@ func (b *Broadcaster) BroadcastRaw(raw []byte) (*BroadcastResult, error) {
 }
 
 // BroadcastRawContext is BroadcastRaw for a caller with a context. For a
-// log-quiet caller (internal/logquiet) the admit line, which names the
-// txid, is logged at debug; for any other caller it is unchanged.
+// log-quiet caller (internal/logquiet) the admit line is logged at debug.
 func (b *Broadcaster) BroadcastRawContext(ctx context.Context, raw []byte) (*BroadcastResult, error) {
 	tx, err := transaction.NewTransactionFromBytes(raw)
 	if err != nil {
@@ -137,7 +138,6 @@ func (b *Broadcaster) BroadcastRawContext(ctx context.Context, raw []byte) (*Bro
 	}
 
 	b.logger.Log(ctx, logquiet.Level(ctx, slog.LevelInfo), "mempool admit raw",
-		"txid", txid,
 		"size", len(raw),
 	)
 
@@ -207,11 +207,20 @@ func (b *Broadcaster) BroadcastToARCTxContextWithOptions(ctx context.Context, tx
 		wire = ef
 	} else if b.logger != nil {
 		b.logger.Debug("ARC: extended format unavailable, sending raw tx",
-			"txid", txid, "error", efErr)
+			"error_class", errclass.ErrorClass(efErr), "reason", rawFallbackReason(efErr))
 	}
 
 	resp, err := b.arc.SubmitContextWithOptions(ctx, wire, options)
 	return b.arcBroadcastResult(txid, resp, err), nil
+}
+
+func rawFallbackReason(err error) string {
+	// go-sdk v1.7.10 transaction.Transaction.EF returns this fixed sentinel
+	// when an input has neither its previous transaction nor a source output.
+	if errors.Is(err, transaction.ErrEmptyPreviousTx) {
+		return "'PreviousTx' not supplied"
+	}
+	return ""
 }
 
 func (b *Broadcaster) arcBroadcastResult(txid string, resp *ARCResponse, err error) *BroadcastResult {
@@ -219,17 +228,26 @@ func (b *Broadcaster) arcBroadcastResult(txid string, resp *ARCResponse, err err
 	if err != nil {
 		b.arcLastFailure.Store(now)
 		status := "error"
+		reason := "ARC submit failed"
 		message := fmt.Sprintf("ARC submit failed: %v", err)
-		var httpErr *ARCHTTPError
-		if errors.As(err, &httpErr) && httpErr.Refused() {
+		var (
+			httpErr      *ARCHTTPError
+			transportErr *url.Error
+		)
+		switch {
+		case errors.As(err, &httpErr) && httpErr.Refused():
 			status = "REJECTED"
 			message = fmt.Sprintf("ARC refused transaction: %v", err)
+			reason = ""
+		case errors.As(err, &transportErr):
+			reason = "ARC transport failed"
 		}
 		return &BroadcastResult{
-			TxID:    txid,
-			ARC:     true,
-			Status:  status,
-			Message: message,
+			TxID:                txid,
+			ARC:                 true,
+			Status:              status,
+			Message:             message,
+			submitFailureReason: reason,
 		}
 	}
 	b.arcLastSuccess.Store(now)

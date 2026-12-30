@@ -135,7 +135,7 @@ func (c *ARCClient) probeStatus(probeCtx context.Context, txid string) *ARCRespo
 		endpoint := c.endpoints[index]
 		result := c.queryEndpoint(probeCtx, endpoint, txid)
 		if result.cooldownReason != "" {
-			c.startCooldown(index, endpoint, result.cooldownReason)
+			c.startCooldown(index, result.cooldownReason)
 		}
 		if verdict := convertedStatus(txid, result.response); verdict != nil {
 			return verdict

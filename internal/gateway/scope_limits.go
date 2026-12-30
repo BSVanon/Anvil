@@ -130,12 +130,12 @@ func firstTruncation(result *scopeResult) (string, int64, bool) {
 	return "", 0, false
 }
 
-func logTruncation(logger *slog.Logger, counters *Counters, origin string, result *scopeResult) {
+func logTruncation(logger *slog.Logger, counters *Counters, result *scopeResult) {
 	name, value, ok := firstTruncation(result)
 	if !ok {
 		return
 	}
-	logger.Warn("gateway content scope truncated", "origin", origin, "limit", name, "value", value)
+	logger.Warn("gateway content scope truncated", "limit", name, "value", value)
 	if counters != nil {
 		counters.ScopeTruncated.Add(1)
 	}

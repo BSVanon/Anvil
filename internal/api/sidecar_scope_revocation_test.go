@@ -47,7 +47,7 @@ func TestScopedStreamRevocationKeepsOtherEntryActive(t *testing.T) {
 			staying := openScopedTestStream(t, f, other)
 			require.Equal(t, http.StatusOK, retiring.StatusCode)
 			require.Equal(t, http.StatusOK, staying.StatusCode)
-			require.Contains(t, f.logs.String(), `sidecar=retiring method=GET route="GET /data/subscribe" status=200 stream=open`)
+			require.Equal(t, 2, strings.Count(f.logs.String(), `method=GET route="GET /data/subscribe" status=200 stream=open`))
 			require.NotContains(t, f.logs.String(), "stream=end")
 
 			switch change {
@@ -71,8 +71,10 @@ func TestScopedStreamRevocationKeepsOtherEntryActive(t *testing.T) {
 			case <-time.After(2500 * time.Millisecond):
 				t.Fatal("retired stream did not end on the registry tick")
 			}
-			require.Contains(t, f.logs.String(), `sidecar=retiring method=GET route="GET /data/subscribe" status=200 stream=end`)
-			require.NotContains(t, f.logs.String(), `sidecar=staying method=GET route="GET /data/subscribe" status=200 stream=end`)
+			logs := f.logs.String()
+			require.Equal(t, 1, strings.Count(logs, `method=GET route="GET /data/subscribe" status=200 stream=end`))
+			require.NotContains(t, logs, "sidecar=retiring")
+			require.NotContains(t, logs, "sidecar=staying")
 			srv.sseHub.notify(&envelope.Envelope{Topic: "sample:private-stream", Private: true, Payload: "still-private"})
 			reader := bufio.NewReader(staying.Body)
 			id, err := reader.ReadString('\n')

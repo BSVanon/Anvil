@@ -76,7 +76,7 @@ func (d *ContentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if result.fetchError != "" {
 		if result.fetchError == "fetch failed" && pointer.RefuseMapFetch(w) {
-			slog.Warn("gateway directory map fetch failed", "outpoint", mapOutpoint)
+			slog.Warn("gateway directory map fetch failed")
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
@@ -91,19 +91,24 @@ func (d *ContentDirectory) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	prepare := func(header http.Header) {
-		header.Set(siteMapHeader, mapOutpoint)
+	prepare := func(header http.Header, includeContentIDs bool) {
 		header.Set("Access-Control-Allow-Origin", "*")
 		mergeExposeHeaders(header, outpointHeader, siteMapHeader)
 		if pointer.Versioned {
-			header.Set(content.OriginHeader, pointer.Origin)
-			header.Set(content.OrdSeqHeader, strconv.Itoa(pointer.OrdSeq))
 			mergeExposeHeaders(header, content.OriginHeader, content.OrdSeqHeader)
 		}
 		header.Set("Cache-Control", pointer.CacheControl)
+		if !includeContentIDs {
+			return
+		}
+		header.Set(siteMapHeader, mapOutpoint)
+		if pointer.Versioned {
+			header.Set(content.OriginHeader, pointer.Origin)
+			header.Set(content.OrdSeqHeader, strconv.Itoa(pointer.OrdSeq))
+		}
 	}
 	if !result.Valid {
-		prepare(w.Header())
+		prepare(w.Header(), false)
 		w.Header().Set("Cache-Control", "no-store")
 		http.Error(w, "invalid site map", http.StatusBadGateway)
 		return

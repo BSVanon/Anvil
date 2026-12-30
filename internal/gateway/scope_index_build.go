@@ -2,10 +2,12 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 // pollJob is one origin due for a latest-version read, with what the index
@@ -101,7 +103,11 @@ func (x *ScopeIndex) poll(p pollJob, now time.Time) {
 		}
 		if now.Sub(x.warned) >= time.Minute {
 			x.warned = now
-			x.logger.Warn("content index: an origin's latest version is unavailable; trying again", "origin", p.origin, "error", err)
+			reason := errclass.Reason(err)
+			if pin.Kind != "" && errors.Is(err, ErrPinnedUnavailable) {
+				reason = "pinned version unavailable"
+			}
+			x.logger.Warn("content index: an origin's latest version is unavailable; trying again", "error_class", errclass.ErrorClass(err), "reason", reason)
 		}
 		return
 	}
@@ -146,9 +152,9 @@ func (x *ScopeIndex) applyPoll(origin, latest string, roots []string, rooted boo
 		// reached until the new scan lands — rather than keep serving
 		// content only a version outside the new roots reached.
 		if slices.Contains(roots, e.scannedFor) {
-			x.logger.Warn("content index: origin's last scan is not rooted within its current version roots; dropping it until rescanned", "origin", origin, "scanned_for", e.scannedFor, "to", latest)
+			x.logger.Warn("content index: origin's last scan is not rooted within its current version roots; dropping it until rescanned")
 		} else {
-			x.logger.Warn("content index: origin's latest version rolled back; dropping its stale scope until rescanned", "origin", origin, "from", e.latest, "to", latest)
+			x.logger.Warn("content index: origin's latest version rolled back; dropping its stale scope until rescanned")
 		}
 		e.result, e.scannedFor, e.resultRoots = nil, "", nil
 		x.scope.forget(origin)
@@ -311,7 +317,7 @@ func (x *ScopeIndex) refuse(e *indexEntry, origin, latest string) {
 	// Both poll-time and finished-scan cap refusals withdraw everything the
 	// entry held, so publish before either caller releases x.mu.
 	x.publish()
-	x.logger.Warn("content index: origin refused, its scope does not fit under the index cap", "origin", origin, "outpoints_cap", x.cfg.maxOutpoints)
+	x.logger.Warn("content index: origin refused, its scope does not fit under the index cap", "outpoints_cap", x.cfg.maxOutpoints)
 }
 
 // forget drops origin's cached scan from the index's scope cache, so a

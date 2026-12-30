@@ -33,9 +33,8 @@ func (c *Control) serveScoped(w http.ResponseWriter, r *http.Request) {
 		route = c.scopedRoutes(r)
 	}
 	audit := &scopedResponse{ResponseWriter: w}
-	var name string
 	logCall := func(status any, stream string) {
-		c.registry.logger.Info("sidecar scoped call", "sidecar", name, "method", scopedMethod(r.Method),
+		c.registry.logger.Info("sidecar scoped call", "method", scopedMethod(r.Method),
 			"route", route.Pattern, "status", status, "stream", stream)
 	}
 	completed := false
@@ -58,7 +57,6 @@ func (c *Control) serveScoped(w http.ResponseWriter, r *http.Request) {
 	// MAC and replay check) and rate admission precede any body limit or read.
 	// Fixed 401 or rate 429 therefore wins over 413, even for oversized bodies.
 	grant, headers, hash, status := c.admitScoped(r, route.Scope, time.Now())
-	name = grant.Name()
 	if status != 0 {
 		code := "ERR_SIDECAR_AUTH"
 		if status == http.StatusTooManyRequests {
@@ -68,7 +66,7 @@ func (c *Control) serveScoped(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, release, ok := c.scopedBody(audit, r, name, route.MaxBody)
+	body, release, ok := c.scopedBody(audit, r, grant.Name(), route.MaxBody)
 	if !ok {
 		return
 	}

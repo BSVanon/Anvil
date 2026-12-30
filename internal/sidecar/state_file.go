@@ -208,8 +208,20 @@ func committedStateStamp(path string, staged os.FileInfo, data []byte) (fileStam
 
 func stateCode(err error) string {
 	var problem stateError
-	if errors.As(err, &problem) {
-		return string(problem)
+	if !errors.As(err, &problem) {
+		return ""
+	}
+	switch problem {
+	case StateUnreadable:
+		return StateUnreadable
+	case StateDamaged:
+		return StateDamaged
+	case StateMissing:
+		return StateMissing
+	case StateMigration:
+		return StateMigration
+	case StateLock:
+		return StateLock
 	}
 	return ""
 }

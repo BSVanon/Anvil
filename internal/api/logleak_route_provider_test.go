@@ -84,6 +84,7 @@ func logLeakBroadcastPath(t *testing.T, server *Server, s *testlog.Sentinels, va
 		var result BroadcastResponse
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 		require.Equal(t, s.TxID, result.TxID)
+		require.True(t, result.Mempool)
 		require.NotNil(t, result.ARC)
 		if variant == "helper error" {
 			require.Equal(t, BroadcastStatusValidatedOnly, result.Status)
@@ -91,6 +92,13 @@ func logLeakBroadcastPath(t *testing.T, server *Server, s *testlog.Sentinels, va
 		} else {
 			require.Equal(t, BroadcastStatusPropagated, result.Status)
 			require.Equal(t, &ARCStatus{Submitted: true, TxStatus: "SEEN_ON_NETWORK"}, result.ARC)
+		}
+	}
+	tc.checkLogs = func(t *testing.T, output testlog.Output) {
+		require.Contains(t, output.AnvilLog, "mempool admit")
+		txid := testlog.Sentinels{TxID: s.TxID}
+		if found := txid.InOutput(output); len(found) != 0 {
+			t.Errorf("client txid in broadcast log output: %v", found)
 		}
 	}
 	return tc, &calls

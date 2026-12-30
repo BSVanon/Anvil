@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/syndtr/goleveldb/leveldb"
 )
@@ -40,6 +41,12 @@ func (t *Tracker) ResolveVersion(origin string, seq int) (outpoint, contentOutpo
 	return resolved.Outpoint, resolved.ContentOutpoint, resolved.Pending, nil
 }
 
+var (
+	errReadVersionLocator   = errclass.Fixed("read version locator")
+	errReadVersion          = errclass.Fixed("read version")
+	errCheckBestChainAnchor = errclass.Fixed("check best-chain anchors")
+)
+
 // ResolveVersionAt resolves relativeSeq from locator. locator may be an
 // origin or any recorded location in its chain. The returned Seq is always
 // counted from the origin.
@@ -49,10 +56,10 @@ func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.Ver
 		if errors.Is(err, leveldb.ErrNotFound) {
 			return content.VersionLocation{}, content.ErrNotTracked
 		}
-		return content.VersionLocation{}, fmt.Errorf("read version locator %s: %w", locator, err)
+		return content.VersionLocation{}, fmt.Errorf("%w %s: %w", errReadVersionLocator, locator, err)
 	}
 	if err := t.reconcileMined(context.Background(), ref.Origin); err != nil {
-		return content.VersionLocation{}, fmt.Errorf("check best-chain anchors: %w", err)
+		return content.VersionLocation{}, fmt.Errorf("%w: %w", errCheckBestChainAnchor, err)
 	}
 	t.mu.Lock()
 	ch := t.chains[ref.Origin]
@@ -78,7 +85,7 @@ func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.Ver
 	if absoluteSeq != latest.Seq {
 		l, err = t.db.version(ref.Origin, absoluteSeq)
 		if err != nil {
-			return content.VersionLocation{}, fmt.Errorf("read version %d of %s: %w", absoluteSeq, ref.Origin, err)
+			return content.VersionLocation{}, fmt.Errorf("%w %d of %s: %w", errReadVersion, absoluteSeq, ref.Origin, err)
 		}
 	}
 	stable := false

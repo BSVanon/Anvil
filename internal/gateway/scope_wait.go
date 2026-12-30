@@ -60,7 +60,7 @@ func (c *scopeCache) scopeWithLimitsWait(ctx context.Context, origin, latestOutp
 		}
 		c.mu.Unlock()
 		if truncated && !warned {
-			logTruncation(logger, nil, origin, result)
+			logTruncation(logger, nil, result)
 		}
 		if truncated && counters != nil && !counted {
 			counters.ScopeTruncated.Add(1)

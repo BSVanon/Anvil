@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 )
 
@@ -76,11 +77,15 @@ func (sh *SiteHandler) serveVersionWithVersions(w http.ResponseWriter, r *http.R
 		return
 	case errors.Is(err, content.ErrNotTracked), errors.Is(err, content.ErrNoVersion):
 		sh.counters.NotFound.Add(1)
-		sh.logger.Debug("gateway version not found", "error", err)
+		reason := "sequence_not_found"
+		if errors.Is(err, content.ErrNotTracked) {
+			reason = "origin_not_tracked"
+		}
+		sh.logger.Debug("gateway version not found", "error_class", errclass.ErrorClass(err), "reason", reason)
 		http.Error(w, publicerr.Message(err, "version not found"), http.StatusNotFound)
 		return
 	case err != nil:
-		sh.logger.Warn("gateway version lookup failed", "origin", locator, "error", err)
+		sh.logger.Warn("gateway version lookup failed", "error_class", errclass.ErrorClass(err), "reason", errclass.Reason(err))
 		http.Error(w, "version lookup failed", http.StatusBadGateway)
 		return
 	}
@@ -91,7 +96,7 @@ func (sh *SiteHandler) serveVersionWithVersions(w http.ResponseWriter, r *http.R
 	}
 	data, contentType, err := sh.content.Inscription(r.Context(), txid, vout)
 	if err != nil {
-		sh.logger.Warn("gateway content fetch failed", "txid", txid)
+		sh.logger.Warn("gateway content fetch failed", "error_class", errclass.ErrorClass(err))
 		http.Error(w, "fetch failed", http.StatusBadGateway)
 		return
 	}

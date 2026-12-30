@@ -7,18 +7,6 @@ func knownLogLeak(kind, detail, owner string) testlog.Known {
 }
 
 var logLeakKnown = map[string][]testlog.Known{
-	"GT-7/POST /broadcast/success/inner": {
-		knownLogLeak("txid", "OHTTP broadcast mempool acceptance", "G2a"),
-	},
-	"GT-7/POST /broadcast/helper error/inner": {
-		knownLogLeak("txid", "OHTTP broadcast mempool acceptance before ARC refusal", "G2a"),
-	},
-	"GT-7/POST /broadcast/success": {
-		knownLogLeak("txid", "broadcast mempool acceptance", "G2a"),
-	},
-	"GT-7/POST /broadcast/helper error": {
-		knownLogLeak("txid", "broadcast mempool acceptance before ARC refusal", "G2a"),
-	},
 	"GT-15": {{Finding: testlog.Finding{Surface: "body", Kind: "upstream"}, Detail: "planted opted-in public detail", Owner: "1.1"}},
 }
 

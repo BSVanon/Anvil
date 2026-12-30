@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 const (
@@ -14,7 +16,6 @@ const (
 type sdkPropagationJob struct {
 	adapter *SDKBroadcaster
 	wire    []byte
-	txid    string
 	bound   time.Duration
 }
 
@@ -35,7 +36,7 @@ func startSDKPropagationWorkers() {
 	})
 }
 
-func (a *SDKBroadcaster) enqueuePropagation(wire []byte, txid string) {
+func (a *SDKBroadcaster) enqueuePropagation(wire []byte) {
 	startSDKPropagationWorkers()
 	bound := (Options{}).normalized().WalkTimeout
 	if a != nil && a.inner != nil && a.inner.arc != nil {
@@ -44,7 +45,6 @@ func (a *SDKBroadcaster) enqueuePropagation(wire []byte, txid string) {
 	job := sdkPropagationJob{
 		adapter: a,
 		wire:    append([]byte(nil), wire...),
-		txid:    txid,
 		bound:   bound,
 	}
 	select {
@@ -55,7 +55,7 @@ func (a *SDKBroadcaster) enqueuePropagation(wire []byte, txid string) {
 		last := a.lastSkipLog.Load()
 		if (last == 0 || now-last >= 60) && a.lastSkipLog.CompareAndSwap(last, now) && a.logger != nil {
 			a.logger.Warn("external propagation queue full; transaction remains locally admitted",
-				"txid", txid, "skipped", count)
+				"skipped", count)
 		}
 	}
 }
@@ -67,16 +67,22 @@ func (job sdkPropagationJob) run() {
 	if arcErr != nil {
 		if job.adapter.logger != nil {
 			job.adapter.logger.Warn("ARC propagation failed (admission unaffected)",
-				"txid", job.txid, "error", arcErr)
+				"error_class", errclass.ErrorClass(arcErr))
 		}
 		return
 	}
 	if arcResult != nil && !arcResult.Accepted && job.adapter.logger != nil {
 		message := "ARC propagation not final (admission unaffected)"
-		if arcResult.Status == "REJECTED" {
+		reason := "ARC propagation pending"
+		switch {
+		case arcResult.Status == "REJECTED":
 			message = "ARC rejected tx (admission unaffected)"
+			reason = "ARC rejected transaction"
+		case arcResult.Status == "DOUBLE_SPEND_ATTEMPTED":
+			reason = "ARC reported a double spend attempt"
+		case arcResult.submitFailureReason != "":
+			reason = arcResult.submitFailureReason
 		}
-		job.adapter.logger.Warn(message,
-			"txid", job.txid, "status", arcResult.Status, "message", arcResult.Message)
+		job.adapter.logger.Warn(message, "reason", reason)
 	}
 }

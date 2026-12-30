@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -124,7 +125,7 @@ func (a *SDKBroadcaster) BroadcastCtx(_ context.Context, tx *transaction.Transac
 		arcWire = ef
 	} else if a.logger != nil {
 		a.logger.Debug("ARC: extended format unavailable, sending raw tx",
-			"txid", txid, "error", efErr)
+			"error_class", errclass.ErrorClass(efErr), "reason", rawFallbackReason(efErr))
 	}
 
 	// Local mempool admission — the canonical success boundary.
@@ -152,7 +153,7 @@ func (a *SDKBroadcaster) BroadcastCtx(_ context.Context, tx *transaction.Transac
 	// /overlay/submit. The tx is already in the local mempool; ARC
 	// failures/rejections are logged only and do not affect admission. Running
 	// the fixed worker queue keeps admission independent of upstream health.
-	a.enqueuePropagation(arcWire, txid)
+	a.enqueuePropagation(arcWire)
 
 	return &transaction.BroadcastSuccess{
 		Txid:    localResult.TxID,

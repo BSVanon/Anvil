@@ -20,6 +20,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/storage"
 	"github.com/bsv-blockchain/go-wallet-toolbox/pkg/wdk"
 	"github.com/libsv/go-p2p/wire"
 )
@@ -32,6 +33,9 @@ type AnvilServices struct {
 	broadcaster *txrelay.Broadcaster
 	logger      *slog.Logger
 	broadcasts  *walletBroadcastCoordinator
+	// Node-backed services enable the lookup before storage starts, then
+	// publish the provider once it can answer. Standalone services have no store.
+	walletStore *atomic.Pointer[storage.Provider]
 	// evidence is the upstream status probe and proof fetcher behind
 	// MerklePath and GetStatusForTxIDs (services_status.go). It is set after
 	// construction, while background tasks already run.
@@ -140,10 +144,32 @@ func (s *AnvilServices) PostFromBEEF(ctx context.Context, beef *transaction.Beef
 }
 
 func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, tx *transaction.Transaction) wdk.PostedTxID {
+	posted, admittedTxID := s.submitWalletTransaction(ctx, txid, tx)
+	if admittedTxID != "" && admittedTxID == txid && !logquiet.Quiet(ctx) &&
+		ctx.Value(internalizedTransactionKey{}) == nil && s.logger.Enabled(ctx, slog.LevelInfo) && s.isOutgoingTransaction(ctx, txid) {
+		s.logger.InfoContext(ctx, "wallet transaction admitted to mempool", "txid", txid)
+	}
+	return posted
+}
+
+func (s *AnvilServices) isOutgoingTransaction(ctx context.Context, txid string) bool {
+	if s.walletStore == nil {
+		return true
+	}
+	store := s.walletStore.Load()
+	if store == nil {
+		return false
+	}
+	count, err := store.TransactionEntity().Read().TxID().Equals(txid).IsOutgoing().Equals(true).Count(ctx)
+	return err == nil && count > 0
+}
+
+// submitWalletTransaction returns the local admission's ID for the wallet post diagnostic.
+func (s *AnvilServices) submitWalletTransaction(ctx context.Context, txid string, tx *transaction.Transaction) (wdk.PostedTxID, string) {
 	if s.broadcaster == nil {
 		result := s.ambiguousResult(ctx, txid, "no broadcaster configured")
 		result.Error = fmt.Errorf("no broadcaster configured")
-		return result
+		return result, ""
 	}
 
 	submitCtx, cancel := context.WithTimeout(ctx, walletBroadcastDeadline)
@@ -154,10 +180,11 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 
 	if walletBroadcastAccepted(txid, answer) {
 		s.broadcasts.recordBoundAccepted(txid, answer)
-		if _, err := s.broadcaster.BroadcastRawContext(ctx, tx.Bytes()); err != nil {
-			return s.ambiguousResult(ctx, txid, fmt.Sprintf("local admission failed: %v", err))
+		admitted, err := s.broadcaster.BroadcastRawContext(ctx, tx.Bytes())
+		if err != nil {
+			return s.ambiguousResult(ctx, txid, fmt.Sprintf("local admission failed: %v", err)), ""
 		}
-		return walletAcceptedResult(txid)
+		return walletAcceptedResult(txid), admitted.TxID
 	}
 
 	if walletBroadcastRefused(txid, answer) {
@@ -173,14 +200,16 @@ func (s *AnvilServices) postWalletTransaction(ctx context.Context, txid string, 
 				What:       "walletBroadcastRefused",
 				Attributes: map[string]any{"message": message},
 			}},
-		}
+		}, ""
 	}
 
 	message := walletLastBroadcastAnswer(answer, submitErr)
-	if _, err := s.broadcaster.BroadcastRawContext(ctx, tx.Bytes()); err != nil {
+	admitted, err := s.broadcaster.BroadcastRawContext(ctx, tx.Bytes())
+	if err != nil {
 		message = boundedWalletAnswer(message + "; local admission failed: " + err.Error())
+		return s.ambiguousResult(ctx, txid, message), ""
 	}
-	return s.ambiguousResult(ctx, txid, message)
+	return s.ambiguousResult(ctx, txid, message), admitted.TxID
 }
 
 func (s *AnvilServices) ambiguousResult(ctx context.Context, txid, answer string) wdk.PostedTxID {

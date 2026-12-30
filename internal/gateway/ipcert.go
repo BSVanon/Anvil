@@ -3,15 +3,12 @@ package gateway
 import (
 	"context"
 	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -115,7 +112,6 @@ func NewIPCertManager(cfg IPCertConfig) (*IPCertManager, error) {
 		if m.stateError == nil && issuer != "" && issuer != state.Issuer {
 			state.Issuer = issuer
 			m.recordOutcome(ip, state)
-			// Use the PEM issuer even if the JSON repair failed.
 			store.state[ip.String()] = state
 		}
 	}
@@ -126,7 +122,7 @@ func NewIPCertManager(cfg IPCertConfig) (*IPCertManager, error) {
 func (m *IPCertManager) Start(ctx context.Context) {
 	m.start.Do(func() {
 		if m.stateError != nil {
-			m.reportError("could not read IP certificate renewal state", netip.Addr{}, m.stateError)
+			m.reportError("could not read IP certificate renewal state", m.stateError)
 			return
 		}
 		m.store.mu.Lock()
@@ -141,7 +137,6 @@ func (m *IPCertManager) Start(ctx context.Context) {
 	})
 }
 
-// Wait blocks until the workers started by Start exit.
 func (m *IPCertManager) Wait() { m.workers.Wait() }
 
 const ipCertInitialBackoff = 10 * time.Minute
@@ -166,8 +161,9 @@ func (m *IPCertManager) renew(ctx context.Context, ip netip.Addr, cert *tls.Cert
 			client, err = m.register(orderCtx)
 		}
 		var next *tls.Certificate
+		var reason string
 		if err == nil {
-			next, err = m.issue(orderCtx, ip, client)
+			next, err, reason = m.issue(orderCtx, ip, client)
 		}
 		cancel()
 		if ctx.Err() != nil {
@@ -176,7 +172,7 @@ func (m *IPCertManager) renew(ctx context.Context, ip netip.Addr, cert *tls.Cert
 		if err != nil {
 			state.NextAttempt = m.clock.Now().Add(ipCertBackoff(state.ConsecutiveFailures))
 			state.LastError = err.Error()
-			m.reportError("IP certificate issuance failed", ip, err)
+			m.reportErrorWithReason("IP certificate issuance failed", err, reason)
 			m.recordOutcome(ip, state)
 			continue
 		}
@@ -216,7 +212,7 @@ func (m *IPCertManager) beginAttempt(ctx context.Context, ip netip.Addr, state *
 		if err == nil {
 			return ctx.Err() == nil
 		}
-		m.reportError("could not persist IP certificate attempt", ip, err)
+		m.reportError("could not persist IP certificate attempt", err)
 		if !m.waitUntil(ctx, state.LastAttempt.Add(ipCertBackoff(writeFailures))) {
 			return false
 		}
@@ -226,7 +222,7 @@ func (m *IPCertManager) beginAttempt(ctx context.Context, ip netip.Addr, state *
 
 func (m *IPCertManager) recordOutcome(ip netip.Addr, state ipCertState) {
 	if err := m.store.record(ip, state); err != nil {
-		m.reportError("could not persist IP certificate renewal state", ip, err)
+		m.reportError("could not persist IP certificate renewal state", err)
 	}
 }
 
@@ -240,7 +236,7 @@ func (m *IPCertManager) saveIssued(ctx context.Context, ip netip.Addr, cert *tls
 			if err != nil {
 				state.NextAttempt = unsavedFloor
 				state.LastError = fmt.Sprintf("write IP certificate: %v", err)
-				m.reportError("could not write issued IP certificate", ip, err)
+				m.reportError("could not write issued IP certificate", err)
 			} else {
 				saved = true
 				state.Issuer = m.cfg.Directory
@@ -250,7 +246,7 @@ func (m *IPCertManager) saveIssued(ctx context.Context, ip netip.Addr, cert *tls
 			}
 		}
 		if err := m.store.record(ip, *state); err != nil {
-			m.reportError("could not persist IP certificate renewal state", ip, err)
+			m.reportError("could not persist IP certificate renewal state", err)
 		} else if saved {
 			return
 		}
@@ -273,112 +269,6 @@ func laterIPCertTime(a, b time.Time) time.Time {
 
 func ipCertRenewalTime(leaf *x509.Certificate) time.Time {
 	return leaf.NotBefore.Add(leaf.NotAfter.Sub(leaf.NotBefore)/2 + time.Nanosecond)
-}
-
-func (m *IPCertManager) reportError(message string, ip netip.Addr, err error) {
-	if m.cfg.Logger != nil {
-		m.cfg.Logger.Warn(message, "ip", ip, "error", err)
-	}
-}
-
-func (m *IPCertManager) register(ctx context.Context) (ipACMEClient, error) {
-	if !m.cfg.AcceptTOS {
-		return nil, errors.New("gateway.acme_accept_tos must be true for IP certificate issuance")
-	}
-	key, err := m.store.accountKey()
-	if err != nil {
-		return nil, fmt.Errorf("load IP ACME account: %w", err)
-	}
-	account := &acme.Account{}
-	if m.cfg.Email != "" {
-		account.Contact = []string{"mailto:" + m.cfg.Email}
-	}
-	client := m.client(key)
-	if _, err := client.Register(ctx, account, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
-		return nil, fmt.Errorf("register IP ACME account: %w", err)
-	}
-	return client, nil
-}
-
-func (m *IPCertManager) issue(ctx context.Context, ip netip.Addr, client ipACMEClient) (*tls.Certificate, error) {
-	defer m.challenges.clear(ip)
-	order, err := client.AuthorizeOrder(ctx, acme.IPIDs(ip.String()), acme.WithOrderIssuanceProfile(acme.ProfileName(m.cfg.Profile)))
-	if err != nil {
-		return nil, fmt.Errorf("authorize IP ACME order: %w", err)
-	}
-	for _, uri := range order.AuthzURLs {
-		if err := m.authorize(ctx, ip, client, uri); err != nil {
-			return nil, err
-		}
-	}
-	ready, err := client.WaitOrder(ctx, order.URI)
-	if err != nil {
-		return nil, fmt.Errorf("wait for IP ACME order: %w", err)
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{IPAddresses: []net.IP{ip.AsSlice()}}, key)
-	if err != nil {
-		return nil, err
-	}
-	// Keep the known order URI for CAs that omit Location on the
-	// finalize response, including Pebble's asynchronous finalization.
-	chain, _, err := client.CreateCertFromOrder(ctx, ready, csr, true)
-	if err != nil {
-		return nil, fmt.Errorf("finalize IP ACME order: %w", err)
-	}
-	if len(chain) == 0 {
-		return nil, errors.New("IP ACME order returned an empty certificate chain")
-	}
-	leaf, err := x509.ParseCertificate(chain[0])
-	if err != nil {
-		return nil, err
-	}
-	if err := validateIPLeaf(leaf, ip); err != nil {
-		return nil, err
-	}
-	if !ipLeafUsable(leaf, m.clock.Now()) {
-		return nil, errors.New("IP ACME order returned a certificate outside its validity period")
-	}
-	publicKey, ok := leaf.PublicKey.(*ecdsa.PublicKey)
-	if !ok || !publicKey.Equal(&key.PublicKey) {
-		return nil, errors.New("IP ACME certificate public key does not match CSR")
-	}
-	return &tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}, nil
-}
-
-func (m *IPCertManager) authorize(ctx context.Context, ip netip.Addr, client ipACMEClient, uri string) error {
-	auth, err := client.GetAuthorization(ctx, uri)
-	if err != nil {
-		return fmt.Errorf("read IP ACME authorization: %w", err)
-	}
-	authorizedIP, err := netip.ParseAddr(auth.Identifier.Value)
-	if err != nil || auth.Identifier.Type != "ip" || authorizedIP != ip {
-		return errors.New("IP ACME authorization does not match the order")
-	}
-	if auth.Status == acme.StatusValid {
-		return nil
-	}
-	for _, challenge := range auth.Challenges {
-		if challenge.Type != "http-01" {
-			continue
-		}
-		response, err := client.HTTP01ChallengeResponse(challenge.Token)
-		if err != nil {
-			return fmt.Errorf("prepare IP HTTP-01 challenge: %w", err)
-		}
-		m.challenges.hold(ip, challenge.Token, response)
-		if _, err := client.Accept(ctx, challenge); err != nil {
-			return fmt.Errorf("accept IP HTTP-01 challenge: %w", err)
-		}
-		if _, err := client.WaitAuthorization(ctx, uri); err != nil {
-			return fmt.Errorf("wait for IP HTTP-01 authorization: %w", err)
-		}
-		return nil
-	}
-	return errors.New("IP ACME authorization offers no HTTP-01 challenge")
 }
 
 func ipLeafUsable(leaf *x509.Certificate, now time.Time) bool {

@@ -95,7 +95,7 @@ func TestGatewaySiteConfigUncooperativeFetchDeadline(t *testing.T) {
 				t.Fatalf("deadline response = %d %v %q", got.Code, got.Header(), got.Body)
 			}
 			requireConfigHeaders(t, got.Result().Header, false, true)
-			requireMapHeaders(t, got, f.siteMapFixture)
+			requireNoMapIDs(t, got)
 		case <-time.After(time.Second):
 			t.Fatal("eligible request waited past the detached deadline")
 		}

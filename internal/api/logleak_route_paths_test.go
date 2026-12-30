@@ -19,6 +19,7 @@ type logLeakPathCase struct {
 	status, calls int
 	wantJSON      string
 	check         func(*testing.T, *httptest.ResponseRecorder)
+	checkLogs     func(*testing.T, testlog.Output)
 	headers       http.Header
 	successHeader http.Header
 	successValues map[string]string
@@ -111,6 +112,9 @@ func runLogLeakPathCase(t *testing.T, pattern, method, variant string, row logLe
 	}
 	if test.check != nil {
 		test.check(t, w)
+	}
+	if test.checkLogs != nil {
+		test.checkLogs(t, capture.Finish())
 	}
 	for name, values := range test.successHeader {
 		require.Equal(t, values, w.Result().Header.Values(name), name)

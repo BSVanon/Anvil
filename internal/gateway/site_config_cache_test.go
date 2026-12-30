@@ -64,7 +64,7 @@ func TestGatewaySiteConfigFetchFailure(t *testing.T) {
 		t.Fatalf("config failure = %d %v %q", got.Code, got.Header(), got.Body)
 	}
 	requireConfigHeaders(t, got.Result().Header, false, true)
-	requireMapHeaders(t, got, f.siteMapFixture)
+	requireNoMapIDs(t, got)
 	if strings.Contains(logs.String(), sentinel) || strings.Contains(got.Body.String(), sentinel) {
 		t.Fatal("upstream text reached logs or body")
 	}
@@ -102,10 +102,15 @@ func TestGatewaySiteConfigCORS(t *testing.T) {
 		if got.Code != tc.status {
 			t.Errorf("%s = %d, want %d", tc.path, got.Code, tc.status)
 		}
-		for _, header := range []string{"Access-Control-Allow-Origin", "Access-Control-Expose-Headers", siteMapHeader} {
+		for _, header := range []string{"Access-Control-Allow-Origin", "Access-Control-Expose-Headers"} {
 			if got.Header().Get(header) != want.Header().Get(header) || want.Header().Get(header) == "" {
 				t.Errorf("%s: %s = %q, want %q", tc.path, header, got.Header().Get(header), want.Header().Get(header))
 			}
+		}
+		if tc.status >= 400 {
+			requireNoMapIDs(t, got)
+		} else {
+			requireMapHeaders(t, got, f.siteMapFixture)
 		}
 	}
 }
@@ -252,7 +257,7 @@ func TestGatewaySiteConfigGateBeforePrepare(t *testing.T) {
 				http.Error(w, "gate unavailable", 502)
 				return "", false
 			},
-			prepare: func(h http.Header) { h.Set("Content-Security-Policy", "default-src 'none'") },
+			prepare: func(h http.Header, _ bool) { h.Set("Content-Security-Policy", "default-src 'none'") },
 		})
 	}), configTestHost, "/", "")
 	if got.Code != 502 || got.Body.String() != "gate unavailable\n" || f.g.calls[f.index] != 0 {

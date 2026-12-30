@@ -128,6 +128,7 @@ func TestContentDirectoryRouteTable(t *testing.T) {
 		if got.Code != http.StatusNotFound || got.Body.String() != "custom missing" {
 			t.Fatalf("response = %d %q", got.Code, got.Body.String())
 		}
+		requireNoMapIDs(t, got)
 	})
 	t.Run("non map", func(t *testing.T) {
 		got := requestDirectory(f.handler, "/content/"+f.nonMap+"/path", nil)
@@ -143,6 +144,7 @@ func TestContentDirectoryRouteTable(t *testing.T) {
 		if got.Code != http.StatusBadGateway || got.Body.String() != "invalid site map\n" || got.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("response = %d %q", got.Code, got.Body.String())
 		}
+		requireNoMapIDs(t, got)
 	})
 	t.Run("map fetch failure", func(t *testing.T) {
 		missing := testOutpoint(3007, 0)
@@ -159,7 +161,33 @@ func TestContentDirectoryRouteTable(t *testing.T) {
 		if got.Code != http.StatusBadGateway || got.Body.String() != "fetch failed\n" || got.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("response = %d %v %q", got.Code, got.Header(), got.Body.String())
 		}
+		requireNoMapIDs(t, got)
 	})
+}
+
+func TestVersionedDirectoryErrorCORS(t *testing.T) {
+	f := newDirectoryFixture()
+	origin := testOutpoint(3010, 0)
+	locator := origin + ":1"
+	f.graph.resolved[locator] = content.DirectoryPointer{
+		Outpoint: f.mapOut, CacheControl: content.ImmutableCacheControl,
+		Versioned: true, Origin: origin, OrdSeq: 1,
+	}
+	base := "/content/" + locator
+	names := []string{outpointHeader, siteMapHeader, content.OriginHeader, content.OrdSeqHeader}
+	success := requestDirectory(f.handler, base+"/exact", nil)
+	if success.Code != http.StatusOK || success.Header().Get(content.OriginHeader) != origin ||
+		success.Header().Get(content.OrdSeqHeader) != "1" {
+		t.Fatalf("versioned success = %d %v", success.Code, success.Header())
+	}
+	requireMapCORS(t, success, names...)
+
+	missing := requestDirectory(f.handler, base+"/absent", nil)
+	if missing.Code != http.StatusNotFound || missing.Body.String() != "custom missing" {
+		t.Fatalf("versioned error = %d %q", missing.Code, missing.Body.String())
+	}
+	requireNoMapIDs(t, missing)
+	requireMapCORS(t, missing, names...)
 }
 
 func TestContentDirectoryHeadersConditionalCacheAndGate(t *testing.T) {

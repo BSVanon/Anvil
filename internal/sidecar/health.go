@@ -67,7 +67,7 @@ func (r *Registry) probe(ctx context.Context, svc *service) {
 	}
 	svc.status = HealthStatus{Healthy: message == "", LastChecked: time.Now(), LastError: message}
 	if message != "" {
-		r.logger.Debug("sidecar health check failed", "name", svc.entry.Name, "upstream", svc.entry.Upstream, "detail", message)
+		r.logger.Debug("sidecar health check failed", "detail", message)
 	}
 	r.mu.Unlock()
 	if message == "" {

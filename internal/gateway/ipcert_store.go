@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 type ipCertState struct {
@@ -46,6 +48,13 @@ func openIPCertStore(dataDir string) (*ipCertStore, error) {
 	return &ipCertStore{dir: dir}, nil
 }
 
+var (
+	errIPCertInvalidState = errclass.Fixed("invalid IP certificate state")
+	errIPCertMissingMap   = errclass.Fixed("missing IP certificate state map")
+	errIPCertAccountPEM   = errclass.Fixed("invalid IP ACME account key PEM")
+	errIPCertAccountCurve = errclass.Fixed("invalid IP ACME P-256 account key")
+)
+
 func readIPCertState(dir string) (map[string]ipCertState, error) {
 	state := make(map[string]ipCertState)
 	data, err := os.ReadFile(filepath.Join(dir, "state.json"))
@@ -56,10 +65,10 @@ func readIPCertState(dir string) (map[string]ipCertState, error) {
 		return nil, err
 	}
 	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, errors.New("invalid IP certificate state")
+		return nil, errIPCertInvalidState
 	}
 	if state == nil {
-		return nil, errors.New("missing IP certificate state map")
+		return nil, errIPCertMissingMap
 	}
 	return state, nil
 }
@@ -92,11 +101,11 @@ func (s *ipCertStore) accountKey() (*ecdsa.PrivateKey, error) {
 	if err == nil {
 		block, rest := pem.Decode(data)
 		if block == nil || block.Type != "EC PRIVATE KEY" || len(rest) != 0 {
-			return nil, errors.New("invalid IP ACME account key PEM")
+			return nil, errIPCertAccountPEM
 		}
 		key, err := x509.ParseECPrivateKey(block.Bytes)
 		if err != nil || key.Curve != elliptic.P256() {
-			return nil, errors.New("invalid IP ACME P-256 account key")
+			return nil, errIPCertAccountCurve
 		}
 		return key, nil
 	}

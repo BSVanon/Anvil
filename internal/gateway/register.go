@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 	"sync"
 
 	"github.com/BSVanon/Anvil/internal/certgate"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 	"github.com/bsv-blockchain/go-bsv-middleware/pkg/middleware"
 )
@@ -285,15 +287,34 @@ func hasDomainLine(lines []string, domain string) bool {
 	return false
 }
 
+var (
+	errLockRegistrations    = errclass.Fixed("lock registrations file")
+	errReadRegistrations    = errclass.Fixed("read registrations file")
+	errWriteRegistrations   = errclass.Fixed("write registrations file")
+	errScanSitesFile        = errclass.Fixed("scan sites file")
+	errSitesFileLineTooLong = errclass.Fixed("sites file line too long")
+)
+
+// Both parsers scan in-memory bytes, so a token exceeding the scanner's
+// limit is a file-format problem. Retain the original error in the chain.
+func sitesFileScanError(err error) error {
+	if errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("%w: %w", errSitesFileLineTooLong, err)
+	}
+	return fmt.Errorf("%w: %w", errScanSitesFile, err)
+}
+
 func (r *Registrar) update(change func([]string, []registeredDomain) ([]string, int, string)) (status int, code string, err error) {
+	locked := false
 	err = sitesfile.WithLock(r.path, func() error {
+		locked = true
 		raw, readErr := os.ReadFile(r.path)
 		if readErr != nil && !os.IsNotExist(readErr) {
-			return readErr
+			return fmt.Errorf("%w: %w", errReadRegistrations, readErr)
 		}
 		lines, scanErr := scanSiteLines(raw)
 		if scanErr != nil {
-			return scanErr
+			return sitesFileScanError(scanErr)
 		}
 		updated, resultStatus, resultCode := change(lines, registeredEntries(lines))
 		status, code = resultStatus, resultCode
@@ -304,8 +325,14 @@ func (r *Registrar) update(change func([]string, []registeredDomain) ([]string, 
 		if len(updated) > 0 {
 			text += "\n"
 		}
-		return sitesfile.AtomicWriteFile(r.path, []byte(text), 0640, -1, -1)
+		if err := sitesfile.AtomicWriteFile(r.path, []byte(text), 0640, -1, -1); err != nil {
+			return fmt.Errorf("%w: %w", errWriteRegistrations, err)
+		}
+		return nil
 	})
+	if err != nil && !locked {
+		err = fmt.Errorf("%w: %w", errLockRegistrations, err)
+	}
 	return status, code, err
 }
 
@@ -335,7 +362,7 @@ func (r *Registrar) removeIdentity(identity string) {
 		return kept, http.StatusOK, ""
 	})
 	if err != nil {
-		r.logger.Warn("gateway certificate revocation cleanup failed", "error", err)
+		r.logger.Warn("gateway certificate revocation cleanup failed", "error_class", errclass.ErrorClass(err), "reason", errclass.Reason(err))
 	} else if removed > 0 {
 		r.reloadAllowlist()
 		r.logger.Info("gateway certificate revocation removed registrations", "count", removed)

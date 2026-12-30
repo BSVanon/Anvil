@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/BSVanon/Anvil/internal/content"
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
@@ -36,7 +37,6 @@ func (sh *SiteHandler) decorateSiteMapResponse(w http.ResponseWriter, r *http.Re
 	}
 	if result := sh.siteMaps.load(r.Context(), latest); result.Present {
 		setSiteCORS(w.Header(), true)
-		w.Header().Set(siteMapHeader, latest)
 	}
 }
 
@@ -47,7 +47,7 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 			http.Error(w, "pinned version unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		sh.logger.Warn("gateway latest version lookup failed", "origin", origin)
+		sh.logger.Warn("gateway latest version lookup failed", "error_class", errclass.ErrorClass(err))
 		http.Error(w, "latest version unavailable", http.StatusBadGateway)
 		return
 	}
@@ -64,8 +64,7 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 			return
 		}
 		if result.fetchError == "fetch failed" {
-			txid, _, _ := splitOutpoint(latest)
-			sh.logger.Warn("gateway content fetch failed", "txid", txid)
+			sh.logger.Warn("gateway site map fetch failed")
 		}
 		http.Error(w, result.fetchError, http.StatusBadGateway)
 		return
@@ -82,7 +81,6 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 	}
 
 	setSiteCORS(w.Header(), true)
-	w.Header().Set(siteMapHeader, latest)
 	if !result.Valid {
 		http.Error(w, "invalid site map", http.StatusBadGateway)
 		return
@@ -102,13 +100,17 @@ func (sh *SiteHandler) serveSitePath(w http.ResponseWriter, r *http.Request, ori
 		return
 	}
 	sh.siteConfigIssues.finish(observation, config.Issues)
+	var headers []SiteHeader
 	if config.Applied {
 		route.config = &config
-		headers := config.HeadersFor(r.TLS != nil)
-		route.prepare = func(header http.Header) {
-			for _, value := range headers {
-				header.Set(value.Name, value.Value)
-			}
+		headers = config.HeadersFor(r.TLS != nil)
+	}
+	route.prepare = func(header http.Header, includeContentIDs bool) {
+		if includeContentIDs {
+			header.Set(siteMapHeader, latest)
+		}
+		for _, value := range headers {
+			header.Set(value.Name, value.Value)
 		}
 	}
 	sh.routeSiteMap(w, r, result, route)
@@ -145,7 +147,7 @@ func (sh *SiteHandler) serveNonMapRoot(w http.ResponseWriter, r *http.Request, o
 		var err error
 		data, contentType, err = sh.content.Inscription(r.Context(), txid, vout)
 		if err != nil {
-			sh.logger.Warn("gateway content fetch failed", "txid", txid)
+			sh.logger.Warn("gateway content fetch failed", "error_class", errclass.ErrorClass(err))
 			http.Error(w, "fetch failed", http.StatusBadGateway)
 			return
 		}
@@ -164,7 +166,7 @@ type siteMapRoute struct {
 	origin       string
 	cacheControl string
 	gate         func(http.ResponseWriter, string) (string, bool)
-	prepare      func(http.Header)
+	prepare      func(http.Header, bool)
 	config       *EffectiveSiteConfig
 	refuseFetch  func(http.ResponseWriter) bool
 	apiErrors    bool
@@ -185,7 +187,7 @@ func (sh *SiteHandler) routeSiteMap(w http.ResponseWriter, r *http.Request, site
 		if _, ok := siteMap.byPath[indexKey]; ok {
 			directory := strings.TrimSuffix(indexKey, "/index.html")
 			if route.prepare != nil {
-				route.prepare(w.Header())
+				route.prepare(w.Header(), true)
 			}
 			location := (&url.URL{Path: route.basePath + directory + "/", RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}).String()
 			http.Redirect(w, r, location, http.StatusMovedPermanently)
@@ -215,7 +217,7 @@ func (sh *SiteHandler) serveMapPathOr404(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	if route.prepare != nil {
-		route.prepare(w.Header())
+		route.prepare(w.Header(), false)
 	}
 	http.NotFound(w, r)
 }
@@ -244,27 +246,31 @@ func (sh *SiteHandler) serveMapEntry(w http.ResponseWriter, r *http.Request, out
 				return
 			}
 			if route.refuseFetch != nil && route.refuseFetch(w) {
-				sh.logger.Warn("gateway content fetch failed", "txid", txid)
+				sh.logger.Warn("gateway content fetch failed", "error_class", errclass.ErrorClass(err))
 				return
 			}
 			w.Header().Set("Cache-Control", "no-store")
 		}
-		sh.logger.Warn("gateway content fetch failed", "txid", txid)
+		sh.logger.Warn("gateway content fetch failed", "error_class", errclass.ErrorClass(err))
 		http.Error(w, "fetch failed", http.StatusBadGateway)
 		return
 	}
-	if route.prepare != nil {
-		route.prepare(w.Header())
-	}
 	etag := `"` + outpoint + `"`
-	if route.origin != "" {
-		w.Header().Set(originHeader, route.origin)
+	notModified := etagMatches(r.Header.Get("If-None-Match"), etag)
+	includeContentIDs := status == http.StatusOK || notModified
+	if route.prepare != nil {
+		route.prepare(w.Header(), includeContentIDs)
 	}
-	w.Header().Set(outpointHeader, outpoint)
+	if includeContentIDs {
+		if route.origin != "" {
+			w.Header().Set(originHeader, route.origin)
+		}
+		w.Header().Set(outpointHeader, outpoint)
+		w.Header().Set("ETag", etag)
+	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", route.cacheControl)
-	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+	if notModified {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}

@@ -108,7 +108,8 @@ func (s *AnvilServices) repostWalletTx(ctx context.Context, txid string, tx *tra
 	}
 	result = s.broadcasts.doFresh(txid, func() wdk.PostedTxID {
 		return s.runWalletPost(ctx, txid, func() wdk.PostedTxID {
-			return s.postWalletTransaction(ctx, txid, tx)
+			posted, _ := s.submitWalletTransaction(ctx, txid, tx)
+			return posted
 		})
 	})
 	return result, true

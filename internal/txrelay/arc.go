@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -213,7 +214,7 @@ func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options Submi
 			}
 		}
 		if cooldownReason != "" {
-			c.startCooldown(index, endpoint, cooldownReason)
+			c.startCooldown(index, cooldownReason)
 		}
 
 		failures = append(failures, walkFailure{
@@ -313,15 +314,38 @@ func (c *ARCClient) walkIndices(statusOnly bool) []int {
 	return ready
 }
 
-func (c *ARCClient) startCooldown(index int, endpoint BroadcasterEndpoint, reason string) {
+func (c *ARCClient) startCooldown(index int, reason string) {
 	now := time.Now()
 	c.cooldownMu.Lock()
 	alreadyCooling := c.cooldowns[index].After(now)
 	c.cooldowns[index] = now.Add(c.opts.Cooldown)
 	c.cooldownMu.Unlock()
 	if !alreadyCooling {
-		c.logger.Warn("broadcaster cooling down", "host", endpointHost(endpoint), "reason", reason)
+		c.logger.Warn("broadcaster cooling down", "provider_index", index+1, "reason", cooldownLogReason(reason))
 	}
+}
+
+func cooldownLogReason(reason string) string {
+	switch reason {
+	case "transport error":
+		return "transport error"
+	case "request timeout":
+		return "request timeout"
+	case "response read error":
+		return "response read error"
+	case "caller context ended after a long attempt":
+		return "caller context ended after a long attempt"
+	case "status context ended after a long attempt":
+		return "status context ended after a long attempt"
+	}
+	if code, ok := strings.CutPrefix(reason, "HTTP "); ok {
+		if status, err := strconv.Atoi(code); err == nil {
+			if fixed := cooldownForStatus(status); fixed != "" {
+				return fixed
+			}
+		}
+	}
+	return "unknown"
 }
 
 func (c *ARCClient) boundWalk(ctx context.Context) (context.Context, context.CancelFunc) {

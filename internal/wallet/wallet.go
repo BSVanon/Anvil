@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/headers"
@@ -105,6 +106,7 @@ func New(
 	// info level (reconcile_log.go); every other line passes unchanged.
 	reconcile := newNodeReconcile()
 	services := NewAnvilServices(headerStore, proofStore, broadcaster, newReconcileLogger(logger, reconcile.lines))
+	services.walletStore = new(atomic.Pointer[storage.Provider])
 
 	walletDB := dataDir + "/wallet.db"
 	needsInitialization, err := walletDatabaseNeedsInitialization(walletDB)
@@ -153,6 +155,7 @@ func New(
 	}, migrationVersion); err != nil {
 		return nil, err
 	}
+	services.walletStore.Store(storageProvider)
 
 	storageManager := &initializingWalletStorage{
 		WalletStorage: storage.NewWalletStorageManager(storageIdentityKey, logger, storageProvider),

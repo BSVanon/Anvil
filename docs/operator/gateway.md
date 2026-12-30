@@ -19,8 +19,8 @@ still requests that history entry. A DNS TXT record only identifies an origin: T
 pin. Add a TXT-discovered domain explicitly before pinning it.
 
 A sites file or overlay with a malformed line, including a malformed pin, is refused as a whole
-with `ERR_GATEWAY_SITE_INVALID` in the node's log, and the gateway keeps serving its last good
-sites list.
+with `reason=ERR_GATEWAY_SITE_INVALID` in the node's log. The `source` field identifies the
+affected sites input, and the gateway keeps serving its last good sites list.
 
 A pin governs what this node serves from the moment the node loads it. A shared cache may still
 serve the previous root response until that response's `max-age` expires. Content already fetched
@@ -240,12 +240,20 @@ Maps are limited to 16,384 entries and 4 MiB; duplicate keys and non-string
 values invalidate the whole map. A map target with content type `ord-fs/json`
 is served as JSON rather than interpreted as another map.
 
-Map responses carry `X-Site-Map` with the effective map outpoint. Served files
+Successful map responses, redirects, and conditional map-entry 304s carry
+`X-Site-Map` with the effective map outpoint. A site-root conditional 304
+returned after a map fetch failure carries only the ETag among the identifier
+and validator headers. Successful and conditional file responses
 also carry `X-Origin`, `X-Outpoint`, their own content type and ETag, and the
-site's short root cache lifetime. Site-host root, map-path, and `/content/`
+site's short root cache lifetime. Map errors, including custom 404s, omit
+content identifier headers and the ETag. Site-host root, map-path, and `/content/`
 responses allow `*` cross-origin reads and expose the applicable mirror
-headers. Map targets enter the site's `/content/` scope, but path serving does
-not depend on whether a bounded scope walk was truncated.
+headers. On the API host, an invalid map or missing map path in a versioned
+directory keeps `Access-Control-Allow-Origin: *` and advertises `X-Outpoint`,
+`X-Site-Map`, `X-Origin` and `X-Ord-Seq` in
+`Access-Control-Expose-Headers`. The error omits their values and the ETag.
+Map targets enter the site's `/content/` scope, but path serving does not
+depend on whether a bounded scope walk was truncated.
 
 ### Site config
 

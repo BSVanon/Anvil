@@ -46,8 +46,7 @@ func (c *capturingHandler) WithGroup(name string) slog.Handler {
 // TestSiteHandler_NoLogPrivacy captures every
 // log line written while serving requests that carry a distinctive IP,
 // User-Agent and path, and assert none of those literal values ever reach
-// the log — including on the one allowed line (a
-// content-fetch failure, which logs the txid only).
+// the log — including on the content-fetch failure line.
 func TestSiteHandler_NoLogPrivacy(t *testing.T) {
 	handler, buf := newCapturingHandler()
 	logger := slog.New(handler)
@@ -74,9 +73,7 @@ func TestSiteHandler_NoLogPrivacy(t *testing.T) {
 	w1 := httptest.NewRecorder()
 	okHandler.ServeHTTP(w1, req1)
 
-	// A request that does trigger the one allowed log line (a
-	// content-fetch failure) — the txid it logs is the configured origin's,
-	// never anything from the request itself.
+	// A failing fetch must omit identifiers and raw backend text.
 	failHandler := NewSiteHandler(SiteHandlerConfig{
 		Policy:       policy,
 		Content:      &fakeContent{err: fmt.Errorf("boom")},
@@ -100,8 +97,11 @@ func TestSiteHandler_NoLogPrivacy(t *testing.T) {
 	if strings.Contains(logged, distinctivePathSegment) {
 		t.Fatalf("log output must never contain the request path, got: %s", logged)
 	}
+	if strings.Contains(logged, strings.SplitN(origin, "_", 2)[0]) || strings.Contains(logged, "boom") {
+		t.Fatalf("fetch failure leaked a content ID or backend text: %s", logged)
+	}
 	// Sanity: the fetch-failure line did fire, so this test isn't vacuous.
-	if !strings.Contains(logged, "gateway content fetch failed") {
+	if !strings.Contains(logged, "gateway site map fetch failed") {
 		t.Fatalf("expected the content-fetch-failure line to have logged, got: %s", logged)
 	}
 }

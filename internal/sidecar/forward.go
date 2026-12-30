@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/BSVanon/Anvil/internal/netguard"
+	"github.com/BSVanon/Anvil/internal/errclass"
 )
 
 type Failure struct {
@@ -166,7 +166,7 @@ func (res *Reservation) BufferBody(w http.ResponseWriter, req *http.Request) ([s
 	if res.stream {
 		defer cancelOnRetirement(res.service.generation, cancel)()
 		if ctx.Err() != nil {
-			return [sha256.Size]byte{}, res.registry.forwardFailure(ctx, entry, "read request", ctx.Err())
+			return [sha256.Size]byte{}, res.registry.forwardFailure(ctx, "read request", ctx.Err())
 		}
 	}
 	body, failure := res.registry.readRequest(w, req, ctx, entry)
@@ -260,12 +260,12 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	}
 	upstream, err := res.upstreamRequest(ctx, req, rest, payload)
 	if err != nil {
-		return r.forwardFailure(ctx, entry, "create request", err)
+		return r.forwardFailure(ctx, "create request", err)
 	}
 	if upload {
 		upstream.ContentLength = req.ContentLength
 	} else if err := res.signUpstream(upstream, fields, body); err != nil {
-		return r.forwardFailure(ctx, entry, "request ID", err)
+		return r.forwardFailure(ctx, "request ID", err)
 	}
 
 	if _, stamp, err := readState(statePath(r.path)); err != nil || stamp == (fileStamp{}) || generation.Err() != nil {
@@ -275,7 +275,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 	// detaches cancellation from its dial so other requests can use the result.
 	conn, err := r.transport.NewClientConn(ctx, upstream.URL.Scheme, upstream.URL.Host)
 	if err != nil {
-		return r.forwardFailure(ctx, entry, "upstream dial", err)
+		return r.forwardFailure(ctx, "upstream dial", err)
 	}
 	defer conn.Close()
 	resp, err := conn.RoundTrip(upstream)
@@ -283,7 +283,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 		if stream != nil && stream.Err() != nil {
 			return stream.failure()
 		}
-		return r.forwardFailure(ctx, entry, "upstream request", err)
+		return r.forwardFailure(ctx, "upstream request", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusPaymentRequired {
@@ -308,7 +308,7 @@ func (res *Reservation) forward(w http.ResponseWriter, req *http.Request, caller
 		return Unavailable(http.StatusBadGateway)
 	}
 	if err != nil || ctx.Err() != nil {
-		return r.forwardFailure(ctx, entry, "read response", err)
+		return r.forwardFailure(ctx, "read response", err)
 	}
 	// The server clears the deadline after flushing any buffered bytes.
 	_ = http.NewResponseController(w).SetWriteDeadline(maxTime(deadline, time.Now().Add(5*time.Second)))
@@ -362,20 +362,22 @@ func (r *Registry) readRequest(w http.ResponseWriter, req *http.Request, ctx con
 		return nil, BodyTooLarge()
 	}
 	if err != nil || ctx.Err() != nil {
-		return nil, r.forwardFailure(ctx, entry, "read request", err)
+		return nil, r.forwardFailure(ctx, "read request", err)
 	}
 	return body, nil
 }
 
-func (r *Registry) forwardFailure(ctx context.Context, entry Entry, stage string, err error) *Failure {
+func (r *Registry) forwardFailure(ctx context.Context, stage string, err error) *Failure {
+	failure := Unavailable(http.StatusBadGateway)
+	errorClass := errclass.ErrorClass(err)
 	var networkError net.Error
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) ||
 		(errors.As(err, &networkError) && networkError.Timeout()) {
-		r.logger.Debug("sidecar forward failed", "name", entry.Name, "upstream", entry.Upstream, "stage", stage, "detail", "timeout")
-		return &Failure{http.StatusGatewayTimeout, "ERR_SIDECAR_TIMEOUT", "Sidecar request timed out."}
+		failure = &Failure{http.StatusGatewayTimeout, "ERR_SIDECAR_TIMEOUT", "Sidecar request timed out."}
+		errorClass = errclass.ClassTimeout
 	}
-	r.logger.Debug("sidecar forward failed", "name", entry.Name, "upstream", entry.Upstream, "stage", stage, "detail", netguard.ErrorClass(err))
-	return Unavailable(http.StatusBadGateway)
+	r.logger.Debug("sidecar forward failed", "stage", stage, "error_class", errorClass)
+	return failure
 }
 
 func setSignedHeaders(header http.Header, secret string, f Fields) {

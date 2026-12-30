@@ -37,9 +37,7 @@ func TestSiteQueryPinRoot(t *testing.T) {
 					if got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), site.rootBody) {
 						t.Fatalf("root with seq: got status %d and body %q, want 404 without the root body", got.Code, got.Body)
 					}
-					if site.name == "map" {
-						requireMapHeaders(t, got, f)
-					}
+					requireNoMapIDs(t, got)
 				})
 			}
 
@@ -102,8 +100,8 @@ func TestSiteQueryPinMissing(t *testing.T) {
 	sh := f.handler(t, "domain site.example.org")
 	got := requestSite(sh, "/missing?seq=1", nil)
 	outpoint := got.Result().Header.Get(outpointHeader)
-	if got.Code != http.StatusNotFound || got.Body.String() != "custom missing" || outpoint != f.notFound {
-		t.Fatalf("got status %d, body %q, outpoint %q, want 404 from 404.html (%s)", got.Code, got.Body, outpoint, f.notFound)
+	if got.Code != http.StatusNotFound || got.Body.String() != "custom missing" || outpoint != "" {
+		t.Fatalf("got status %d, body %q, outpoint %q, want 404 from 404.html with no outpoint", got.Code, got.Body, outpoint)
 	}
 }
 
@@ -125,17 +123,17 @@ func TestSiteQueryPinCanonicalization(t *testing.T) {
 		outpoint, body string
 	}{
 		{"/a", http.StatusOK, f.exact, "exact wins"},
-		{"/a%3Fb", http.StatusNotFound, f.notFound, "custom missing"},
+		{"/a%3Fb", http.StatusNotFound, "", "custom missing"},
 		{"/a%2Fb", http.StatusOK, f.css, "body{}"},
-		{"/a/../index.html", http.StatusNotFound, f.notFound, "custom missing"},
-		{"//index.html", http.StatusNotFound, f.notFound, "custom missing"},
-		{"/./index.html", http.StatusNotFound, f.notFound, "custom missing"},
+		{"/a/../index.html", http.StatusNotFound, "", "custom missing"},
+		{"//index.html", http.StatusNotFound, "", "custom missing"},
+		{"/./index.html", http.StatusNotFound, "", "custom missing"},
 		{"/x", http.StatusOK, f.about, "<h1>about</h1>"},
-		{"/%2e%2e/x", http.StatusNotFound, f.notFound, "custom missing"},
-		{"/index.html/", http.StatusNotFound, f.notFound, "custom missing"},
-		{"/INDEX.HTML", http.StatusNotFound, f.notFound, "custom missing"},
+		{"/%2e%2e/x", http.StatusNotFound, "", "custom missing"},
+		{"/index.html/", http.StatusNotFound, "", "custom missing"},
+		{"/INDEX.HTML", http.StatusNotFound, "", "custom missing"},
 		{"/exact/", http.StatusOK, f.exactIndex, "wrong index"},
-		{"/a/", http.StatusNotFound, f.notFound, "custom missing"},
+		{"/a/", http.StatusNotFound, "", "custom missing"},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			got := requestSite(sh, tc.path, nil)
@@ -160,7 +158,7 @@ func TestSiteQueryPinMapHeader(t *testing.T) {
 	}{
 		{"map exact", "/exact", mapped, http.StatusOK, f.mapOut},
 		{"map folder", "/about", mapped, http.StatusMovedPermanently, f.mapOut},
-		{"map custom 404", "/missing", mapped, http.StatusNotFound, f.mapOut},
+		{"map custom 404", "/missing", mapped, http.StatusNotFound, ""},
 		{"non-map root", "/", plain, http.StatusOK, ""},
 		{"non-map missing", "/missing", plain, http.StatusNotFound, ""},
 		{"non-map seq", "/?seq=1", plain, http.StatusNotFound, ""},

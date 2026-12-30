@@ -4,8 +4,11 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
@@ -31,7 +34,7 @@ func TestParseSitesFilePinsAreStrict(t *testing.T) {
 		"domain site.example pin-seq 1 pin-outpoint " + origin + "\n",
 	}
 	for _, text := range invalid {
-		if _, err := parseSitesFile([]byte(text)); err == nil || err.Error() != "ERR_GATEWAY_SITE_INVALID" {
+		if _, err := parseSitesFile([]byte(text)); errclass.Reason(err) != "ERR_GATEWAY_SITE_INVALID" {
 			t.Fatalf("invalid sites file %q: %v", text, err)
 		}
 	}
@@ -223,5 +226,31 @@ func TestScopeIndexPinWithdrawsNewerRootsAndClearRestoresThem(t *testing.T) {
 	x.round(context.Background())
 	if !x.Has(newer) {
 		t.Fatal("clearing the pin did not restore newer roots")
+	}
+}
+
+func TestScopeIndexReorgedPinWarning(t *testing.T) {
+	f := newVersionedFixture()
+	x, logs := newTestIndex(t, f.g, f.v, nil)
+	now := time.Unix(1_800_000_000, 0)
+	x.now = func() time.Time { return now }
+	x.SetOrigins([]string{f.origin})
+	x.SetPins(map[string]sitesfile.Pin{f.origin: {Kind: "pin-outpoint", Outpoint: f.v1}})
+	x.round(t.Context())
+	if !x.Has(f.v1) {
+		t.Fatal("pinned version did not enter scope before the reorg")
+	}
+
+	f.v.versions[f.origin] = []string{f.origin}
+	now = now.Add(time.Minute)
+	x.round(t.Context())
+	if x.Has(f.v1) {
+		t.Fatal("reorged pin is still in scope")
+	}
+	got := logs.String()
+	if !strings.Contains(got, "an origin's latest version is unavailable") ||
+		!strings.Contains(got, `reason="pinned version unavailable"`) ||
+		strings.Contains(got, f.origin) || strings.Contains(got, f.v1) {
+		t.Fatalf("expected a fixed stale-pin warning without outpoints, got %q", got)
 	}
 }

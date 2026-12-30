@@ -1233,7 +1233,11 @@ The API host also serves ORDFS-compatible directory paths. Here, `pointer` may
 be any locator accepted by the ordinary `/content/{origin}` route.
 
 Directory pages follow the same browser-origin rules as other `/content/`
-responses.
+responses. Versioned directory responses for an invalid map or missing map
+path keep `Access-Control-Allow-Origin: *` and advertise `X-Outpoint`,
+`X-Site-Map`, `X-Origin` and `X-Ord-Seq` in
+`Access-Control-Expose-Headers`. The error omits the identifier values and
+the ETag.
 
 | API request | Result |
 |---|---|
@@ -1291,11 +1295,14 @@ ordinary rules. When the gateway cannot fetch an eligible config, the site
 map route answers 502 `site config unavailable` with `Cache-Control: no-store`.
 `/_anvil/site.json` serves the mapped inscription's bytes.
 
-Every map response, including redirects, not-found answers, conditional 304s,
-and invalid-map errors, carries `X-Site-Map: MAP_OUTPOINT`. Served entries use
-their own outpoint for `X-Outpoint` and ETag, the site origin for `X-Origin`,
-and the short site-root cache lifetime. Site roots and map paths allow
-`Access-Control-Allow-Origin: *` and expose `X-Origin`, `X-Outpoint`, and
+Successful map responses, redirects, and conditional map-entry 304s carry
+`X-Site-Map: MAP_OUTPOINT`. A site-root conditional 304 returned after a map
+fetch failure carries only the ETag among the identifier and validator
+headers. Successful and conditional entry responses use the entry's outpoint
+for `X-Outpoint` and ETag, the site origin for `X-Origin`,
+and the short site-root cache lifetime. Map errors, including 404s served
+from `404.html`, omit content identifier headers and the ETag. Site roots and
+map paths allow `Access-Control-Allow-Origin: *` and expose `X-Origin`, `X-Outpoint`, and
 `X-Site-Map`; site-host `/content/` responses expose the first two. Map entries
 also become roots of the site's scoped `/content/` walk, while direct mapped
 path serving remains available if that walk reaches a configured bound.

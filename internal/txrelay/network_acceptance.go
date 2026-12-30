@@ -110,7 +110,7 @@ func (c *ARCClient) probeAnyStatusContext(ctx context.Context, txid string) *ARC
 		endpoint := c.endpoints[index]
 		result := c.queryEndpoint(ctx, endpoint, txid)
 		if result.cooldownReason != "" {
-			c.startCooldown(index, endpoint, result.cooldownReason)
+			c.startCooldown(index, result.cooldownReason)
 		}
 		if response := result.response; response != nil && response.TxID == txid && response.Status != "" {
 			return cloneARCResponse(response)
@@ -159,7 +159,7 @@ func (c *ARCClient) submitForNetworkAcceptance(ctx context.Context, beef *transa
 		}
 		attemptCancel()
 		if result.cooldownReason != "" {
-			c.startCooldown(index, endpoint, result.cooldownReason)
+			c.startCooldown(index, result.cooldownReason)
 		}
 		if verdict, final := c.classifySubmitResult(ctx, txidText, result); final {
 			return verdict

@@ -94,12 +94,13 @@ func TestGatewaySiteConfigReloadReplacesAdmissionWarning(t *testing.T) {
 	if got := sh.SiteConfigDiagnostics(); first.Code != http.StatusNotFound || !reflect.DeepEqual(got, want) {
 		t.Fatalf("domain admission: status %d, diagnostics %+v", first.Code, got)
 	}
+	requireNoMapIDs(t, first)
 	if err := os.WriteFile(sh.policy.sites.path, []byte(originLine), 0600); err != nil {
 		t.Fatal(err)
 	}
 	sh.policy.sites.Reload()
 	after := configRequest(sh, domain.Value, "/claim/missing", "")
-	if after.Code != http.StatusOK || after.Header().Get(siteMapHeader) != first.Header().Get(siteMapHeader) {
+	if after.Code != http.StatusOK || after.Header().Get(siteMapHeader) != f.mapOut {
 		t.Fatalf("origin admission: status %d, map %q", after.Code, after.Header().Get(siteMapHeader))
 	}
 	if got := sh.SiteConfigDiagnostics(); len(got) != 0 {

@@ -86,13 +86,23 @@ func requireMapHeaders(t *testing.T, response *httptest.ResponseRecorder, f *sit
 	if got := response.Header().Get(siteMapHeader); got != f.mapOut {
 		t.Fatalf("%s = %q, want %q", siteMapHeader, got, f.mapOut)
 	}
+	requireSiteMapCORS(t, response)
+}
+
+func requireSiteMapCORS(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	requireMapCORS(t, response, originHeader, outpointHeader, siteMapHeader)
+}
+
+func requireMapCORS(t *testing.T, response *httptest.ResponseRecorder, names ...string) {
+	t.Helper()
 	if got := response.Header().Get("Access-Control-Allow-Origin"); got != "*" {
-		t.Fatalf("Access-Control-Allow-Origin = %q", got)
+		t.Errorf("Access-Control-Allow-Origin = %q", got)
 	}
 	expose := response.Header().Get("Access-Control-Expose-Headers")
-	for _, name := range []string{originHeader, outpointHeader, siteMapHeader} {
+	for _, name := range names {
 		if !headerListHas(expose, name) {
-			t.Fatalf("exposed headers %q omit %s", expose, name)
+			t.Errorf("exposed headers %q omit %s", expose, name)
 		}
 	}
 }
@@ -163,15 +173,17 @@ func TestSiteMapRoutesAndHeaders(t *testing.T) {
 	}
 
 	missing := requestSite(sh, "/missing", nil)
-	if missing.Code != http.StatusNotFound || missing.Body.String() != "custom missing" || missing.Header().Get(outpointHeader) != f.notFound {
+	if missing.Code != http.StatusNotFound || missing.Body.String() != "custom missing" {
 		t.Fatalf("missing = %d %q outpoint %q", missing.Code, missing.Body.String(), missing.Header().Get(outpointHeader))
 	}
-	requireMapHeaders(t, missing, f)
+	requireNoMapIDs(t, missing)
+	requireSiteMapCORS(t, missing)
 	seq := requestSite(sh, "/?seq=0", nil)
 	if seq.Code != http.StatusNotFound {
 		t.Fatalf("root seq = %d %q", seq.Code, seq.Body.String())
 	}
-	requireMapHeaders(t, seq, f)
+	requireNoMapIDs(t, seq)
+	requireSiteMapCORS(t, seq)
 
 	notModified := requestSite(sh, "/", http.Header{"If-None-Match": {`"` + f.index + `"`}})
 	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 {
@@ -202,6 +214,8 @@ func TestSiteMapPlain404AndRedirectSafety(t *testing.T) {
 	if missing.Code != http.StatusNotFound || missing.Body.String() != "404 page not found\n" {
 		t.Fatalf("plain missing = %d %q", missing.Code, missing.Body.String())
 	}
+	requireNoMapIDs(t, missing)
+	requireSiteMapCORS(t, missing)
 	for _, path := range []string{"//evil.example", "/%2F%2Fevil.example"} {
 		response := requestSite(sh, path, nil)
 		if response.Code >= 300 && response.Code < 400 {
@@ -210,7 +224,8 @@ func TestSiteMapPlain404AndRedirectSafety(t *testing.T) {
 		if location := response.Header().Get("Location"); strings.HasPrefix(location, "//") {
 			t.Fatalf("%s emitted off-host Location %q", path, location)
 		}
-		requireMapHeaders(t, response, f)
+		requireNoMapIDs(t, response)
+		requireSiteMapCORS(t, response)
 	}
 }
 
@@ -223,7 +238,8 @@ func TestInvalidSiteMapFailsEveryPath(t *testing.T) {
 		if response.Code != http.StatusBadGateway || response.Body.String() != "invalid site map\n" {
 			t.Fatalf("%s = %d %q", path, response.Code, response.Body.String())
 		}
-		requireMapHeaders(t, response, f)
+		requireNoMapIDs(t, response)
+		requireSiteMapCORS(t, response)
 	}
 }
 
@@ -336,7 +352,7 @@ func TestCancelledSiteMapWaiterDoesNotLogFetchFailure(t *testing.T) {
 	if result := sh.siteMaps.load(context.Background(), origin); !result.Valid {
 		t.Fatalf("detached fetch did not populate the map cache: %+v", result.SiteMapStatus)
 	}
-	if got := strings.Count(logs.String(), "gateway content fetch failed"); got != 0 {
+	if got := strings.Count(logs.String(), "gateway site map fetch failed"); got != 0 {
 		t.Fatalf("cancelled waiter logged %d fetch failures: %s", got, logs.String())
 	}
 
@@ -346,7 +362,16 @@ func TestCancelledSiteMapWaiterDoesNotLogFetchFailure(t *testing.T) {
 	if response := requestSite(failing, "/", nil); response.Code != http.StatusBadGateway {
 		t.Fatalf("real fetch failure = %d %q", response.Code, response.Body.String())
 	}
-	if got := strings.Count(logs.String(), "gateway content fetch failed"); got != 1 {
+	if got := strings.Count(logs.String(), "gateway site map fetch failed"); got != 1 {
 		t.Fatalf("real fetch failure logged %d times, want 1: %s", got, logs.String())
+	}
+}
+
+func requireNoMapIDs(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	for _, name := range []string{originHeader, outpointHeader, siteMapHeader, "X-Ord-Seq", "ETag"} {
+		if value := response.Header().Get(name); value != "" {
+			t.Errorf("status %d carries %s: %q", response.Code, name, value)
+		}
 	}
 }

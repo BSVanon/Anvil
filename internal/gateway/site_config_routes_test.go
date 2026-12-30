@@ -179,10 +179,14 @@ func TestGatewaySiteConfigHeaders(t *testing.T) {
 					t.Fatalf("response = %d %v", got.Code, got.Header())
 				}
 				requireConfigHeaders(t, got.Result().Header, true, true)
-				requireMapHeaders(t, got, f.siteMapFixture)
+				if tc.status >= 400 {
+					requireNoMapIDs(t, got)
+				} else {
+					requireMapHeaders(t, got, f.siteMapFixture)
+				}
 				if tc.entry != "" {
 					etag := `"` + tc.entry + `"`
-					if got.Header().Get("ETag") != etag {
+					if tc.status == 200 && got.Header().Get("ETag") != etag {
 						t.Fatalf("ETag = %q, want %q", got.Header().Get("ETag"), etag)
 					}
 					got = configRequest(sh, configTestHost, tc.path, etag)
@@ -190,6 +194,7 @@ func TestGatewaySiteConfigHeaders(t *testing.T) {
 						t.Fatalf("conditional response = %d %q", got.Code, got.Body)
 					}
 					requireConfigHeaders(t, got.Result().Header, true, true)
+					requireMapHeaders(t, got, f.siteMapFixture)
 				}
 			})
 		}

@@ -96,7 +96,6 @@ func logLeakGatewayCase(t *testing.T, name string) {
 	policy, _, _ := newTestPolicy(t, "domain site.example.org\n", &fakeTXTLookup{records: []string{"ordfs=" + f.origin}})
 	host, path, want, status := "site.example.org", "/", "<h1>home</h1>", http.StatusOK
 	var upstream atomic.Int32
-	var known []testlog.Known
 	outpoint := s.TxID + "_0"
 	switch name {
 	case "non-map":
@@ -125,18 +124,6 @@ func logLeakGatewayCase(t *testing.T, name string) {
 		want, status = "fetch failed\n", http.StatusBadGateway
 	case "directory":
 		host, path, want, status = "api.example.org", "/content/"+outpoint+"/", "content not found\n", http.StatusNotFound
-	}
-	switch name {
-	case "request locator", "map member", "mapped path error", "tracked root":
-		known = append(known, testlog.Known{
-			Finding: testlog.Finding{Surface: "log", Kind: "txid"},
-			Detail:  "gateway content fetch failure", Owner: "G2a",
-		})
-	case "directory":
-		known = append(known, testlog.Known{
-			Finding: testlog.Finding{Surface: "log", Kind: "underscore outpoint"},
-			Detail:  "scoped directory map fetch failure", Owner: "G2a",
-		})
 	}
 	netguard.SetRoundTripperForTest(t, testlog.TransportFunc(func(r *http.Request) (*http.Response, error) {
 		upstream.Add(1)
@@ -194,5 +181,5 @@ func logLeakGatewayCase(t *testing.T, name string) {
 	}
 	testlog.RequireResponseJSON(t, res.StatusCode, res.Header, body)
 	found := append(s.InOutput(capture.Finish()), s.InHeaders(res.Header)...)
-	testlog.Check(t, append(found, s.Find("body", string(body))...), known...)
+	testlog.Check(t, append(found, s.Find("body", string(body))...))
 }

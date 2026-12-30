@@ -46,11 +46,14 @@ func (s *initializingWalletStorage) GetAuth(ctx context.Context) (wdk.AuthID, er
 	return s.WalletStorage.GetAuth(ctx)
 }
 
+type internalizedTransactionKey struct{}
+
 func (s *initializingWalletStorage) InternalizeAction(ctx context.Context, args wdk.InternalizeActionArgs) (*wdk.InternalizeActionResult, error) {
 	if err := s.ready(ctx); err != nil {
 		return nil, err
 	}
-	return s.WalletStorage.InternalizeAction(ctx, args)
+	// Internalize can post a received transaction using this context.
+	return s.WalletStorage.InternalizeAction(context.WithValue(ctx, internalizedTransactionKey{}, true), args)
 }
 
 func (s *initializingWalletStorage) CreateAction(ctx context.Context, args wdk.ValidCreateActionArgs) (*wdk.StorageCreateActionResult, error) {

@@ -101,7 +101,7 @@ func (c *ARCClient) walkStatus(ctx context.Context, txid string) statusWalk {
 			}
 		}
 		if cooldownReason != "" {
-			c.startCooldown(index, endpoint, cooldownReason)
+			c.startCooldown(index, cooldownReason)
 		}
 		failures = append(failures, walkFailure{
 			host: endpointHost(endpoint), reason: result.reason, err: result.err, httpStatus: result.httpStatus,

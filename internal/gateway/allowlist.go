@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/sitesfile"
 )
 
@@ -158,18 +159,18 @@ func (a *Allowlist) Reload() {
 	defer a.reloadMu.Unlock()
 	operator, operatorTime, operatorExists, err := readSitesSnapshot(a.path, !a.seenPath)
 	if err != nil {
-		a.logBad(a.path, operatorTime, err)
+		a.logBad(a.path, "sites", operatorTime, err)
 		return
 	}
 	a.seenPath = a.seenPath || operatorExists
 	operatorOverlay, overlayTime, _, err := readSitesSnapshot(a.operatorPath, true)
 	if err != nil {
-		a.logBad(a.operatorPath, overlayTime, err)
+		a.logBad(a.operatorPath, "operator overlay", overlayTime, err)
 		return
 	}
 	registered, registeredTime, _, err := readSitesSnapshot(a.registrationsPath, true)
 	if err != nil {
-		a.logBad(a.registrationsPath, registeredTime, err)
+		a.logBad(a.registrationsPath, "registrations", registeredTime, err)
 		return
 	}
 	snap := mergeSnapshots(operator, operatorOverlay, registered)
@@ -254,12 +255,13 @@ func mergeSnapshots(snapshots ...*Snapshot) *Snapshot {
 	return merged
 }
 
-func (a *Allowlist) logBad(path string, mtime time.Time, err error) {
+func (a *Allowlist) logBad(path, source string, mtime time.Time, err error) {
 	if previous, ok := a.loggedBadAt[path]; ok && mtime.Equal(previous) {
 		return
 	}
 	a.loggedBadAt[path] = mtime
-	a.logger.Warn("gateway sites file invalid, keeping last good snapshot", "path", path, "error", err)
+	a.logger.Warn("gateway sites file invalid, keeping last good snapshot",
+		"source", source, "error_class", errclass.ErrorClass(err), "reason", errclass.Reason(err))
 }
 
 // logOverlap warns, once per distinct mtime, that the sites file lists
@@ -271,8 +273,10 @@ func (a *Allowlist) logOverlap(mtime time.Time) {
 		return
 	}
 	a.loggedOverlapAt = mtime
-	a.logger.Warn("gateway sites file lists api_host as a domain entry, ignoring it", "path", a.path, "api_host", a.apiHost)
+	a.logger.Warn("gateway sites file lists api_host as a domain entry, ignoring it")
 }
+
+var errInvalidSitesFile = errclass.Fixed("ERR_GATEWAY_SITE_INVALID")
 
 // parseSitesFile parses the whole file at once, all-or-nothing: either
 // every line is valid (a comment, blank, "domain <name>" or
@@ -292,27 +296,27 @@ func parseSitesFile(data []byte) (*Snapshot, error) {
 		}
 		fields := strings.Fields(line)
 		if len(fields) != 2 && len(fields) != 4 && !(len(fields) == 5 && fields[2] == "#" && fields[3] == "registered-by") {
-			return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+			return nil, errInvalidSitesFile
 		}
 		var pin sitesfile.Pin
 		if len(fields) == 4 {
 			var err error
 			pin, err = sitesfile.ParsePin(fields[2], fields[3])
 			if err != nil {
-				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+				return nil, errInvalidSitesFile
 			}
 		}
 		if len(fields) == 5 {
 			owner, err := hex.DecodeString(fields[4])
 			if err != nil || len(owner) != 33 {
-				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+				return nil, errInvalidSitesFile
 			}
 		}
 		switch strings.ToLower(fields[0]) {
 		case "domain":
 			d, ok := validateDomain(fields[1])
 			if !ok {
-				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+				return nil, errInvalidSitesFile
 			}
 			snap.domains[d] = struct{}{}
 			if pin.Kind != "" {
@@ -321,18 +325,18 @@ func parseSitesFile(data []byte) (*Snapshot, error) {
 		case "origin":
 			o, ok := parseOutpoint(fields[1])
 			if !ok {
-				return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+				return nil, errInvalidSitesFile
 			}
 			snap.origins[o] = struct{}{}
 			if pin.Kind != "" {
 				snap.originPins[o] = pin
 			}
 		default:
-			return nil, fmt.Errorf("ERR_GATEWAY_SITE_INVALID")
+			return nil, errInvalidSitesFile
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan sites file: %w", err)
+		return nil, sitesFileScanError(err)
 	}
 	return snap, nil
 }

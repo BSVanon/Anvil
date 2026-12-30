@@ -221,8 +221,9 @@ func TestScopedSidecarRouteBoundsAndAudit(t *testing.T) {
 	f.call(t, caller, "GET", "/admin/channels/do-not-audit-this-id", nil)
 	logs := f.logs.String()
 	require.Equal(t, 6, strings.Count(logs, "sidecar scoped call"))
-	require.Contains(t, logs, `sidecar=writer method=POST route="POST /data" status=400`)
+	require.Contains(t, logs, `method=POST route="POST /data" status=400`)
 	require.Contains(t, logs, `route="GET /admin/channels/{id}"`)
+	require.NotContains(t, logs, "sidecar=writer")
 	require.NotContains(t, logs, "do-not-audit")
 	require.NotContains(t, logs, caller.secret)
 }
