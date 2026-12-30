@@ -20,6 +20,7 @@ import (
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -286,6 +287,9 @@ func TestUsageKeyWithoutPrimaryRecordsSuggestsReindex(t *testing.T) {
 			var txid chainhash.Hash
 			txid[0] = 1
 			if err := store.InsertOutputs(context.Background(), "tm_alpha", &txid, []uint32{0}, nil, nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.InsertAppliedTransaction(context.Background(), &overlay.AppliedTransaction{Topic: "tm_alpha", Txid: &txid}); err != nil {
 				t.Fatal(err)
 			}
 			namespace := DeclaredNamespace("tm_alpha", loaded[0].Fingerprint)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
@@ -107,7 +108,7 @@ func (s *LookupService) clear(ctx context.Context) error {
 			}
 		}
 	}
-	err := iter.Error()
+	err := storage.WrapReadError(iter.Error())
 	iter.Release()
 	if err != nil {
 		return fail(err)

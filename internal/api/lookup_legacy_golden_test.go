@@ -21,6 +21,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
@@ -84,6 +85,7 @@ func legacyLookupFixtures(t *testing.T) (*Server, func(http.HandlerFunc), func(*
 		require.NoError(t, service.OutputAdmittedByTopic(ctx, &engine.OutputAdmittedByTopic{
 			Topic: goldenDeclaredTopic, AtomicBEEF: atomic,
 		}))
+		require.NoError(t, store.InsertAppliedTransaction(ctx, &overlay.AppliedTransaction{Topic: goldenDeclaredTopic, Txid: txid}))
 		suffix := txid.String() + ":0"
 		require.NoError(t, index.Put([]byte("lk_uhrp:item:"+suffix), []byte(fmt.Sprintf(`{"content_hash":"abcd","admitted_at":%d}`, i)), nil))
 		require.NoError(t, index.Put([]byte("lk_users:item:"+suffix), []byte(fmt.Sprintf(`{"presentation_hash":"abcd","admitted_at":%d}`, i)), nil))

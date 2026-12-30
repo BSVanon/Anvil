@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
@@ -20,28 +24,16 @@ const (
 	pendingRecordSize        = 2 + chainhash.HashSize + IntentTokenSize
 )
 
-// IntentTokenSize is the persisted byte width of one submit-attempt owner.
-const IntentTokenSize = 16
+const IntentTokenSize = overlayctx.IntentTokenSize
 
-// IntentToken uniquely owns the durable transitions created by one engine
-// admission attempt.
-type IntentToken [IntentTokenSize]byte
+type IntentToken = overlayctx.IntentToken
 
-type intentTokenContextKey struct{}
-
-// WithIntentToken carries an attempt owner from the engine wrapper to the
-// declared lookup callback without changing the upstream callback contract.
 func WithIntentToken(ctx context.Context, token IntentToken) context.Context {
-	return context.WithValue(ctx, intentTokenContextKey{}, token)
+	return overlayctx.WithIntentToken(ctx, token)
 }
 
-// IntentTokenFromContext returns the attempt owner installed by the engine.
 func IntentTokenFromContext(ctx context.Context) (IntentToken, bool) {
-	if ctx == nil {
-		return IntentToken{}, false
-	}
-	token, ok := ctx.Value(intentTokenContextKey{}).(IntentToken)
-	return token, ok
+	return overlayctx.IntentTokenFromContext(ctx)
 }
 
 // PrepareTransitions persists every transition that the canonical engine may
@@ -65,7 +57,7 @@ func (s *LookupService) PrepareTransitions(txid *chainhash.Hash, attempt IntentT
 			return
 		}
 		seen[string(key)] = struct{}{}
-		value, err := s.db.Get(key, nil)
+		value, err := storage.ReadResult(s.db.Get(key, nil))
 		if err != nil && !isNotFound(err) {
 			putErr = err
 			return
@@ -100,51 +92,148 @@ func pendingRecord(kind byte, txid *chainhash.Hash, attempt IntentToken) []byte 
 	return record
 }
 
-// ReconcileAttempt retires one attempt's surviving intents. applied reports
-// whether the engine changed storage for the transition. markDirty is called
-// before a batch can delete an applied transition's intent.
-func (s *LookupService) ReconcileAttempt(
-	attempt IntentToken,
-	applied func(*transaction.Outpoint, bool) (bool, error),
-	markDirty func(),
-) error {
+type pendingTransition struct {
+	kind    byte
+	txid    chainhash.Hash
+	attempt IntentToken
+}
+
+func filterPending(value []byte, keep func(pendingTransition) bool) (remaining []byte, unknown bool) {
+	for len(value) != 0 {
+		if len(value) < pendingRecordSize || value[0] != pendingRecordMarker {
+			remaining = append(remaining, value[0])
+			value = value[1:]
+			unknown = true
+			continue
+		}
+		record := pendingTransition{kind: value[1]}
+		copy(record.txid[:], value[2:2+chainhash.HashSize])
+		copy(record.attempt[:], value[2+chainhash.HashSize:pendingRecordSize])
+		if keep(record) {
+			remaining = append(remaining, value[:pendingRecordSize]...)
+		}
+		value = value[pendingRecordSize:]
+	}
+	return remaining, unknown
+}
+
+type pendingCompletion struct {
+	fenced, keep bool
+	intent       *IntentToken
+}
+
+// readPendingCompletion checks completion ownership once per transaction.
+// An unreadable owed record may still own the token, so keep all its intents.
+func (s *LookupService) readPendingCompletion(txid chainhash.Hash) (pendingCompletion, error) {
+	if s.storage == nil {
+		return pendingCompletion{}, nil
+	}
+	manager := s.DeclaredManager()
+	if store, ok := s.storage.(interface {
+		ReadOwed(storage.OwedPair) (*storage.OwedRecord, error)
+		HasOwed(string, *chainhash.Hash) (bool, error)
+	}); ok {
+		owed, err := store.ReadOwed(storage.OwedPair{Topic: manager, Txid: txid})
+		if err != nil {
+			present, probeErr := store.HasOwed(manager, &txid)
+			if present {
+				return pendingCompletion{fenced: true, keep: true}, nil
+			}
+			return pendingCompletion{keep: true}, errors.Join(err, probeErr)
+		}
+		if owed != nil {
+			return pendingCompletion{fenced: true, intent: owed.Intent, keep: owed.BootSweep}, nil
+		}
+	}
+	applied, err := s.storage.DoesAppliedTransactionExist(context.Background(), &overlay.AppliedTransaction{
+		Topic: manager, Txid: &txid,
+	})
+	return pendingCompletion{fenced: applied, keep: err != nil}, err
+}
+
+func (s *LookupService) pendingCompletionCheck() func(pendingTransition) (bool, bool, error) {
+	cache := make(map[chainhash.Hash]func() (pendingCompletion, error))
+	return func(record pendingTransition) (fenced, keep bool, err error) {
+		read := cache[record.txid]
+		if read == nil {
+			read = sync.OnceValues(func() (pendingCompletion, error) {
+				return s.readPendingCompletion(record.txid)
+			})
+			cache[record.txid] = read
+		}
+		state, err := read()
+		return state.fenced, state.keep || (state.intent != nil && *state.intent == record.attempt), err
+	}
+}
+
+func updatePending(batch *leveldb.Batch, key, value, remaining []byte) {
+	if len(remaining) == len(value) {
+		return
+	}
+	if len(remaining) == 0 {
+		batch.Delete(key)
+	} else {
+		batch.Put(key, remaining)
+	}
+}
+
+// ReconcileAttempt retires one attempt's intents unless S4 owns their token.
+// For an unfenced transition, applied reports whether the engine changed storage.
+func (s *LookupService) ReconcileAttempt(attempt IntentToken, applied func(*transaction.Outpoint, bool) (bool, error), markDirty func()) error {
+	completion := s.pendingCompletionCheck()
+	return s.reconcilePending(&attempt, func(record pendingTransition, outpoint *transaction.Outpoint) (keep, dirty bool, err error) {
+		fenced, keep, err := completion(record)
+		if err != nil || fenced {
+			return keep, false, err
+		}
+		changed, err := applied(outpoint, record.kind == pendingRemoval)
+		return false, changed || err != nil, err
+	}, markDirty)
+}
+
+// ReconcileCompletedAttempt retires the remaining intents for a pair whose
+// replay has finished its callbacks, before the owed record is cleared.
+func (s *LookupService) ReconcileCompletedAttempt(txid chainhash.Hash, attempt IntentToken) error {
+	return s.reconcilePending(&attempt, func(record pendingTransition, _ *transaction.Outpoint) (bool, bool, error) {
+		return record.txid != txid, false, nil
+	}, nil)
+}
+
+// ReconcileUndecodableAttempt retires only the intents for the damaged pair.
+// The caller holds the owed write lock and has checked damage and the applied fence.
+func (s *LookupService) ReconcileUndecodableAttempt(txid chainhash.Hash) error {
+	return s.ReconcileSweptAttempt(txid)
+}
+
+func (s *LookupService) reconcilePending(attempt *IntentToken, disposition func(pendingTransition, *transaction.Outpoint) (keep, dirty bool, err error), markDirty func()) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	batch := new(leveldb.Batch)
-	dirty, matched := false, false
+	dirty := false
 	var reconcileErr error
 	iter := s.db.NewIterator(util.BytesPrefix(s.pending), nil)
+	defer iter.Release()
 	for iter.Next() {
-		key, value := bytes.Clone(iter.Key()), bytes.Clone(iter.Value())
+		key, value := iter.Key(), iter.Value()
 		outpoint, ok := primaryOutpoint(key[len(s.pending):])
 		if !ok {
 			continue
 		}
-		remaining, kinds := removePendingAttempt(value, attempt)
-		if len(kinds) == 0 {
-			continue
-		}
-		matched = true
-		for _, kind := range kinds {
-			changed, err := applied(outpoint, kind == pendingRemoval)
-			if err != nil {
-				reconcileErr = errors.Join(reconcileErr, err)
-				changed = true
+		remaining, _ := filterPending(value, func(record pendingTransition) bool {
+			if attempt != nil && record.attempt != *attempt {
+				return true
 			}
+			keep, changed, err := disposition(record, outpoint)
 			dirty = dirty || changed
-		}
-		if len(remaining) == 0 {
-			batch.Delete(key)
-		} else {
-			batch.Put(key, remaining)
-		}
+			reconcileErr = errors.Join(reconcileErr, err)
+			return keep
+		})
+		updatePending(batch, key, value, remaining)
 	}
-	iterErr := iter.Error()
-	iter.Release()
-	if iterErr != nil {
-		return errors.Join(reconcileErr, iterErr)
+	if err := storage.WrapReadError(iter.Error()); err != nil {
+		return errors.Join(reconcileErr, err)
 	}
-	if !matched {
+	if batch.Len() == 0 {
 		return reconcileErr
 	}
 	if dirty {
@@ -152,24 +241,6 @@ func (s *LookupService) ReconcileAttempt(
 		batch.Put(s.dirtyKey, []byte{1})
 	}
 	return errors.Join(reconcileErr, s.db.Write(batch, nil))
-}
-
-func removePendingAttempt(value []byte, attempt IntentToken) (remaining []byte, kinds []byte) {
-	for i := 0; i < len(value); {
-		if i+pendingRecordSize <= len(value) && value[i] == pendingRecordMarker {
-			record := value[i : i+pendingRecordSize]
-			if bytes.Equal(record[2+chainhash.HashSize:], attempt[:]) {
-				kinds = append(kinds, record[1])
-			} else {
-				remaining = append(remaining, record...)
-			}
-			i += pendingRecordSize
-			continue
-		}
-		remaining = append(remaining, value[i])
-		i++
-	}
-	return remaining, kinds
 }
 
 func removePendingTransition(value []byte, kind byte, txid *chainhash.Hash, attempt IntentToken) (remaining []byte, matched bool) {
@@ -196,7 +267,7 @@ func (s *LookupService) retirePendingTransitionBatch(batch *leveldb.Batch, outpo
 		return nil
 	}
 	key := s.pendingKey(outpoint)
-	value, err := s.db.Get(key, nil)
+	value, err := storage.ReadResult(s.db.Get(key, nil))
 	if isNotFound(err) {
 		return nil
 	}
@@ -244,17 +315,6 @@ func (s *LookupService) pendingKeyFromPrimary(primary []byte) []byte {
 	return append(bytes.Clone(s.pending), primary[len(s.primary):]...)
 }
 
-func (s *LookupService) recoverPendingIntent() error {
-	iter := s.db.NewIterator(util.BytesPrefix(s.pending), nil)
-	pending := iter.First()
-	err := iter.Error()
-	iter.Release()
-	if err != nil || !pending {
-		return err
-	}
-	return s.MarkDirty()
-}
-
 // PendingIntentCount returns the number of in-flight namespace transitions.
 func (s *LookupService) PendingIntentCount() (int, error) {
 	iter := s.db.NewIterator(util.BytesPrefix(s.pending), nil)
@@ -275,7 +335,7 @@ func (s *LookupService) PendingIntentCount() (int, error) {
 		}
 		count += records
 	}
-	return count, iter.Error()
+	return storage.ReadResult(count, iter.Error())
 }
 
 func (s *LookupService) finishReindex(ctx context.Context, covered bool) error {
@@ -286,7 +346,7 @@ func (s *LookupService) finishReindex(ctx context.Context, covered bool) error {
 	for iter.Next() {
 		batch.Delete(append([]byte(nil), iter.Key()...))
 	}
-	err := iter.Error()
+	err := storage.WrapReadError(iter.Error())
 	iter.Release()
 	if err != nil {
 		return err

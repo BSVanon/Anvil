@@ -35,6 +35,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -50,6 +52,9 @@ const (
 	shipRecordPrefix = "lk_ship:rec:"
 	slapRecordPrefix = "lk_slap:rec:"
 )
+
+// Serialize the existence check and write for discovery records.
+var discoveryRecordsMu sync.Mutex
 
 // SHIPStorage implements ship.StorageInterface from
 // github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship over
@@ -81,7 +86,20 @@ func shipKey(txid string, outputIndex int) []byte {
 
 // StoreSHIPRecord persists a SHIP record. Called by the canonical
 // ship.TopicManager when admitting a new tm_ship output.
-func (s *SHIPStorage) StoreSHIPRecord(_ context.Context, txid string, outputIndex int, identityKey, domain, topic string) error {
+func (s *SHIPStorage) StoreSHIPRecord(ctx context.Context, txid string, outputIndex int, identityKey, domain, topic string) error {
+	discoveryRecordsMu.Lock()
+	defer discoveryRecordsMu.Unlock()
+	if allowed, err := overlayctx.CheckReplayAdmission(ctx); err != nil || !allowed {
+		return err
+	}
+	key := shipKey(txid, outputIndex)
+	exists, err := storage.ReadResult(s.db.Has(key, nil))
+	if err != nil {
+		return fmt.Errorf("federation: check SHIP record: %w", err)
+	}
+	if exists {
+		return nil
+	}
 	rec := types.SHIPRecord{
 		Txid:        txid,
 		OutputIndex: outputIndex,
@@ -94,7 +112,7 @@ func (s *SHIPStorage) StoreSHIPRecord(_ context.Context, txid string, outputInde
 	if err != nil {
 		return fmt.Errorf("federation: marshal SHIP record: %w", err)
 	}
-	if err := s.db.Put(shipKey(txid, outputIndex), body, nil); err != nil {
+	if err := s.db.Put(key, body, nil); err != nil {
 		return fmt.Errorf("federation: store SHIP record: %w", err)
 	}
 	return nil
@@ -104,10 +122,13 @@ func (s *SHIPStorage) StoreSHIPRecord(_ context.Context, txid string, outputInde
 // ship.TopicManager when a tm_ship output gets spent (advertisement
 // revocation).
 func (s *SHIPStorage) DeleteSHIPRecord(_ context.Context, txid string, outputIndex int) error {
-	if err := s.db.Delete(shipKey(txid, outputIndex), nil); err != nil {
-		if errors.Is(err, leveldb.ErrNotFound) {
-			return nil
-		}
+	discoveryRecordsMu.Lock()
+	defer discoveryRecordsMu.Unlock()
+	key := shipKey(txid, outputIndex)
+	if exists, err := storage.ReadResult(s.db.Has(key, nil)); err != nil || !exists {
+		return err
+	}
+	if err := s.db.Delete(key, nil); err != nil {
 		return fmt.Errorf("federation: delete SHIP record: %w", err)
 	}
 	return nil
@@ -195,7 +216,7 @@ func (s *SHIPStorage) scanSHIP(pred func(*types.SHIPRecord) bool) ([]*types.SHIP
 		return true
 	})
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(errDiscoveryQueryStorage, err)
 	}
 	return matched, nil
 }

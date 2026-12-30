@@ -174,6 +174,8 @@ var manifest = []Definition{
 	declaredAdvertRetentionCheck(),
 	declaredReindexCheck(),
 	lookupIndexIncompleteCheck(),
+	indexCompletionPendingCheck(),
+	indexCompletionAbandonedCheck(),
 	check("overlay", "overlay.lookup_notify", "overlay runtime state is available", "warn for recent errors; fail when sustained", intField("count")),
 	check("overlay", "overlay.member_peer", "named peers are configured", "warn for a refused or unhealthy member peer"),
 	check("overlay", "overlay.member_sync", "named peers are configured", "warn when named-peer synchronization is unhealthy"),

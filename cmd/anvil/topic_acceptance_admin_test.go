@@ -17,16 +17,20 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/headers"
 	anviloverlay "github.com/BSVanon/Anvil/internal/overlay"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -39,8 +43,7 @@ func TestTopicAcceptancePrunePreservesOtherTopicBytes(t *testing.T) {
 	}
 	store := anvilstorage.New(directory.DB())
 	locking := script.Script{0x51}
-	tx := transaction.NewTransaction()
-	tx.AddOutput(&transaction.TransactionOutput{LockingScript: &locking})
+	tx := overlaytest.SpendingTx(t, &transaction.TransactionOutput{LockingScript: &locking})
 	beef, err := transaction.NewBeefFromTransaction(tx)
 	if err != nil {
 		t.Fatal(err)
@@ -79,12 +82,33 @@ func TestTopicAcceptancePrunePreservesOtherTopicBytes(t *testing.T) {
 	}
 	iter.Release()
 	target := "tm_neutral"
-	if _, err := anvilstorage.New(directory.DB()).FindOutput(context.Background(), &transaction.Outpoint{Txid: *tx.TxID(), Index: 0}, &target, nil, false); err != engine.ErrNotFound {
+	store = anvilstorage.New(directory.DB())
+	if _, err := store.FindOutput(context.Background(), &transaction.Outpoint{Txid: *tx.TxID(), Index: 0}, &target, nil, false); err != engine.ErrNotFound {
 		t.Fatalf("pruned storage lookup = %v, want not found", err)
 	}
 	if got := preservedTopicBytes(t, directory.DB()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("unrelated bytes changed\n got=%x\nwant=%x", got, want)
 	}
+	require.Zero(t, store.OwedCount(target), "pruned debt survived reopen")
+	require.Equal(t, 1, store.OwedCount(), "unrelated topic debt changed")
+	topicsDir := filepath.Join(dataDir, "topics")
+	require.NoError(t, os.MkdirAll(topicsDir, 0700))
+	require.NoError(t, os.WriteFile(filepath.Join(topicsDir, target+".json"), []byte(acceptanceDeclaration("51")), 0600))
+	head, err := headers.NewTestStore(filepath.Join(dataDir, "headers"))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, head.Close()) })
+	overlaytest.SeedFundingBlock(t, head)
+	eng, err := v3engine.New(&v3engine.Config{Storage: store, LookupDB: directory.DB(), HeadersStore: head,
+		DeclaredDir: topicsDir, BuiltinTopics: []string{}})
+	require.NoError(t, err)
+	atomic, err := beef.AtomicBytes(tx.TxID())
+	require.NoError(t, err)
+	steak, err := v3engine.Submit(t.Context(), eng, overlay.TaggedBEEF{Beef: atomic, Topics: []string{target}}, engine.SubmitModeHistorical, nil)
+	require.NoError(t, err)
+	require.Equal(t, []uint32{0}, steak[target].OutputsToAdmit)
+	require.Zero(t, store.OwedCount(target), "resubmission failed to clear its debt")
+	require.NoError(t, store.InsertAppliedTransaction(t.Context(), &overlay.AppliedTransaction{Topic: "tm_other", Txid: tx.TxID()}))
+	require.Zero(t, store.OwedCount())
 }
 
 func TestTopicPruneRefusesDanglingDeclarationSymlink(t *testing.T) {

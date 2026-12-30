@@ -8,12 +8,15 @@ import (
 )
 
 func (s *Server) handleAdminDoctor(w http.ResponseWriter, r *http.Request) {
-	report, checks := s.collectAdminDoctor(r.Context(), hasScopedCall(r))
+	report, checks, completion := s.prepareAdminDoctor(r.Context(), hasScopedCall(r))
+	configWarnings := s.admin.recordedConfigWarnings()
+	runtimeWarnings := s.admin.recordedRuntimeWarnings()
+	report.ApplyIndexCompletion(completion())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"healthy":          report.Healthy,
 		"checks":           checks,
-		"config_warnings":  s.admin.recordedConfigWarnings(),
-		"runtime_warnings": s.admin.recordedRuntimeWarnings(),
+		"config_warnings":  configWarnings,
+		"runtime_warnings": runtimeWarnings,
 		"generated_at":     report.GeneratedAt,
 		"results":          report.Results,
 	})

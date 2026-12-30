@@ -117,6 +117,15 @@ func submitTReadQuery(n *faultNode, query faultQuery) []faultResponse {
 	return responses
 }
 
+func submitTReadOrdinary(n *faultNode, service string) []faultResponse {
+	query := faultQuery{service: service, body: json.RawMessage(`{}`)}
+	var responses []faultResponse
+	for _, route := range submitTRoutes {
+		responses = append(responses, n.lookup(route, query))
+	}
+	return responses
+}
+
 type submitTReports struct {
 	status, doctor []byte
 }

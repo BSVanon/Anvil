@@ -40,6 +40,7 @@ type countingLookup struct {
 	inner        engine.LookupService
 	reg          *health.Registry
 	index        *builtinIndexState
+	completion   *owedCompletion
 	builtinTopic string
 	// spent, when set, is told of each spent output (spent_event.go).
 	spent spentEvent
@@ -49,27 +50,6 @@ var _ engine.LookupService = countingLookup{}
 
 type dirtyLookup interface{ MarkDirty() error }
 type declaredLookup interface{ DeclaredManager() string }
-
-func (c countingLookup) stateChange(topic string, change func() error) (err error) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			_ = c.markDirty(topic)
-			panic(recovered)
-		}
-	}()
-	err = change()
-	if err == nil {
-		return nil
-	}
-	if markerErr := c.markDirty(topic); markerErr != nil {
-		err = errors.Join(err, markerErr)
-	}
-	if topic == "" {
-		topic = c.failureTopic()
-	}
-	c.reg.RecordLookupError(topic, err)
-	return health.MarkLoggedLookupError(err)
-}
 
 func (c countingLookup) markDirty(topic string) error {
 	marker, ok := c.inner.(dirtyLookup)
@@ -103,7 +83,9 @@ func (c countingLookup) OutputAdmittedByTopic(ctx context.Context, payload *engi
 	if payload != nil {
 		topic = payload.Topic
 	}
-	return c.stateChange(topic, func() error { return c.inner.OutputAdmittedByTopic(ctx, payload) })
+	return c.stateChange(ctx, topic, func() bool { return c.retriesAdmission(ctx, payload) }, func() error {
+		return c.inner.OutputAdmittedByTopic(ctx, payload)
+	})
 }
 
 func (c countingLookup) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
@@ -112,17 +94,21 @@ func (c countingLookup) OutputSpent(ctx context.Context, payload *engine.OutputS
 		topic = payload.Topic
 	}
 	c.noteSpent(ctx, payload)
-	return c.stateChange(topic, func() error { return c.inner.OutputSpent(ctx, payload) })
+	retried := func() bool {
+		return payload != nil && c.retriesRemoval(ctx, topic, payload.Outpoint)
+	}
+	return c.stateChange(ctx, topic, retried, func() error { return c.inner.OutputSpent(ctx, payload) })
 }
 
 func (c countingLookup) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
-	return c.stateChange(topic, func() error {
+	retried := func() bool { return c.retriesRemoval(ctx, topic, outpoint) }
+	return c.stateChange(ctx, topic, retried, func() error {
 		return c.inner.OutputNoLongerRetainedInHistory(ctx, outpoint, topic)
 	})
 }
 
 func (c countingLookup) OutputEvicted(ctx context.Context, outpoint *transaction.Outpoint) error {
-	return c.stateChange("", func() error { return c.inner.OutputEvicted(ctx, outpoint) })
+	return c.stateChange(ctx, "", nil, func() error { return c.inner.OutputEvicted(ctx, outpoint) })
 }
 
 func (c countingLookup) OutputBlockHeightUpdated(ctx context.Context, txid *chainhash.Hash, height uint32, index uint64) error {
@@ -248,6 +234,10 @@ type Config struct {
 	// spentOverride stands in for the side-car journal as the spent-output
 	// reporter, so a test sees the events the engine would send.
 	spentOverride spentEvent
+
+	// BeforeCompletionBoot is a test seam after registration and before
+	// the boot sweep. The daemon leaves it nil.
+	BeforeCompletionBoot func(*engine.Engine)
 }
 
 // New constructs an engine.Engine wired with Anvil's four canonical
@@ -278,6 +268,8 @@ func New(cfg *Config) (*engine.Engine, error) {
 	if cfg.LookupDB == nil {
 		return nil, errors.New("v3engine: nil lookup db")
 	}
+
+	cfg.Storage.BeginCompletionBoot()
 
 	// Resolve the admission-diagnostics logger once. Nil is valid (tests,
 	// minimal callers) — fall back to slog.Default() so production always
@@ -338,6 +330,8 @@ func New(cfg *Config) (*engine.Engine, error) {
 		}
 	}
 	coord := newIntentCoordinator(cfg.Storage, declaredServices)
+	completion := newOwedCompletion(cfg.Storage, coord, lg)
+	completion.lookupDB, completion.declarationsDir = cfg.LookupDB, cfg.DeclaredDir
 	for name, manager := range managers {
 		if service := declaredServices[name]; service != nil {
 			if setter, ok := manager.(interface {
@@ -357,7 +351,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 	// can be cancelled part-way through a commit (detached.go).
 	indexState := newBuiltinIndexState(cfg.Storage, cfg.LookupIndexMarkerDir, health.Default)
 	for name, svc := range lookupServices {
-		counted := countingLookup{inner: svc, reg: health.Default, index: indexState, spent: spentEventFor(name, cfg)}
+		counted := countingLookup{inner: svc, reg: health.Default, index: indexState, completion: completion, spent: spentEventFor(name, cfg)}
 		// Built-in service and manager names share the same suffix.
 		if suffix, ok := strings.CutPrefix(name, "ls_"); ok {
 			if topic := "tm_" + suffix; indexState.topics[topic] != nil {
@@ -382,7 +376,7 @@ func New(cfg *Config) (*engine.Engine, error) {
 	eng := engine.NewEngine(&engine.Config{
 		Managers:          managers,
 		LookupServices:    lookupServices,
-		Storage:           detachedStorage{inner: store, coord: coord, beefCaps: cfg.declaredBEEFCaps, sidecars: cfg.Sidecars},
+		Storage:           detachedStorage{inner: store, coord: coord, completion: completion, beefCaps: cfg.declaredBEEFCaps, sidecars: cfg.Sidecars},
 		ChainTracker:      cfg.HeadersStore,
 		HostingURL:        cfg.HostingURL,
 		Advertiser:        cfg.Advertiser,
@@ -392,5 +386,9 @@ func New(cfg *Config) (*engine.Engine, error) {
 		LookupResolver:    cfg.LookupResolver,
 		Broadcaster:       broadcaster,
 	})
+	if cfg.BeforeCompletionBoot != nil {
+		cfg.BeforeCompletionBoot(eng)
+	}
+	completion.resumeOwedOnBoot(eng)
 	return eng, nil
 }

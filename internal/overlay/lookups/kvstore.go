@@ -31,12 +31,13 @@ package lookups
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -109,7 +110,10 @@ func (s *KVStoreLookupService) OutputAdmittedByTopic(ctx context.Context, payloa
 		return fmt.Errorf("kvstore lookup: %w", err)
 	}
 	if int(payload.OutputIndex) >= len(tx.Outputs) {
-		return fmt.Errorf("kvstore lookup: output index %d out of range for tx %s", payload.OutputIndex, focusTxid.String())
+		return lookupguard.ErrAdmissionVout
+	}
+	if present, err := hasBootAdmission(ctx, s.db, itemKey(kvItemPrefix, focusTxid, payload.OutputIndex)); present || err != nil {
+		return err
 	}
 	out := tx.Outputs[payload.OutputIndex]
 	if out.LockingScript == nil {
@@ -121,6 +125,16 @@ func (s *KVStoreLookupService) OutputAdmittedByTopic(ctx context.Context, payloa
 		// here is non-fatal.
 		return nil
 	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	primary := itemKey(kvItemPrefix, focusTxid, payload.OutputIndex)
+	exists, err := storage.ReadResult(s.db.Has(primary, nil))
+	if err != nil {
+		return fmt.Errorf("kvstore lookup: check primary: %w", err)
+	}
+	if exists {
+		return nil
+	}
 	rec := kvstoreRecord{
 		Key:        entry.Key,
 		ProtocolID: entry.ProtocolID,
@@ -130,10 +144,10 @@ func (s *KVStoreLookupService) OutputAdmittedByTopic(ctx context.Context, payloa
 	}
 	body, err := json.Marshal(&rec)
 	if err != nil {
-		return fmt.Errorf("kvstore lookup: marshal record: %w", err)
+		return lookupguard.ErrLookupEncoding
 	}
 	batch := new(leveldb.Batch)
-	batch.Put(itemKey(kvItemPrefix, focusTxid, payload.OutputIndex), body)
+	batch.Put(primary, body)
 	if rec.Key != "" {
 		batch.Put(kvIndexKey(kvKeyPrefix, rec.Key, focusTxid, payload.OutputIndex), nil)
 	}
@@ -201,10 +215,10 @@ func (s *KVStoreLookupService) Lookup(ctx context.Context, question *lookup.Look
 		return nil, err
 	}
 	if question == nil {
-		return nil, errors.New("kvstore lookup: nil question")
+		return nil, lookupguard.ErrLookupQuestion
 	}
 	if question.Service != topics.KVStoreLookupServiceName {
-		return nil, fmt.Errorf("kvstore lookup: service %q not supported", question.Service)
+		return nil, lookupguard.ErrLookupService
 	}
 	var q topics.KVStoreLookupQuery
 	if err := jsonUnmarshalQuery(question.Query, &q); err != nil {
@@ -219,7 +233,7 @@ func (s *KVStoreLookupService) Lookup(ctx context.Context, question *lookup.Look
 	// Mirror the canonical validateQuerySelectors: at least one of key,
 	// controller, protocolID (a 2-element array), or tags.
 	if key == "" && controller == "" && !hasProto && len(tags) == 0 {
-		return nil, errors.New("kvstore lookup: must specify at least one selector: key, controller, protocolID, or tags")
+		return nil, lookupguard.ErrLookupQuery
 	}
 
 	tagMode := strings.ToLower(q.TagQueryMode)

@@ -2,6 +2,7 @@ package overlay
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -79,12 +80,21 @@ func NewDirectory(path string, open ...DirectoryOpener) (*Directory, error) {
 	return NewDirectoryWithTTL(path, DefaultSHIPTTL)
 }
 
+// MessageBoxRecipientIndexMarker is invalidated on salvage so the lookup
+// can rebuild secondary keys from the surviving primary records.
+const MessageBoxRecipientIndexMarker = "lk_messagebox:recipient-index:v1"
+
 // NewDirectoryWithTTL is NewDirectory with the age at which a gossip or chain
 // SHIP entry expires; a test shortens it to age entries.
 func NewDirectoryWithTTL(path string, ttl time.Duration) (*Directory, error) {
-	db, err := store.OpenWithRecover(path, nil)
+	db, _, err := store.OpenWithRecoveryStatus(path, nil, func() error {
+		return markDirectorySalvage(path)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("open overlay directory: %w", err)
+	}
+	if err := finishDirectorySalvage(path, db); err != nil {
+		return nil, fmt.Errorf("invalidate recovered overlay index: %w", errors.Join(err, db.Close()))
 	}
 	return &Directory{db: db, ttl: ttl}, nil
 }

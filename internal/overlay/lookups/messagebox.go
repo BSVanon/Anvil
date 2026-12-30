@@ -36,20 +36,21 @@ package lookups
 //     case. This port lowercases both the stored and queried identityKey
 //     explicitly, matching Anvil's existing controller/identity-field
 //     convention elsewhere (e.g. kvstore.go's Controller).
-//   - Lookup answers are capped at 10,000 BEEFs or 2 MiB of admitted BEEF
-//     bytes. Results truncate newest-first; records written before byte
-//     accounting are omitted because their hydration cost is unknown.
+//   - Lookup answers are capped at 10,000 BEEFs or 2 MiB of current atomic BEEF
+//     bytes. The byte accounting uses the same stored BEEF as hydration.
 //
 // See messagebox.go for the admission-side divergences.
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -62,8 +63,7 @@ import (
 const (
 	mbItemPrefix = "lk_messagebox:item:" // lk_messagebox:item:<txid>:<vout> -> JSON messageboxRecord
 	// mbStoredBEEFPrefix is the canonical overlay store's per-transaction
-	// BEEF key. Records written before BEEFBytes was added obtain their
-	// accounting from this already-stored value during a bounded lookup scan.
+	// BEEF key. Capped lookups measure this value during a bounded scan.
 	mbStoredBEEFPrefix = "beef3:"
 	// mbIDPrefix indexes
 	// lk_messagebox:id:<hex(identityKeyLower)>:<invertedTime>:<txid>:<vout> -> nil.
@@ -110,26 +110,30 @@ type messageboxRecord struct {
 // MessageBoxLookupService implements engine.LookupService for
 // tm_messagebox.
 type MessageBoxLookupService struct {
-	db   *leveldb.DB
-	docs string
-	meta *overlay.MetaData
+	db                  *leveldb.DB
+	docs                string
+	meta                *overlay.MetaData
+	recipientIndexReady atomic.Bool
 }
 
 // NewMessageBoxLookupService constructs a MessageBox lookup against the
 // supplied LevelDB handle.
 func NewMessageBoxLookupService(db *leveldb.DB) *MessageBoxLookupService {
-	return &MessageBoxLookupService{
+	s := &MessageBoxLookupService{
 		db: db,
 		docs: "MessageBox Lookup Service (BRC-33): resolve which host(s) a recipient identity has " +
 			"advertised for message routing. Query by identityKey (required), optionally narrowed to " +
 			"an exact host. Returns output references, newest first, truncated at 10000 BEEFs or 2 MiB " +
-			"of admitted BEEF bytes. Legacy records obtain their byte accounting from stored BEEF; the client decodes the PushDrop fields itself.",
+			"of current atomic BEEF bytes. The client decodes the PushDrop fields itself.",
 		meta: &overlay.MetaData{
 			Name:        topics.MessageBoxLookupServiceName,
 			Description: "BRC-33 MessageBox host-advertisement resolution",
 			Version:     "1.0.0",
 		},
 	}
+	// Lookups retry the rebuild if the database is temporarily unavailable.
+	_ = s.ensureRecipientIndex()
+	return s
 }
 
 // Compile-time assertion that the type satisfies engine.LookupService.
@@ -150,7 +154,10 @@ func (s *MessageBoxLookupService) OutputAdmittedByTopic(ctx context.Context, pay
 		return fmt.Errorf("messagebox lookup: %w", err)
 	}
 	if int(payload.OutputIndex) >= len(tx.Outputs) {
-		return fmt.Errorf("messagebox lookup: output index %d out of range for tx %s", payload.OutputIndex, focusTxid.String())
+		return lookupguard.ErrAdmissionVout
+	}
+	if present, err := hasBootAdmission(ctx, s.db, itemKey(mbItemPrefix, focusTxid, payload.OutputIndex)); present || err != nil {
+		return err
 	}
 	out := tx.Outputs[payload.OutputIndex]
 	if out.LockingScript == nil {
@@ -162,18 +169,29 @@ func (s *MessageBoxLookupService) OutputAdmittedByTopic(ctx context.Context, pay
 		// here is non-fatal.
 		return nil
 	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	primary := itemKey(mbItemPrefix, focusTxid, payload.OutputIndex)
+	exists, err := storage.ReadResult(s.db.Has(primary, nil))
+	if err != nil {
+		return fmt.Errorf("messagebox lookup: check primary: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	beefBytes, _ := s.recordBEEFBytes(focusTxid)
 	rec := messageboxRecord{
 		IdentityKey: strings.ToLower(entry.IdentityKey),
 		Host:        entry.Host,
 		AdmittedAt:  nowUnixNano(),
-		BEEFBytes:   int64(len(payload.AtomicBEEF)),
+		BEEFBytes:   beefBytes,
 	}
 	body, err := json.Marshal(&rec)
 	if err != nil {
-		return fmt.Errorf("messagebox lookup: marshal record: %w", err)
+		return lookupguard.ErrLookupEncoding
 	}
 	batch := new(leveldb.Batch)
-	batch.Put(itemKey(mbItemPrefix, focusTxid, payload.OutputIndex), body)
+	batch.Put(primary, body)
 	batch.Put(mbIndexKey(rec.IdentityKey, rec.AdmittedAt, focusTxid, payload.OutputIndex), nil)
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("messagebox lookup: write index: %w", err)
@@ -231,17 +249,17 @@ func (s *MessageBoxLookupService) Lookup(ctx context.Context, question *lookup.L
 		return nil, err
 	}
 	if question == nil {
-		return nil, errors.New("messagebox lookup: nil question")
+		return nil, lookupguard.ErrLookupQuestion
 	}
 	if question.Service != topics.MessageBoxLookupServiceName {
-		return nil, fmt.Errorf("messagebox lookup: service %q not supported", question.Service)
+		return nil, lookupguard.ErrLookupService
 	}
 	var q topics.MessageBoxLookupQuery
 	if err := jsonUnmarshalQuery(question.Query, &q); err != nil {
 		return nil, fmt.Errorf("messagebox lookup: %w", err)
 	}
 	if strings.TrimSpace(q.IdentityKey) == "" {
-		return nil, errors.New("messagebox lookup: identityKey query missing")
+		return nil, lookupguard.ErrLookupQuery
 	}
 
 	recs, err := s.currentRecords(strings.ToLower(q.IdentityKey), q.Host, maxMessageBoxLookupBEEFs, maxMessageBoxLookupBEEFBytes)
@@ -253,6 +271,7 @@ func (s *MessageBoxLookupService) Lookup(ctx context.Context, question *lookup.L
 	for _, r := range recs {
 		ops = append(ops, r.op)
 	}
+	lookupguard.LimitHydratedBEEF(ctx, maxMessageBoxLookupBEEFBytes)
 	return formulaList(ops), nil
 }
 

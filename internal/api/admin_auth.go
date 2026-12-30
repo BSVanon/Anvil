@@ -48,10 +48,16 @@ type AdminConfig struct {
 	TopicReserved         []string
 	TopicBoot             operations.State
 	TopicHealth           *health.Registry
+	TopicCompletion       interface {
+		BeginCompletionSnapshot(...string) func() (count int, readable, current bool)
+		OwedCount(...string) int
+	}
 	TopicQuotaWarnPercent int
 	StoredBEEFUnreadable  func() int // distinct stored BEEF records a read found undecodable; nil while overlay storage is off
 	UHRPLegacySubmits     func() int // current submits that admitted a legacy UHRP advert since start; nil while the overlay is off
 	TopicsEnabled         bool
+
+	RepairOverlayCompletion func(context.Context) error
 
 	AdvertRetentionBootError bool
 

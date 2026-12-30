@@ -18,6 +18,16 @@ func TestDoctorCountsEveryDeclaredReindexSuggestion(t *testing.T) {
 	}
 }
 
+func TestDoctorReadsDeclaredReindexCount(t *testing.T) {
+	var issues int
+	output := captureStdout(t, func() {
+		issues = doctorDeclaredReindexSuggestions(map[string]interface{}{"declared_reindex_suggested": float64(2)})
+	})
+	if issues != 2 || !strings.Contains(output, "2 declared topic(s) need reindexing") {
+		t.Fatalf("issues=%d output=%q", issues, output)
+	}
+}
+
 func TestDoctorWarnsWhenNetworkAcceptedTopicHasNoBroadcaster(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Node.DataDir = t.TempDir()

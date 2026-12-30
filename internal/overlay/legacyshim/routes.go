@@ -213,31 +213,9 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The engine's Submit performs local admission + per-topic durable commit and
-	// THEN runs best-effort cross-node SHIP/SLAP propagation synchronously. That
-	// propagation cannot be bounded by our context: the go-sdk topic facilitator
-	// ignores the caller context (overlay/topic/facilitator.go:35), and each of
-	// its POSTs to another host is bounded only by netguard.SubmitTimeout, 15 s
-	// for the whole exchange. So a slow or dead federation peer used to hang
-	// /overlay/submit until its timeout elapsed and the upstream surfaced a
-	// 500 — even though the order was already committed locally and
-	// discoverable on this node.
-	//
-	// We run Submit on a goroutine whose context is (a) detached from the client
-	// connection — a disconnect can't abort a half-finished commit — and (b)
-	// capped at submitBackgroundCap, which ends verification, admission and the
-	// start of propagation; propagation already under way can keep the
-	// goroutine up to 15 s past the cap. The engine commits
-	// topics ONE AT A TIME (commitAdmittedOutputs loops Topics); the storage layer
-	// fires a per-topic notifier (overlayctx) as each topic becomes durable —
-	// freshly via InsertAppliedTransaction, or already-durable (a re-submit) via
-	// DoesAppliedTransactionExist. We ack success only once EVERY submitted topic
-	// has committed, so a 200 always means the WHOLE submit is durable — never a
-	// partial commit where a later topic failed after an earlier one succeeded.
-	// Best-effort cross-node propagation then finishes in the background. If any
-	// topic's commit fails (or the tx is rejected before commit), that topic never
-	// signals, coverage never completes, and the engine's error arrives via `done`
-	// and is surfaced.
+	// The storage notifier lets a fully committed submit acknowledge while the
+	// engine finishes best-effort propagation. The background context keeps
+	// the commit alive if the client disconnects.
 	bgCtx, cancel := context.WithDeadline(context.WithoutCancel(r.Context()), deadline)
 	bgCtx, uhrpNotice := v3engine.WithUHRPNotice(bgCtx)
 
@@ -277,6 +255,13 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	respond := func(out submitOutcome) {
+		if errors.Is(out.err, v3engine.ErrCompletionBusy) {
+			writeCompletionPending(w)
+			return
+		}
+		if s.refuseIncomplete(w, r.Context(), g, topicList, out.err == nil) {
+			return
+		}
 		if out.err != nil {
 			if errors.Is(out.err, routeguard.ErrBusy) || errors.Is(out.err, sidecar.ErrInvalidAdmissionBEEF) {
 				writeLegacyGuardError(w, r, out.err)
@@ -332,6 +317,9 @@ func (s *Shim) Submit(w http.ResponseWriter, r *http.Request) {
 			case out := <-done:
 				respond(out)
 			case steak := <-steakReady:
+				if s.refuseIncomplete(w, r.Context(), g, topicList, false) {
+					return
+				}
 				v3engine.CountAdmittedSubmit(steak)
 				v3engine.WriteUHRPNotice(w, uhrpNotice)
 				writeJSON(w, http.StatusOK, canonicalToLegacySteak(steak))

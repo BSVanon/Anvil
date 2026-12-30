@@ -19,6 +19,7 @@ import (
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -224,6 +225,9 @@ func seedRecordedOutput(t testing.TB, store *anvilstorage.Storage, pair string, 
 		if err := store.MarkUTXOsAsSpent(context.Background(), []*transaction.Outpoint{outpoint}, declaration.Manager, &spend); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := store.InsertAppliedTransaction(context.Background(), &overlay.AppliedTransaction{Topic: declaration.Manager, Txid: tx.TxID()}); err != nil {
+		t.Fatal(err)
 	}
 	return outpoint
 }

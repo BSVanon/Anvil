@@ -6,7 +6,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
@@ -130,7 +129,7 @@ func TestEngineRegisteredEvictionFailureMarksDeclaredNamespaceDirty(t *testing.T
 	assertDirtyAndSuggested(t, service)
 }
 
-func TestEngineMultiOutputSecondIndexFailureRetiresIntentsAndMarksDirty(t *testing.T) {
+func TestEngineMultiOutputSecondIndexFailureSettlesByReplay(t *testing.T) {
 	health.Default.Reset()
 	defer health.Default.Reset()
 	fixture := newStallingEngine(t)
@@ -147,7 +146,15 @@ func TestEngineMultiOutputSecondIndexFailureRetiresIntentsAndMarksDirty(t *testi
 		t.Fatal("second index failure did not fail submit")
 	}
 	assertPending(t, service, 0)
-	assertDirtyAndSuggested(t, service)
+	if dirty, err := service.IsDirty(); err != nil || dirty {
+		t.Fatalf("dirty=%v error=%v", dirty, err)
+	}
+	if got := health.Default.Snapshot().DeclaredReindexSuggested; len(got) != 0 {
+		t.Fatalf("live suggestions=%v", got)
+	}
+	if covered, err := service.HasCurrentCoverage(); err != nil || !covered {
+		t.Fatalf("coverage=%v error=%v", covered, err)
+	}
 }
 
 func TestEngineNormalSubmitLeavesNoPendingIntent(t *testing.T) {
@@ -193,40 +200,6 @@ func TestEngineIntentCountIsBoundedByInFlightAdmissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertPending(t, service, 0)
-}
-
-func TestCrashAfterStorageBeforeIndexFlagsNamespaceAtNextBoot(t *testing.T) {
-	fixture, history := newStallingEngine(t), newCommitFixture(t)
-	service := registeredDeclaredService(t, fixture.eng)
-	txid := history.offer.TxID()
-	if err := service.PrepareTransitions(txid, fixtureIntentToken(1), []uint32{0}, nil); err != nil {
-		t.Fatal(err)
-	}
-	beef, _, _, err := transaction.ParseBeef(history.offerBEEF)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := fixture.store.InsertOutputs(context.Background(), commitDeclaredTopic, txid, []uint32{0}, nil, beef, nil); err != nil {
-		t.Fatal(err)
-	}
-	var services map[string]*declaredlookup.LookupService
-	var suggested map[string]bool
-	err = addConfiguredTopics(&Config{
-		Storage: fixture.store, LookupDB: fixture.lookupDB, DeclaredDir: fixture.declaredDir, BuiltinTopics: []string{},
-		OnDeclaredLoad: func(_ []declared.Loaded, _ []declared.Refused, got map[string]*declaredlookup.LookupService, warnings map[string]bool) {
-			services, suggested = got, warnings
-		},
-	}, nilLogger(), make(map[string]engine.TopicManager), make(map[string]engine.LookupService))
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted := services[commitDeclaredService]
-	if restarted == nil || !suggested[commitDeclaredTopic] {
-		t.Fatalf("service=%v suggestions=%v", restarted != nil, suggested)
-	}
-	if dirty, err := restarted.IsDirty(); err != nil || !dirty {
-		t.Fatalf("dirty=%v error=%v", dirty, err)
-	}
 }
 
 func declaredCountingFixture(t *testing.T, registered engine.LookupService) countingLookup {

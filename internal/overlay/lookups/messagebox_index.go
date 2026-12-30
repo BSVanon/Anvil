@@ -7,6 +7,7 @@ package lookups
 // primary record.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,9 +15,13 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/beefnorm"
+	"github.com/BSVanon/Anvil/internal/overlay"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
 // errMBScanLimitReached is returned by currentRecords' scanPrefix
@@ -24,6 +29,100 @@ import (
 // not a real error — scanPrefix propagates whatever the callback
 // returns, and currentRecords recognises this sentinel and swallows it.
 var errMBScanLimitReached = errors.New("messagebox lookup: scan limit reached")
+
+const (
+	mbRecipientIndexMarker = overlay.MessageBoxRecipientIndexMarker
+	mbRecipientRepairBatch = 128
+)
+
+// ensureRecipientIndex reconciles keys left by earlier admissions against
+// the original primary records, which remain the source of recipient and time.
+// The index mutex excludes admissions and removals during each pass.
+// A lookup waits for a completed pass before reading the index.
+func (s *MessageBoxLookupService) ensureRecipientIndex() error {
+	if s.recipientIndexReady.Load() {
+		return nil
+	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	if s.recipientIndexReady.Load() {
+		return nil
+	}
+	marker := []byte(mbRecipientIndexMarker)
+	body, err := storage.ReadResult(s.db.Get(marker, nil))
+	if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
+		return fmt.Errorf("messagebox lookup: read recipient index marker: %w", err)
+	}
+	if err == nil && len(body) == 0 {
+		s.recipientIndexReady.Store(true)
+		return nil
+	}
+
+	batch := new(leveldb.Batch)
+	flush := func() error {
+		if err := s.db.Write(batch, &opt.WriteOptions{Sync: true}); err != nil {
+			return err
+		}
+		batch.Reset()
+		return nil
+	}
+	flushIfFull := func() error {
+		if batch.Len() == mbRecipientRepairBatch {
+			return flush()
+		}
+		return nil
+	}
+	err = scanPrefix(s.db, []byte(mbIDPrefix), func(key, _ []byte) error {
+		end := bytes.IndexByte(key[len(mbIDPrefix):], ':')
+		if end >= 0 {
+			op, ok := decodeMBIndexOutpoint(key, len(mbIDPrefix)+end+1)
+			if ok {
+				body, err := storage.ReadResult(s.db.Get(itemKey(mbItemPrefix, &op.Txid, op.Index), nil))
+				if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
+					return err
+				}
+				var rec messageboxRecord
+				if err == nil && json.Unmarshal(body, &rec) == nil &&
+					bytes.Equal(key, mbIndexKey(rec.IdentityKey, rec.AdmittedAt, &op.Txid, op.Index)) {
+					return nil
+				}
+			}
+		}
+		batch.Delete(key)
+		return flushIfFull()
+	})
+	if err != nil {
+		return fmt.Errorf("messagebox lookup: scan recipient index: %w", err)
+	}
+	err = scanPrefix(s.db, []byte(mbItemPrefix), func(key, body []byte) error {
+		op, ok := decodeItemKeyOutpoint(key, mbItemPrefix)
+		var rec messageboxRecord
+		if !ok || json.Unmarshal(body, &rec) != nil {
+			return nil
+		}
+		recipient := mbIndexKey(rec.IdentityKey, rec.AdmittedAt, &op.Txid, op.Index)
+		exists, err := storage.ReadResult(s.db.Has(recipient, nil))
+		if err != nil {
+			return err
+		}
+		if !exists {
+			batch.Put(recipient, nil)
+			return flushIfFull()
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("messagebox lookup: scan primaries: %w", err)
+	}
+	// The repair can be replayed from the start after any committed batch.
+	// Publish completion with the final mutations, after both scans succeed.
+	batch.Put(marker, nil)
+	if err := flush(); err != nil {
+		return fmt.Errorf("messagebox lookup: rebuild recipient index: %w", err)
+	}
+	s.recipientIndexReady.Store(true)
+	return nil
+}
 
 // invertedTimeKey renders admittedAt as a fixed-width string such that
 // lexicographic (byte) order on the rendered string is descending
@@ -39,9 +138,9 @@ type mbHit struct {
 
 // currentRecords returns live (unspent, unevicted) adverts for
 // identityKeyLower and, when non-empty, exactHost, newest first, decoding at most limit of them (0 =
-// unbounded) and accepting no more than maxBEEFBytes of admitted BEEF
-// bytes (0 = unbounded). When limit is non-zero, it also bounds candidate
-// records examined, including old records that require one extra BEEF read.
+// unbounded) and accepting no more than maxBEEFBytes of current atomic BEEF
+// bytes (0 = unbounded). A capped lookup reads and measures stored BEEF at
+// most once per matching candidate, within the existing candidate limit.
 // Newest-first order and the limits come from the index
 // KEY's own lexicographic order (mbIndexKey's inverted-time segment),
 // not an in-memory sort: scanPrefix already visits keys in ascending
@@ -51,6 +150,9 @@ type mbHit struct {
 // (there is no comparator computing Txid.String() repeatedly,
 // because there is no comparator).
 func (s *MessageBoxLookupService) currentRecords(identityKeyLower, exactHost string, limit int, maxBEEFBytes int64) ([]mbHit, error) {
+	if err := s.ensureRecipientIndex(); err != nil {
+		return nil, err
+	}
 	fullPrefix := []byte(mbIDPrefix + identityKeyLower + ":")
 	var hits []mbHit
 	var beefBytes int64
@@ -78,7 +180,7 @@ func (s *MessageBoxLookupService) currentRecords(identityKeyLower, exactHost str
 			return nil
 		}
 		if maxBEEFBytes > 0 {
-			recordBEEFBytes, ok := s.recordBEEFBytes(&op.Txid, rec.BEEFBytes)
+			recordBEEFBytes, ok := s.recordBEEFBytes(&op.Txid)
 			if !ok || recordBEEFBytes > maxBEEFBytes-beefBytes {
 				return nil
 			}
@@ -96,14 +198,9 @@ func (s *MessageBoxLookupService) currentRecords(identityKeyLower, exactHost str
 	return hits, nil
 }
 
-// recordBEEFBytes returns the admitted atomic BEEF size used by engine
-// hydration. New records carry it in their index record. Older records are
-// measured from their stored BEEF without modifying the database; the caller's
-// candidate limit bounds this extra read and parse work.
-func (s *MessageBoxLookupService) recordBEEFBytes(txid *chainhash.Hash, recorded int64) (size int64, ok bool) {
-	if recorded > 0 {
-		return recorded, true
-	}
+// recordBEEFBytes measures the atomic encoding of the current stored BEEF.
+// Proof ingestion can replace that BEEF after the admission size was recorded.
+func (s *MessageBoxLookupService) recordBEEFBytes(txid *chainhash.Hash) (size int64, ok bool) {
 	defer func() {
 		if recover() != nil {
 			size, ok = 0, false
@@ -113,11 +210,11 @@ func (s *MessageBoxLookupService) recordBEEFBytes(txid *chainhash.Hash, recorded
 	if err != nil {
 		return 0, false
 	}
-	beef, _, _, err := transaction.ParseBeef(body)
-	if err != nil || beef == nil {
+	normalized, err := beefnorm.ParseSubject(body, *txid)
+	if err != nil {
 		return 0, false
 	}
-	atomic, err := beef.AtomicBytes(txid)
+	atomic, err := normalized.Beef.AtomicBytes(txid)
 	if err != nil {
 		return 0, false
 	}
@@ -155,8 +252,10 @@ func (s *MessageBoxLookupService) CurrentHosts(identityKeyHex string) ([]string,
 
 // removeOutpoint deletes the record + its identityKey index entry.
 func (s *MessageBoxLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
 	primary := itemKey(mbItemPrefix, txid, vout)
-	body, err := s.db.Get(primary, nil)
+	body, err := storage.ReadResult(s.db.Get(primary, nil))
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
 			return nil

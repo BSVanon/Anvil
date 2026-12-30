@@ -18,13 +18,14 @@ import (
 )
 
 type Entry struct {
-	File             string        `json:"file"`
-	Manager          string        `json:"manager"`
-	Service          string        `json:"service"`
-	Fingerprint      string        `json:"fingerprint"`
-	Mode             declared.Mode `json:"mode,omitempty"`
-	ShipAdvertisable bool          `json:"ship_advertisable"`
-	ReindexSuggested bool          `json:"reindex_suggested,omitempty"`
+	File                   string        `json:"file"`
+	Manager                string        `json:"manager"`
+	Service                string        `json:"service"`
+	Fingerprint            string        `json:"fingerprint"`
+	Mode                   declared.Mode `json:"mode,omitempty"`
+	ShipAdvertisable       bool          `json:"ship_advertisable"`
+	ReindexSuggested       bool          `json:"reindex_suggested,omitempty"`
+	IndexCompletionPending int           `json:"index_completion_pending,omitempty"`
 }
 
 func EntryFromLoaded(item declared.Loaded) Entry {

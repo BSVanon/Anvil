@@ -6,6 +6,7 @@ import (
 
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -80,4 +81,15 @@ func (s detachedStorage) MakeOutputsPublic(ctx context.Context, topic string, ou
 		return errOptionalStorage
 	}
 	return inner.MakeOutputsPublic(context.WithoutCancel(ctx), topic, outpoints)
+}
+
+// HasOwed exposes completion debt to the legacy acknowledgement boundary.
+func (s detachedStorage) HasOwed(topic string, txid *chainhash.Hash) (bool, error) {
+	store, ok := s.inner.(interface {
+		HasOwed(string, *chainhash.Hash) (bool, error)
+	})
+	if !ok {
+		return false, nil
+	}
+	return store.HasOwed(topic, txid)
 }

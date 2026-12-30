@@ -13,6 +13,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 )
@@ -31,6 +32,9 @@ func TestConfiguredDeclaredManagerChecksQuotaBeforeReturningOutputs(t *testing.T
 	store := anvilstorage.New(db)
 	storedBeef, storedTx := quotaTestBeef(t, 1)
 	if err := store.InsertOutputs(context.Background(), "tm_alpha", storedTx.TxID(), []uint32{0}, nil, storedBeef, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertAppliedTransaction(context.Background(), &overlay.AppliedTransaction{Topic: "tm_alpha", Txid: storedTx.TxID()}); err != nil {
 		t.Fatal(err)
 	}
 	managers := make(map[string]engine.TopicManager)

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/stretchr/testify/require"
 )
@@ -15,7 +16,7 @@ type submitTSweepState struct {
 	outputs  []faultStored
 	parent   faultStored
 	declared []faultResponse
-	builtin  faultView
+	builtin  []faultResponse
 	reports  submitTReports
 }
 
@@ -53,7 +54,7 @@ func submitTWriteCuts(t *testing.T, _ string) error {
 			outputs:  n.view(nil, watches).Stored,
 			parent:   n.stored(submitTDeclared, parentPoint),
 			declared: submitTRead(n, submitTService),
-			builtin:  n.view([]faultQuery{identityTByPoint(t, builtinPoint)}, nil),
+			builtin:  submitTReadQuery(n, identityTByPoint(t, builtinPoint)),
 			reports:  submitTReadReports(n),
 		}
 	}
@@ -65,24 +66,26 @@ func submitTWriteCuts(t *testing.T, _ string) error {
 			result = errors.Join(result, faultCheckRule("ER1", "resubmit did not publish both live outputs",
 				declared.Found && !declared.Spent && builtin.Found && !builtin.Spent))
 		}
-		var declaredErr error
+		result = errors.Join(result,
+			submitTHasOutput(t, state.declared, declaredPoint, declared.Found && !declared.Spent, "ER1"),
+			submitTClaims(state.declared, state.reports, true),
+		)
+		for _, answer := range state.builtin {
+			result = errors.Join(result,
+				faultCheckRule("ER3", "identity lookup advertised unsupported completeness", answer.Complete == "false"),
+				faultCheckRule("ER3", "identity GASP readiness did not settle",
+					answer.Readiness.Get(gaspstatus.TopicSyncDoneHeader) == "true" &&
+						answer.Readiness.Get("X-Overlay-Gasp-Initial-Sync-Done") == "true"))
+		}
 		if declared.Found && !declared.Spent {
-			declaredErr = errors.Join(
-				submitTHasOutput(t, state.declared, declaredPoint, true, "ER1"),
-				faultCheckRule("ER1", "retained parent is missing its child's ConsumedBy link",
-					slices.Equal(state.parent.ConsumedBy, []string{declaredPoint.String()})),
-			)
-			if declaredErr != nil {
-				result = errors.Join(result, submitTClaims(state.declared, state.reports, false))
-			}
+			result = errors.Join(result, faultCheckRule("ER1", "retained parent is missing its child's ConsumedBy link",
+				slices.Equal(state.parent.ConsumedBy, []string{declaredPoint.String()})))
 		}
+		wantBuiltin := []string{}
 		if builtin.Found && !builtin.Spent {
-			builtinErr := identityTExpectLookup(t, state.builtin, 1, "ER1", builtinPoint.String())
-			if builtinErr != nil {
-				result = errors.Join(result, builtinErr, submitTClaims(state.builtin.Lookup, state.reports, false))
-			}
+			wantBuiltin = append(wantBuiltin, builtinPoint.String())
 		}
-		return errors.Join(result, declaredErr)
+		return errors.Join(result, identityTExpectLookup(t, faultView{Lookup: state.builtin}, 1, "ER1", wantBuiltin...))
 	}
 	return faultSweep(t, faultSweepPlan[submitTSweepObservation]{
 		SeedDir: dir, Attempt: attempt, Kind: faultStop,
@@ -107,7 +110,6 @@ func submitTWriteCuts(t *testing.T, _ string) error {
 			require.False(t, before.restarted.outputs[0].Found)
 			require.False(t, before.restarted.outputs[1].Found)
 			require.NoError(t, check(t, clean.restarted, true))
-			require.NoError(t, submitTClaims(clean.restarted.declared, clean.restarted.reports, true))
 			require.Equal(t, http.StatusOK, clean.retry.Status)
 			require.NoError(t, check(t, clean.replayed, true))
 		},

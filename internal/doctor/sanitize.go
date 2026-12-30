@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 )
 
 var (
@@ -123,6 +125,27 @@ func sanitizeResult(input Result, secretVariants []secretVariant) (Result, bool)
 		code = CodeUnavailable
 	}
 	summary := fixedSummary(input.Status)
+	if def.ID == IndexCompletionPendingID && input.Status == StatusWarn {
+		switch code {
+		case codeIndexCompletionPending:
+			summary = overlayctx.IndexCompletionPending
+		case codeIndexCompletionUnreadable:
+			summary = overlayctx.IndexCompletionUnreadable
+		}
+	}
+	if def.ID == "overlay.declared_reindex" && code == CodeAbandonmentCountUnavailable {
+		summary = AbandonmentCountUnavailableSummary
+	}
+	if def.ID == IndexCompletionAbandonedID {
+		switch code {
+		case codeIndexCompletionAbandoned:
+			summary = IndexCompletionAbandonedSummary
+		case codeIndexCompletionDamagedPrimary:
+			summary = indexCompletionDamagedPrimarySummary
+		case codeIndexCompletionBookkeepingReset:
+			summary = indexCompletionBookkeepingResetSummary
+		}
+	}
 	if def.ID == NodePostID {
 		summary = NodePostSummary(code, fields)
 	}

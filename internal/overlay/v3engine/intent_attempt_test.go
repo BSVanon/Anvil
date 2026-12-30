@@ -72,10 +72,10 @@ func TestSameContextSameTransactionKeepsCrashIntent(t *testing.T) {
 	if pendingErr != nil || pendingAfterFailure != 1 {
 		t.Fatalf("pending after other attempt failed=%d want=1 error=%v", pendingAfterFailure, pendingErr)
 	}
-	if restartedService == nil || !suggested[commitDeclaredTopic] {
+	if restartedService == nil || suggested[commitDeclaredTopic] {
 		t.Fatalf("service=%v suggestions=%v", restartedService != nil, suggested)
 	}
-	if dirtyErr != nil || !dirty {
+	if dirtyErr != nil || dirty {
 		t.Fatalf("restarted dirty=%v error=%v", dirty, dirtyErr)
 	}
 	finalPending, finalErr := service.PendingIntentCount()
@@ -127,7 +127,7 @@ func TestSameContextSameTransactionFailureCannotRetireSiblingIntent(t *testing.T
 	restarted, suggested := restartDeclaredServices(t, fixture)
 	restartedService := restarted[commitDeclaredService]
 	dirty, err := restartedService.IsDirty()
-	if err != nil || !dirty || !suggested[commitDeclaredTopic] {
+	if err != nil || dirty || suggested[commitDeclaredTopic] {
 		t.Fatalf("restart dirty=%v error=%v suggestions=%v", dirty, err, suggested)
 	}
 	close(releaseIndex)

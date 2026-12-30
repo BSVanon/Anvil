@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -34,7 +35,7 @@ var (
 	ErrFilterUnavailable        = errors.New("sidecar filter temporarily unavailable")
 	ErrFilterBusy               = error(filterBusyError{})
 	errFilterUnreachable        = fmt.Errorf("%w: unreachable", ErrFilterUnavailable)
-	ErrLookupUnavailable        = errors.New("lookup service temporarily unavailable")
+	ErrLookupUnavailable        = &errclass.FixedClass{Class: "lookup_unavailable", Message: "lookup service temporarily unavailable"}
 	ErrAdmissionRequestTooLarge = errors.New("sidecar admission request exceeds size cap")
 )
 

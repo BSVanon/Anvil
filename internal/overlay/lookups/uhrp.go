@@ -106,16 +106,16 @@ func (s *UHRPLookupService) Lookup(ctx context.Context, question *lookup.LookupQ
 		return nil, err
 	}
 	if question == nil {
-		return nil, errors.New("uhrp lookup: nil question")
+		return nil, lookupguard.ErrLookupQuestion
 	}
 	if question.Service != topics.UHRPLookupServiceName {
-		return nil, fmt.Errorf("uhrp lookup: service %q not supported", question.Service)
+		return nil, lookupguard.ErrLookupService
 	}
 
 	var q topics.UHRPLookupQuery
 	if len(question.Query) > 0 {
 		if err := json.Unmarshal(question.Query, &q); err != nil {
-			return nil, fmt.Errorf("uhrp lookup: invalid query: %w", err)
+			return nil, lookupguard.ErrLookupQuery
 		}
 	}
 
@@ -144,7 +144,7 @@ func (s *UHRPLookupService) Lookup(ctx context.Context, question *lookup.LookupQ
 	if viaUhrpUrl {
 		hashBytes, err := storage.GetHashFromURL(q.UhrpUrl)
 		if err != nil {
-			return nil, fmt.Errorf("uhrp lookup: invalid uhrpUrl %q: %w", q.UhrpUrl, err)
+			return nil, lookupguard.ErrLookupQuery
 		}
 		q.ContentHash = hex.EncodeToString(hashBytes)
 	}
@@ -198,7 +198,7 @@ func (s *UHRPLookupService) Lookup(ctx context.Context, question *lookup.LookupQ
 		}, nil
 
 	default:
-		return nil, errors.New("uhrp lookup: query must specify content_hash, uhrpUrl, outpoint, hostIdentityKey, expiryTime, or list")
+		return nil, lookupguard.ErrLookupQuery
 	}
 }
 
@@ -221,7 +221,7 @@ func (s *UHRPLookupService) Lookup(ctx context.Context, question *lookup.LookupQ
 func (s *UHRPLookupService) lookupByOutpoint(ctx context.Context, raw string) (*lookup.LookupAnswer, error) {
 	op, err := parseUHRPOutpointQuery(raw)
 	if err != nil {
-		return nil, fmt.Errorf("uhrp lookup: invalid outpoint %q: %w", raw, err)
+		return nil, lookupguard.ErrLookupQuery
 	}
 	_, ok, err := s.loadItem(op)
 	if err != nil {

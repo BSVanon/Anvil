@@ -11,12 +11,14 @@ import (
 	"github.com/BSVanon/Anvil/internal/beefnorm"
 	"github.com/BSVanon/Anvil/internal/beefscan"
 	"github.com/BSVanon/Anvil/internal/logaddr"
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/BSVanon/Anvil/internal/refusallog"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 )
 
@@ -113,9 +115,45 @@ func (s *Shim) runSubmit(ctx context.Context, g *guardedSubmit, beefBytes []byte
 		eng := s.Engine.(*engine.Engine)
 		steak, err = v3engine.SubmitParsedBeef(g.sub.AdmissionContext(ctx), eng, g.sub.Beef, g.sub.Txid, topics, g.sub.Atomic, nil, engine.SubmitModeCurrent, g.sub.OnSteakReady(onSteakReady))
 	} else {
-		steak, err = s.Engine.Submit(v3engine.MarkCurrentSubmission(ctx), overlay.TaggedBEEF{Beef: beefBytes, Topics: topics}, engine.SubmitModeCurrent, onSteakReady)
+		steak, err = s.Engine.Submit(v3engine.MarkCurrentSubmission(overlayctx.WithAdmissionBEEFLength(ctx, len(beefBytes))), overlay.TaggedBEEF{Beef: beefBytes, Topics: topics}, engine.SubmitModeCurrent, onSteakReady)
 	}
 	return submitOutcome{steak: steak, err: err}
+}
+
+// refuseIncomplete checks the transaction pair on both acknowledgement paths.
+// When a request returns without commit notifications, the applied check
+// also covers topics the engine did not reach before hitting a fence.
+func (s *Shim) refuseIncomplete(w http.ResponseWriter, ctx context.Context, g *guardedSubmit, topics []string, checkApplied bool) bool {
+	if g.sub == nil {
+		return false
+	}
+	engineStore := s.Engine.(*engine.Engine).Storage
+	store, ok := engineStore.(interface {
+		HasOwed(string, *chainhash.Hash) (bool, error)
+	})
+	if !ok {
+		return false
+	}
+	for _, topic := range topics {
+		if checkApplied {
+			applied, err := engineStore.DoesAppliedTransactionExist(ctx, &overlay.AppliedTransaction{Topic: topic, Txid: g.sub.Txid})
+			if !applied || err != nil {
+				writeCompletionPending(w)
+				return true
+			}
+		}
+		owed, err := store.HasOwed(topic, g.sub.Txid)
+		if owed || err != nil {
+			writeCompletionPending(w)
+			return true
+		}
+	}
+	return false
+}
+
+func writeCompletionPending(w http.ResponseWriter) {
+	routeguard.SetRetryAfter(w)
+	writeCompleteRefusal(w, v3engine.CompletionPendingRefusal())
 }
 
 // invalidTransactionCode is the error code of a BEEF that reached

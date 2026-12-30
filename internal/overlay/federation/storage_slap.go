@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -29,7 +31,20 @@ func slapKey(txid string, outputIndex int) []byte {
 }
 
 // StoreSLAPRecord persists a SLAP record.
-func (s *SLAPStorage) StoreSLAPRecord(_ context.Context, txid string, outputIndex int, identityKey, domain, service string) error {
+func (s *SLAPStorage) StoreSLAPRecord(ctx context.Context, txid string, outputIndex int, identityKey, domain, service string) error {
+	discoveryRecordsMu.Lock()
+	defer discoveryRecordsMu.Unlock()
+	if allowed, err := overlayctx.CheckReplayAdmission(ctx); err != nil || !allowed {
+		return err
+	}
+	key := slapKey(txid, outputIndex)
+	exists, err := storage.ReadResult(s.db.Has(key, nil))
+	if err != nil {
+		return fmt.Errorf("federation: check SLAP record: %w", err)
+	}
+	if exists {
+		return nil
+	}
 	rec := types.SLAPRecord{
 		Txid:        txid,
 		OutputIndex: outputIndex,
@@ -42,7 +57,7 @@ func (s *SLAPStorage) StoreSLAPRecord(_ context.Context, txid string, outputInde
 	if err != nil {
 		return fmt.Errorf("federation: marshal SLAP record: %w", err)
 	}
-	if err := s.db.Put(slapKey(txid, outputIndex), body, nil); err != nil {
+	if err := s.db.Put(key, body, nil); err != nil {
 		return fmt.Errorf("federation: store SLAP record: %w", err)
 	}
 	return nil
@@ -50,10 +65,13 @@ func (s *SLAPStorage) StoreSLAPRecord(_ context.Context, txid string, outputInde
 
 // DeleteSLAPRecord removes a SLAP record on UTXO spend.
 func (s *SLAPStorage) DeleteSLAPRecord(_ context.Context, txid string, outputIndex int) error {
-	if err := s.db.Delete(slapKey(txid, outputIndex), nil); err != nil {
-		if errors.Is(err, leveldb.ErrNotFound) {
-			return nil
-		}
+	discoveryRecordsMu.Lock()
+	defer discoveryRecordsMu.Unlock()
+	key := slapKey(txid, outputIndex)
+	if exists, err := storage.ReadResult(s.db.Has(key, nil)); err != nil || !exists {
+		return err
+	}
+	if err := s.db.Delete(key, nil); err != nil {
 		return fmt.Errorf("federation: delete SLAP record: %w", err)
 	}
 	return nil
@@ -117,7 +135,7 @@ func (s *SLAPStorage) scanSLAP(pred func(*types.SLAPRecord) bool) ([]*types.SLAP
 		return true
 	})
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(errDiscoveryQueryStorage, err)
 	}
 	return matched, nil
 }

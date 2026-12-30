@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -74,6 +76,8 @@ func (s *UHRPLookupService) BackfillFromLegacyMetadata(outpoint *transaction.Out
 	batch := new(leveldb.Batch)
 	batch.Put(uhrpItemKey(&outpoint.Txid, outpoint.Index), body)
 	batch.Put(uhrpHashKey(item.ContentHash, &outpoint.Txid, outpoint.Index), nil)
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("uhrp backfill: write index: %w", err)
 	}
@@ -101,7 +105,10 @@ func (s *UHRPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *
 		return fmt.Errorf("uhrp lookup: %w", err)
 	}
 	if int(payload.OutputIndex) >= len(tx.Outputs) {
-		return fmt.Errorf("uhrp lookup: output index %d out of range for tx %s", payload.OutputIndex, focusTxid.String())
+		return lookupguard.ErrAdmissionVout
+	}
+	if present, err := hasBootAdmission(ctx, s.db, uhrpItemKey(focusTxid, payload.OutputIndex)); present || err != nil {
+		return err
 	}
 	out := tx.Outputs[payload.OutputIndex]
 	if out.LockingScript == nil {
@@ -115,6 +122,16 @@ func (s *UHRPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *
 		return nil
 	}
 
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	primary := uhrpItemKey(focusTxid, payload.OutputIndex)
+	exists, err := storage.ReadResult(s.db.Has(primary, nil))
+	if err != nil {
+		return fmt.Errorf("uhrp lookup: check primary: %w", err)
+	}
+	if exists {
+		return nil
+	}
 	item := uhrpItem{
 		ContentHash: strings.ToLower(entry.ContentHash),
 		URL:         entry.URL,
@@ -126,11 +143,11 @@ func (s *UHRPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *
 	}
 	body, err := json.Marshal(&item)
 	if err != nil {
-		return fmt.Errorf("uhrp lookup: marshal item: %w", err)
+		return lookupguard.ErrLookupEncoding
 	}
 
 	batch := new(leveldb.Batch)
-	batch.Put(uhrpItemKey(focusTxid, payload.OutputIndex), body)
+	batch.Put(primary, body)
 	batch.Put(uhrpHashKey(item.ContentHash, focusTxid, payload.OutputIndex), nil)
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("uhrp lookup: write index: %w", err)
@@ -185,8 +202,10 @@ func (s *UHRPLookupService) OutputBlockHeightUpdated(ctx context.Context, txid *
 // --- shared write-path helper -----------------------------------------
 
 func (s *UHRPLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
 	itemKey := uhrpItemKey(txid, vout)
-	body, err := s.db.Get(itemKey, nil)
+	body, err := storage.ReadResult(s.db.Get(itemKey, nil))
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
 			return nil

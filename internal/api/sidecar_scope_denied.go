@@ -18,6 +18,8 @@ var sidecarNotGrantable = map[string]struct{}{
 	"POST /admin/channels/{id}/close":          {},
 	"POST /admin/channels/{id}/return":         {},
 	"POST /admin/restart":                      {},
+	"GET /admin/doctor/overlay-completion":     {},
+	"POST /admin/doctor/overlay-completion":    {},
 	"POST /admin/storage/blocklist":            {},
 	"DELETE /admin/storage/blocklist/{sha256}": {},
 	"POST /admin/storage/delete":               {},

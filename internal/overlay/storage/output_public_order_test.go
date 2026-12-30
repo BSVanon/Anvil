@@ -57,10 +57,8 @@ func TestPublicationIsOrderedWithSpendAndDelete(t *testing.T) {
 			}
 			store.SetClock(func() time.Time { return time.Unix(10, 0) })
 			txid := makeHash(0xd1)
-			if err := store.InsertOutputs(ingress(provenance.IngressMember), topicA, txid, []uint32{0}, nil, nil, nil); err != nil {
-				t.Fatal(err)
-			}
 			op := makeOutpoint(0xd1, 0)
+			seedLegacyProvenanceOutput(t, store, op, true)
 
 			pausing.armed.Store(true)
 			published := make(chan error, 1)

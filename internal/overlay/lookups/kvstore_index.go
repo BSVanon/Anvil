@@ -7,11 +7,17 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 )
+
+// Serialize primary checks with index writes and removals. Services can
+// share a database, including the two MessageBox instances.
+var lookupIndexMu sync.Mutex
 
 // --- internal helpers ------------------------------------------------------
 
@@ -59,8 +65,10 @@ func (s *KVStoreLookupService) scanIndex(prefix, value string) ([]*transaction.O
 
 // removeOutpoint deletes the record + every secondary index entry.
 func (s *KVStoreLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
 	primary := itemKey(kvItemPrefix, txid, vout)
-	body, err := s.db.Get(primary, nil)
+	body, err := storage.ReadResult(s.db.Get(primary, nil))
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
 			return nil

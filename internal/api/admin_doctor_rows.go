@@ -5,6 +5,20 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 )
 
+func (s *Server) overlayCompletionCount(topics ...string) int {
+	if s.admin != nil && s.admin.cfg.TopicCompletion != nil {
+		return s.admin.cfg.TopicCompletion.OwedCount(topics...)
+	}
+	return 0
+}
+
+func (s *Server) beginOverlayCompletionSnapshot() func() (int, bool, bool) {
+	if s.admin != nil && s.admin.cfg.TopicCompletion != nil {
+		return s.admin.cfg.TopicCompletion.BeginCompletionSnapshot()
+	}
+	return func() (int, bool, bool) { return 0, true, true }
+}
+
 func (s *Server) adminDoctorDeclaredReindexResults() []doctor.Result {
 	if len(s.admin.cfg.TopicBoot.Loaded) == 0 {
 		return []doctor.Result{{
@@ -18,7 +32,14 @@ func (s *Server) adminDoctorDeclaredReindexResults() []doctor.Result {
 			Summary: "declared topic health is unavailable",
 		}}
 	}
-	topics := s.admin.cfg.TopicHealth.Snapshot().DeclaredReindexSuggested
+	_, abandoned, available := s.overlayAbandonmentSummary(true)
+	if !available && s.admin.cfg.TopicCompletion != nil {
+		return []doctor.Result{{
+			ID: "overlay.declared_reindex", Status: doctor.StatusWarn, Code: doctor.CodeAbandonmentCountUnavailable,
+			Summary: doctor.AbandonmentCountUnavailableSummary,
+		}}
+	}
+	topics := s.declaredReindexSuggestions(s.admin.cfg.TopicHealth.Snapshot().DeclaredReindexSuggested, abandoned)
 	if len(topics) == 0 {
 		return []doctor.Result{{ID: "overlay.declared_reindex", Status: doctor.StatusOK, Summary: "declared indexes are current"}}
 	}

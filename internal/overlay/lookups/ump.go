@@ -17,7 +17,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -52,9 +55,10 @@ type umpRecord struct {
 
 // UMPLookupService implements engine.LookupService for tm_users.
 type UMPLookupService struct {
-	db   *leveldb.DB
-	docs string
-	meta *overlay.MetaData
+	generation atomic.Uint64
+	db         *leveldb.DB
+	docs       string
+	meta       *overlay.MetaData
 }
 
 // NewUMPLookupService constructs a UMP lookup backed by the supplied
@@ -93,7 +97,10 @@ func (s *UMPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *e
 		return fmt.Errorf("ump lookup: %w", err)
 	}
 	if int(payload.OutputIndex) >= len(tx.Outputs) {
-		return fmt.Errorf("ump lookup: output index %d out of range for tx %s", payload.OutputIndex, focusTxid.String())
+		return lookupguard.ErrAdmissionVout
+	}
+	if present, err := hasBootAdmission(ctx, s.db, itemKey(umpItemPrefix, focusTxid, payload.OutputIndex)); present || err != nil {
+		return err
 	}
 	out := tx.Outputs[payload.OutputIndex]
 	if out.LockingScript == nil {
@@ -103,6 +110,16 @@ func (s *UMPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *e
 	if err != nil || entry == nil {
 		// Topic manager already filtered admissibility; a re-parse miss
 		// here is non-fatal (admit pipeline can race with index churn).
+		return nil
+	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	primary := itemKey(umpItemPrefix, focusTxid, payload.OutputIndex)
+	exists, err := storage.ReadResult(s.db.Has(primary, nil))
+	if err != nil {
+		return fmt.Errorf("ump lookup: check primary: %w", err)
+	}
+	if exists {
 		return nil
 	}
 	rec := umpRecord{
@@ -115,10 +132,10 @@ func (s *UMPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *e
 	}
 	body, err := json.Marshal(&rec)
 	if err != nil {
-		return fmt.Errorf("ump lookup: marshal record: %w", err)
+		return lookupguard.ErrLookupEncoding
 	}
 	batch := new(leveldb.Batch)
-	batch.Put(itemKey(umpItemPrefix, focusTxid, payload.OutputIndex), body)
+	batch.Put(primary, body)
 	if rec.PresentationHash != "" {
 		batch.Put(umpHashKey(umpPresentationPrefix, rec.PresentationHash, focusTxid, payload.OutputIndex), nil)
 	}
@@ -128,6 +145,7 @@ func (s *UMPLookupService) OutputAdmittedByTopic(ctx context.Context, payload *e
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("ump lookup: write index: %w", err)
 	}
+	s.generation.Add(1)
 	return nil
 }
 
@@ -181,10 +199,10 @@ func (s *UMPLookupService) Lookup(ctx context.Context, question *lookup.LookupQu
 		return nil, err
 	}
 	if question == nil {
-		return nil, errors.New("ump lookup: nil question")
+		return nil, lookupguard.ErrLookupQuestion
 	}
 	if question.Service != topics.UMPLookupServiceName {
-		return nil, fmt.Errorf("ump lookup: service %q not supported", question.Service)
+		return nil, lookupguard.ErrLookupService
 	}
 	var q topics.UMPLookupQuery
 	if err := jsonUnmarshalQuery(question.Query, &q); err != nil {
@@ -223,7 +241,7 @@ func (s *UMPLookupService) Lookup(ctx context.Context, question *lookup.LookupQu
 		return formulaList([]*transaction.Outpoint{op}), nil
 
 	default:
-		return nil, errors.New("ump lookup: query must include presentationHash, recoveryHash, or outpoint")
+		return nil, lookupguard.ErrLookupQuery
 	}
 }
 
@@ -269,8 +287,10 @@ func (s *UMPLookupService) findByHash(prefix, hashHex string) (*transaction.Outp
 
 // removeOutpoint deletes the record + both secondary indexes.
 func (s *UMPLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
 	primary := itemKey(umpItemPrefix, txid, vout)
-	body, err := s.db.Get(primary, nil)
+	body, err := storage.ReadResult(s.db.Get(primary, nil))
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
 			return nil
@@ -279,7 +299,12 @@ func (s *UMPLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) err
 	}
 	var rec umpRecord
 	if err := json.Unmarshal(body, &rec); err != nil {
-		return s.db.Delete(primary, nil) // corrupt — drop primary, skip sentinels
+		// Corrupt record: drop the primary.
+		if err := s.db.Delete(primary, nil); err != nil {
+			return err
+		}
+		s.generation.Add(1)
+		return nil
 	}
 	batch := new(leveldb.Batch)
 	batch.Delete(primary)
@@ -292,6 +317,7 @@ func (s *UMPLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) err
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("ump lookup: delete batch: %w", err)
 	}
+	s.generation.Add(1)
 	return nil
 }
 
@@ -337,7 +363,7 @@ func opSlice(op *transaction.Outpoint) []*transaction.Outpoint {
 func parseOutpointString(s string) (*transaction.Outpoint, error) {
 	op, err := transaction.OutpointFromString(s)
 	if err != nil {
-		return nil, fmt.Errorf("parse outpoint %q: %w", s, err)
+		return nil, lookupguard.ErrLookupQuery
 	}
 	return op, nil
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/stretchr/testify/require"
 )
 
 type terminalTopicManager struct {
@@ -62,6 +63,21 @@ func TestLaterTopicManagerFailureRetiresEarlierTopicIntent(t *testing.T) {
 	}
 }
 
+func TestOwedReadPanicRetiresSubmitAttempt(t *testing.T) {
+	fixture := newStallingEngine(t)
+	completion := completionFor(fixture.eng)
+	completion.store = nil
+	tagged := overlay.TaggedBEEF{
+		Beef: uniqueDeclaredBEEF(t, 199), Topics: []string{commitDeclaredTopic},
+	}
+	require.Panics(t, func() {
+		_, _ = Submit(t.Context(), fixture.eng, tagged, engine.SubmitModeHistorical, nil)
+	})
+	completion.coord.mu.Lock()
+	defer completion.coord.mu.Unlock()
+	require.Empty(t, completion.coord.active)
+}
+
 type lookupVisitProbe struct {
 	engine.LookupService
 	calls atomic.Int32
@@ -72,9 +88,14 @@ func (p *lookupVisitProbe) OutputAdmittedByTopic(ctx context.Context, payload *e
 	return p.LookupService.OutputAdmittedByTopic(ctx, payload)
 }
 
-type failingOtherLookup struct{ engine.LookupService }
+type failingOtherLookup struct {
+	engine.LookupService
+	probe       *lookupVisitProbe
+	firstVisits atomic.Int32
+}
 
-func (f failingOtherLookup) OutputAdmittedByTopic(context.Context, *engine.OutputAdmittedByTopic) error {
+func (f *failingOtherLookup) OutputAdmittedByTopic(context.Context, *engine.OutputAdmittedByTopic) error {
+	f.firstVisits.CompareAndSwap(-1, f.probe.calls.Load())
 	return errors.New("injected other lookup failure")
 }
 
@@ -89,18 +110,25 @@ func TestOtherLookupFailureBeforeDeclaredReconcilesAttempt(t *testing.T) {
 	}
 	probe := &lookupVisitProbe{LookupService: registered}
 	fixture.eng.RegisterLookupService(commitDeclaredService, probe)
-	fixture.eng.RegisterLookupService("ls_injected_failure", failingOtherLookup{LookupService: registered})
+	failing := &failingOtherLookup{LookupService: registered, probe: probe}
+	fixture.eng.RegisterLookupService("ls_injected_failure", failing)
 
 	foundFirst := false
+	var lastTxid *chainhash.Hash
 	for i := 0; i < 128; i++ {
 		before := probe.calls.Load()
-		_, err := Submit(context.Background(), fixture.eng, overlay.TaggedBEEF{
-			Beef: uniqueDeclaredBEEF(t, uint64(200+i)), Topics: []string{commitDeclaredTopic},
+		failing.firstVisits.Store(-1)
+		beef := uniqueDeclaredBEEF(t, uint64(200+i))
+		_, _, txid, err := transaction.ParseBeef(beef)
+		require.NoError(t, err)
+		lastTxid = txid
+		_, err = Submit(context.Background(), fixture.eng, overlay.TaggedBEEF{
+			Beef: beef, Topics: []string{commitDeclaredTopic},
 		}, engine.SubmitModeHistorical, nil)
 		if err == nil {
 			t.Fatal("submit unexpectedly succeeded")
 		}
-		if probe.calls.Load() == before {
+		if failing.firstVisits.Load() == before {
 			foundFirst = true
 			break
 		}
@@ -108,8 +136,7 @@ func TestOtherLookupFailureBeforeDeclaredReconcilesAttempt(t *testing.T) {
 	if !foundFirst {
 		t.Fatal("injected lookup was never visited before the declared lookup")
 	}
-	assertPending(t, service, 0)
-	assertDirtyAndSuggested(t, service)
+	assertCleanAndOwed(t, fixture, service, lastTxid, 0)
 }
 
 type submittingGASPStorage struct {

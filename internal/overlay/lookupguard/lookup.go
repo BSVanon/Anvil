@@ -27,13 +27,14 @@ const (
 type stateKey struct{}
 
 type queryState struct {
-	cursor      int
-	applied     bool
-	truncated   bool
-	next        int
-	topicResult *Result
-	limitJSON   bool
-	positions   []OutputPosition
+	cursor         int
+	applied        bool
+	truncated      bool
+	next           int
+	topicResult    *Result
+	limitJSON      bool
+	hydrationBytes int64
+	positions      []OutputPosition
 }
 
 // Result carries a bounded answer and its pagination state.
@@ -117,6 +118,14 @@ func (p *Pager) Take() (take, stop bool) {
 	return false, true
 }
 
+// LimitHydratedBEEF applies the service's byte budget to actual hydrated
+// formulas. A formula exceeding the remaining budget is omitted.
+func LimitHydratedBEEF(ctx context.Context, limit int64) {
+	if state, _ := ctx.Value(stateKey{}).(*queryState); state != nil {
+		state.hydrationBytes = limit
+	}
+}
+
 // Lookup executes a service lookup and hydrates only the bounded page.
 func Lookup(ctx context.Context, eng *engine.Engine, question *lookup.LookupQuestion, cursor int) (Result, error) {
 	return LookupForWire(ctx, eng, question, cursor, false)
@@ -169,6 +178,7 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 func hydrate(formulas []lookup.LookupFormula, state *queryState, page *outputPage, load func(*lookup.LookupFormula) (*lookup.OutputListItem, error)) (Result, error) {
 	outputs := make([]*lookup.OutputListItem, 0, min(len(formulas), peerhygiene.MaxLookupOutputs))
 	var result Result
+	remaining := state.hydrationBytes
 	for i := state.selectionStart(); i < len(formulas); i++ {
 		position := state.position(i)
 		if len(outputs) == peerhygiene.MaxLookupOutputs {
@@ -190,7 +200,7 @@ func hydrate(formulas []lookup.LookupFormula, state *queryState, page *outputPag
 		if item == nil {
 			continue
 		}
-		if !page.fits(item) {
+		if (state.hydrationBytes > 0 && int64(len(item.Beef)) > remaining) || !page.fits(item) {
 			result.Omitted++
 			continue
 		}
@@ -198,6 +208,7 @@ func hydrate(formulas []lookup.LookupFormula, state *queryState, page *outputPag
 			result.Truncated, result.Next = true, position
 			break
 		}
+		remaining -= int64(len(item.Beef))
 		outputs = append(outputs, item)
 		result.Positions = append(result.Positions, OutputPosition{Cursor: position, Omitted: result.Omitted})
 	}

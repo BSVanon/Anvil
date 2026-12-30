@@ -82,16 +82,16 @@ func TestFaultHarnessDirectoryDefaultOptions(t *testing.T) {
 	var calls []*ast.CallExpr
 	ast.Inspect(constructor.Body, func(node ast.Node) bool {
 		if call, ok := node.(*ast.CallExpr); ok {
-			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "OpenWithRecover" {
+			if selector, ok := call.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "OpenWithRecoveryStatus" {
 				calls = append(calls, call)
 			}
 		}
 		return true
 	})
 	require.Len(t, calls, 1)
-	require.Len(t, calls[0].Args, 2)
+	require.Len(t, calls[0].Args, 3)
 	options, ok := calls[0].Args[1].(*ast.Ident)
-	require.True(t, ok && options.Name == "nil", "default store.OpenWithRecover options must be nil")
+	require.True(t, ok && options.Name == "nil", "default store.OpenWithRecoveryStatus options must be nil")
 }
 
 func TestFaultHarnessDirectoryBacking(t *testing.T) {

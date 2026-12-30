@@ -226,6 +226,10 @@ func identityTDirty(t *testing.T, _ string) error {
 	beef, err := transaction.NewBeefFromTransaction(incoming)
 	require.NoError(t, err)
 	require.NoError(t, n.rt.v3Eng.Storage.InsertOutputs(t.Context(), identityTTopic, incoming.TxID(), []uint32{0}, nil, beef, nil))
+	// Isolate the identity index's readiness guard from the submit debt guard.
+	require.NoError(t, n.rt.v3Eng.Storage.InsertAppliedTransaction(t.Context(), &overlay.AppliedTransaction{
+		Topic: identityTTopic, Txid: incoming.TxID(),
+	}))
 	body, err := incoming.AtomicBEEF(false)
 	require.NoError(t, err)
 	faultCheckFullDisk(t, n.journal, func() {

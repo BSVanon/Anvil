@@ -30,6 +30,8 @@ type Error struct {
 	Location string
 }
 
+func (e *Error) ErrorClass() string { return string(e.Code) }
+
 func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message) }
 
 func fail(code Code, message string) error {

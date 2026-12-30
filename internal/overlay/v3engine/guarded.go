@@ -96,6 +96,11 @@ func (h *Handlers) submitBEEF(w http.ResponseWriter, r *http.Request, topics []s
 	steak, err := SubmitParsedBeef(sub.AdmissionContext(ctx), h.Engine, sub.Beef, sub.Txid, topics, sub.Atomic, offChain, engine.SubmitModeCurrent, sub.OnSteakReady(nil))
 	sub.Done()
 	if err != nil {
+		if errors.Is(err, ErrCompletionBusy) {
+			routeguard.SetRetryAfter(w)
+			writeCompleteRefusal(w, CompletionPendingRefusal())
+			return
+		}
 		if errors.Is(err, routeguard.ErrBusy) || errors.Is(err, sidecar.ErrInvalidAdmissionBEEF) {
 			writeGuardError(w, r, err, "submit failed: ")
 			return

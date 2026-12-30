@@ -36,12 +36,14 @@ func (submitTManager) GetMetaData() *overlay.MetaData { return &overlay.MetaData
 var submitTCallbackError = errors.New("fixture lookup callback fault")
 
 type submitTLookup struct {
-	mu       sync.Mutex
-	topic    string
-	target   transaction.Outpoint
-	failures int // negative means persistent
-	attempts int
-	rows     map[transaction.Outpoint]struct{}
+	mu         sync.Mutex
+	topic      string
+	target     transaction.Outpoint
+	failures   int // negative means persistent
+	attempts   int
+	spends     map[transaction.Outpoint]int
+	selectHook func(context.Context) error
+	rows       map[transaction.Outpoint]struct{}
 }
 
 func (s *submitTLookup) OutputAdmittedByTopic(_ context.Context, p *engine.OutputAdmittedByTopic) error {
@@ -69,6 +71,14 @@ func (s *submitTLookup) OutputAdmittedByTopic(_ context.Context, p *engine.Outpu
 }
 
 func (s *submitTLookup) OutputSpent(ctx context.Context, p *engine.OutputSpent) error {
+	if p.Topic == s.topic {
+		s.mu.Lock()
+		if s.spends == nil {
+			s.spends = make(map[transaction.Outpoint]int)
+		}
+		s.spends[*p.Outpoint]++
+		s.mu.Unlock()
+	}
 	return s.OutputNoLongerRetainedInHistory(ctx, p.Outpoint, p.Topic)
 }
 func (s *submitTLookup) OutputNoLongerRetainedInHistory(_ context.Context, op *transaction.Outpoint, topic string) error {
@@ -105,8 +115,13 @@ func (s *submitTLookup) Lookup(context.Context, *lookup.LookupQuestion) (*lookup
 	return &lookup.LookupAnswer{Type: lookup.AnswerTypeFormula, Formulas: s.formulas()}, nil
 }
 
-func (s *submitTLookup) LookupAll(context.Context, *lookup.LookupQuestion) ([]lookup.LookupFormula, int, bool, error) {
+func (s *submitTLookup) LookupAll(ctx context.Context, _ *lookup.LookupQuestion) ([]lookup.LookupFormula, int, bool, error) {
 	rows := s.formulas()
+	if s.selectHook != nil {
+		if err := s.selectHook(ctx); err != nil {
+			return nil, 0, false, err
+		}
+	}
 	return rows, len(rows), true, nil
 }
 

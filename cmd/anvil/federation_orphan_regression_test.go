@@ -12,6 +12,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 func addOrphanAdvert(t *testing.T, adv *federation.Advertiser, outpoint transaction.Outpoint) {
@@ -59,8 +60,9 @@ func TestReconcileSkipsMissingVoutInStoredBEEF(t *testing.T) {
 	adv := seed.node("https://node.example", nil)
 	live := seed.mint(adv, overlay.ProtocolSHIP, "tm_alpha")
 	orphan := transaction.Outpoint{Txid: live.Txid, Index: 7}
-	if err := seed.store.InsertOutputs(provenance.WithIngress(t.Context(), provenance.IngressMember), "tm_ship",
-		&orphan.Txid, []uint32{orphan.Index}, nil, nil, nil); err != nil {
+	batch := new(leveldb.Batch)
+	putLegacyOutput(t, batch, "tm_ship", orphan, submitT3103Score, 0, true)
+	if err := seed.db.Write(batch, nil); err != nil {
 		t.Fatal(err)
 	}
 	addOrphanAdvert(t, adv, orphan)

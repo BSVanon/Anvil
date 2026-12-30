@@ -78,6 +78,7 @@ func (w seedWallet) CreateAction(_ context.Context, args wallet.CreateActionArgs
 type advertSeed struct {
 	t          *testing.T
 	store      *anvilstorage.Storage
+	db         *leveldb.DB
 	dbPath     string
 	ship       *federation.SHIPStorage
 	slap       *federation.SLAPStorage
@@ -97,7 +98,7 @@ func newAdvertSeed(t *testing.T) *advertSeed {
 	if err := store.InitializeProvenance(context.Background(), true); err != nil {
 		t.Fatal(err)
 	}
-	s := &advertSeed{t: t, store: store, dbPath: dbPath, ship: federation.NewSHIPStorage(db), slap: federation.NewSLAPStorage(db)}
+	s := &advertSeed{t: t, store: store, db: db, dbPath: dbPath, ship: federation.NewSHIPStorage(db), slap: federation.NewSLAPStorage(db)}
 	s.shipLookup, s.slapLookup = ship.NewLookupService(s.ship), slap.NewLookupService(s.slap)
 	return s
 }

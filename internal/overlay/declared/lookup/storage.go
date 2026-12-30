@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -34,10 +35,10 @@ func (s *LookupService) secondaryPrefix(index string, valueKey []byte) []byte {
 }
 
 func (s *LookupService) storeCaptures(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64) error {
-	return s.storeCapturesForAttempt(txid, vout, captures, admittedAt, nil)
+	return s.storeCapturesForAttempt(txid, vout, captures, admittedAt, nil, false)
 }
 
-func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64, attempt *IntentToken) error {
+func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint32, captures declared.Captures, admittedAt *int64, attempt *IntentToken, preserveTime bool) error {
 	if txid == nil {
 		return errBadEvent
 	}
@@ -64,7 +65,7 @@ func (s *LookupService) storeCapturesForAttempt(txid *chainhash.Hash, vout uint3
 		return errBadStore
 	}
 	primary := s.primaryKey(*txid, vout)
-	return s.replace(primary, encoded, record, txid, attempt)
+	return s.replace(primary, encoded, record, txid, attempt, preserveTime)
 }
 
 func (s *LookupService) storedCaptureNames() []string {
@@ -90,32 +91,32 @@ func (s *LookupService) storedCaptureNames() []string {
 	return names
 }
 
-func (s *LookupService) replace(primary, encoded []byte, record storedRecord, txid *chainhash.Hash, attempt *IntentToken) error {
+func (s *LookupService) replace(primary, encoded []byte, record storedRecord, txid *chainhash.Hash, attempt *IntentToken, preserveTime bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failed {
 		return errClearIncomplete
 	}
 	var old storedRecord
-	oldEncoded, err := s.db.Get(primary, nil)
+	oldEncoded, err := storage.ReadResult(s.db.Get(primary, nil))
 	oldBytes := int64(0)
 	if err == nil {
 		if json.Unmarshal(oldEncoded, &old) != nil {
 			return errBadStore
 		}
 		oldBytes = s.recordBytes(primary, oldEncoded, old)
+		if preserveTime {
+			record.AdmittedAt = old.AdmittedAt
+			encoded, err = json.Marshal(record)
+			if err != nil {
+				return errBadStore
+			}
+		}
 	} else if !isNotFound(err) {
 		return err
 	}
 	newBytes := s.recordBytes(primary, encoded, record)
 	batch := new(leveldb.Batch)
-	if oldEncoded != nil {
-		s.deleteRecordBatch(batch, primary, old)
-	}
-	batch.Put(primary, encoded)
-	for _, index := range record.Indexes {
-		batch.Put(s.secondaryKey(index.Name, index.Key, primary), primary)
-	}
 	outpoint, ok := primaryOutpoint(primary[len(s.primary):])
 	if !ok {
 		return errBadStore
@@ -123,11 +124,25 @@ func (s *LookupService) replace(primary, encoded []byte, record storedRecord, tx
 	if err := s.retirePendingTransitionBatch(batch, outpoint, pendingAdmission, txid, attempt); err != nil {
 		return err
 	}
+	if bytes.Equal(oldEncoded, encoded) {
+		if batch.Len() == 0 {
+			return nil
+		}
+		return s.db.Write(batch, nil)
+	}
+	if oldEncoded != nil {
+		s.deleteRecordBatch(batch, primary, old)
+	}
+	batch.Put(primary, encoded)
+	for _, index := range record.Indexes {
+		batch.Put(s.secondaryKey(index.Name, index.Key, primary), primary)
+	}
 	s.setUsageBatch(batch, s.used-oldBytes+newBytes)
 	if err := s.db.Write(batch, nil); err != nil {
 		return err
 	}
 	s.used += newBytes - oldBytes
+	s.generation.Add(1)
 	return nil
 }
 
@@ -166,7 +181,7 @@ func (s *LookupService) removeForAttempt(outpoint *transaction.Outpoint, txid *c
 	if s.failed {
 		return errClearIncomplete
 	}
-	encoded, err := s.db.Get(primary, nil)
+	encoded, err := storage.ReadResult(s.db.Get(primary, nil))
 	if isNotFound(err) {
 		batch := new(leveldb.Batch)
 		if err := s.retirePendingTransitionBatch(batch, outpoint, pendingRemoval, txid, attempt); err != nil {
@@ -192,6 +207,7 @@ func (s *LookupService) removeForAttempt(outpoint *transaction.Outpoint, txid *c
 		return err
 	}
 	s.used = used
+	s.generation.Add(1)
 	return nil
 }
 

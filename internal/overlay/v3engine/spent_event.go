@@ -2,6 +2,7 @@ package v3engine
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
@@ -38,8 +39,20 @@ func spentEventFor(name string, cfg *Config) spentEvent {
 // of a transaction already applied to a topic is skipped by the engine as a
 // duplicate, so it makes no notice at all.
 type spentBatch struct {
-	mu      sync.Mutex
-	notices []func()
+	mu        sync.Mutex
+	notices   []spentNotice
+	committed map[string]bool
+	seen      map[spentNoticeKey]struct{}
+}
+
+type spentNoticeKey struct {
+	topic, txid, spender string
+	vout                 uint32
+}
+
+type spentNotice struct {
+	topic  string
+	report func()
 }
 
 type spentBatchKey struct{}
@@ -50,7 +63,7 @@ func withSpentBatch(ctx context.Context) (context.Context, *spentBatch) {
 	if _, nested := ctx.Value(spentBatchKey{}).(*spentBatch); nested {
 		return ctx, nil
 	}
-	batch := new(spentBatch)
+	batch := &spentBatch{committed: make(map[string]bool), seen: make(map[spentNoticeKey]struct{})}
 	return context.WithValue(ctx, spentBatchKey{}, batch), batch
 }
 
@@ -69,7 +82,29 @@ func (b *spentBatch) release(err error, returned bool) {
 		return
 	}
 	for _, notice := range notices {
-		notice()
+		notice.report()
+	}
+}
+
+// keepCommitted drops notices from topics that never reached the final
+// write in a fenced attempt. A subsequent run gets a separate batch.
+func (b *spentBatch) keepCommitted() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.notices = slices.DeleteFunc(b.notices, func(notice spentNotice) bool {
+		return !b.committed[notice.topic]
+	})
+}
+
+func noteSpentTopicCommitted(ctx context.Context, topic string) {
+	batch, _ := ctx.Value(spentBatchKey{}).(*spentBatch)
+	if batch != nil {
+		batch.mu.Lock()
+		batch.committed[topic] = true
+		batch.mu.Unlock()
 	}
 }
 
@@ -84,7 +119,12 @@ func (c countingLookup) noteSpent(ctx context.Context, payload *engine.OutputSpe
 	}
 	topic, txid, vout, spender := payload.Topic, payload.Outpoint.Txid.String(), payload.Outpoint.Index, payload.SpendingTxid.String()
 	report := c.spent
+	key := spentNoticeKey{topic, txid, spender, vout}
 	batch.mu.Lock()
-	batch.notices = append(batch.notices, func() { report(topic, txid, vout, spender) })
-	batch.mu.Unlock()
+	defer batch.mu.Unlock()
+	if _, seen := batch.seen[key]; seen {
+		return
+	}
+	batch.seen[key] = struct{}{}
+	batch.notices = append(batch.notices, spentNotice{topic, func() { report(topic, txid, vout, spender) }})
 }

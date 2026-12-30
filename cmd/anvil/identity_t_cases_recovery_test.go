@@ -27,8 +27,8 @@ func identityTRecoveryCuts(t *testing.T, kind faultKind, goodRule, badRule strin
 	identityTLegacyDB(t, dir, f,
 		identityTLegacyRow{tx: conforming, noItem: true},
 		identityTLegacyRow{tx: refused})
-	// Record a clean boot and replay all journal cut positions through
-	// another boot. Main may have no conversion writes to enumerate.
+	// The applied conforming output is missing its identity row. Keep this
+	// fixture on the identity verify pass and trace every boot write.
 	checkBoot := func(t *testing.T, view faultView) error {
 		t.Helper()
 		require.Len(t, view.Lookup, 2*len(identityTLookups))

@@ -3,10 +3,12 @@ package storage
 
 import (
 	"fmt"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -23,6 +25,7 @@ type Storage struct {
 	clock func() time.Time
 
 	insertMu                    sync.Mutex
+	completion                  completionCounters
 	topicSizeObserverMu         sync.RWMutex
 	topicSizeObservers          map[string]func(TopicSize)
 	topicSizeTrustMu            sync.RWMutex
@@ -58,14 +61,28 @@ type Storage struct {
 // separate boot step because it needs the node's named-peer configuration.
 func New(db *leveldb.DB) *Storage { return newStorage(db) }
 
+// NewForBoot leaves completion counts unavailable until engine boot finishes.
+func NewForBoot(db database) *Storage { return makeStorage(db) }
+
 func newStorage(db database) *Storage {
-	return &Storage{
-		db:                 db,
+	s := makeStorage(db)
+	s.LoadCompletionCounts(true, nil)
+	return s
+}
+
+func makeStorage(db database) *Storage {
+	s := &Storage{
+		db:                 completionReadDB{db},
 		topicSizeObservers: make(map[string]func(TopicSize)),
 		rebuiltTopicSizes:  make(map[string]bool),
 		inboundDefault:     provenance.IngressPublic,
 		protectedTopic:     make(map[string]struct{}),
 	}
+	// A failed migration leaves the counters unavailable. A later writer retries.
+	if err := s.initializeAbandonmentCounts(); err != nil {
+		slog.Warn("overlay abandonment count backfill failed", "error_class", errclass.ErrorClass(err))
+	}
+	return s
 }
 
 // SetClock overrides the admission-score clock for tests.

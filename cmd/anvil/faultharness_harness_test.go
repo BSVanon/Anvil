@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,6 +41,7 @@ type faultNode struct {
 	journal       *faultJournal
 	logs          faultLogBuffer
 	passDone      <-chan struct{}
+	closing       sync.Mutex
 	configure     func(*nodeRuntime)
 	beforeOverlay func(*nodeRuntime)
 }
@@ -107,7 +109,8 @@ func (n *faultNode) boot() {
 		n.configure(n.rt)
 	}
 	n.api = api.NewServer(api.ServerConfig{Logger: logger, HeaderStore: hs, AuthToken: faultOperatorToken,
-		Admin: api.AdminConfig{TopicBoot: n.rt.declaredBoot, TopicHealth: health.Default},
+		Admin: api.AdminConfig{TopicBoot: n.rt.declaredBoot, TopicHealth: health.Default, TopicCompletion: n.rt.anvilStore,
+			RepairOverlayCompletion: n.rt.overlayCompletionRepair()},
 	})
 	n.rt.v3Handlers.Register(n.api.Mux(), n.api.CorsWrap)
 	n.rt.legacyShim.Register(n.api.Mux(), n.api.CorsWrap)
@@ -115,6 +118,11 @@ func (n *faultNode) boot() {
 }
 
 func (n *faultNode) close() {
+	// An asynchronous shutdown may still own the runtime during test cleanup.
+	if !n.closing.TryLock() {
+		return
+	}
+	defer n.closing.Unlock()
 	if n.rt != nil {
 		n.api.Close()
 		n.rt.close()

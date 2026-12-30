@@ -8,13 +8,12 @@ import (
 	"log/slog"
 	"math"
 
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
-	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 
-	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -111,61 +110,6 @@ func (s *Storage) UpdateOutputBlockHeight(
 		return fmt.Errorf("storage: put record: %w", err)
 	}
 	return nil
-}
-
-// InsertAppliedTransaction records that a (topic, txid) pair has been
-// processed. Idempotent.
-func (s *Storage) InsertAppliedTransaction(
-	ctx context.Context,
-	tx *overlay.AppliedTransaction,
-) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if tx == nil || tx.Txid == nil {
-		return errors.New("storage: nil applied transaction")
-	}
-	if err := s.db.Put(appliedKey(tx.Topic, tx.Txid), nil, nil); err != nil {
-		return fmt.Errorf("storage: put applied: %w", err)
-	}
-	// InsertAppliedTransaction is the engine's final commit step for this topic:
-	// the admitted outputs are now durably persisted and indexed (discoverable).
-	// Signal the legacy /overlay/submit handler (if it registered a notifier on
-	// the context) that THIS topic is durably committed, so it can ack once every
-	// submitted topic has committed while best-effort cross-node propagation
-	// finishes in the background.
-	overlayctx.NotifyTopicCommitted(ctx, tx.Topic)
-	return nil
-}
-
-// DoesAppliedTransactionExist returns true if the (topic, txid) pair has
-// been recorded as applied.
-func (s *Storage) DoesAppliedTransactionExist(
-	ctx context.Context,
-	tx *overlay.AppliedTransaction,
-) (bool, error) {
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-	if tx == nil || tx.Txid == nil {
-		return false, errors.New("storage: nil applied transaction")
-	}
-	_, err := s.db.Get(appliedKey(tx.Topic, tx.Txid), nil)
-	if err == nil {
-		// Already applied to this topic in a prior submit — i.e. durably
-		// committed before this request even arrived. The engine treats it as a
-		// duplicate and skips the commit loop for this topic, so it would never
-		// reach InsertAppliedTransaction. Signal the legacy /overlay/submit
-		// handler here so its all-topics-committed accounting still completes for
-		// re-submits (which is exactly what a client retry after a slow response
-		// looks like). No-op when no notifier is registered.
-		overlayctx.NotifyTopicCommitted(ctx, tx.Topic)
-		return true, nil
-	}
-	if errors.Is(err, leveldb.ErrNotFound) {
-		return false, nil
-	}
-	return false, fmt.Errorf("storage: get applied: %w", err)
 }
 
 // UpdateLastInteraction stores the peer-interaction score (Unix epoch

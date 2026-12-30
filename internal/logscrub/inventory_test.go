@@ -294,7 +294,7 @@ func checkInventory(sites []logSite, messageTable, exceptions string) []string {
 				continue
 			}
 			fields := strings.Split(line, "\t")
-			if len(fields) < 2 || len(fields) > 3 || fields[1] == "" || rows[fields[0]] != nil {
+			if len(fields) < 2 || len(fields) == 4 || len(fields) > 5 || fields[1] == "" || rows[fields[0]] != nil {
 				problems = append(problems, "invalid or duplicate inventory entry: "+line)
 				continue
 			}

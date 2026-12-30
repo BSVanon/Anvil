@@ -11,7 +11,6 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/netguard"
-	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/BSVanon/Anvil/internal/version"
@@ -66,8 +65,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	// Overlay lookup-notify error rate — the node flags its own indexing
 	// failures (e.g. the V1-BEEF parse bug) via /status + `anvil doctor`,
 	// instead of them only landing in logs nobody watches until an outsider does.
-	oh := health.Default.Snapshot()
+	oh, lookupWarnings := s.overlayLookupHealth()
 	resp["overlay_health"] = oh
+	warnings = append(warnings, lookupWarnings...)
 	if cs := s.contentServer.ServeStatus(); cs != nil { // [content] serve, when not "all"
 		resp["content"] = cs
 	}

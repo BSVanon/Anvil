@@ -21,6 +21,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
@@ -110,6 +111,7 @@ func (f declaredCompleteFixture) insert(t *testing.T, topic, service string, tx 
 		svc, _ := f.eng.GetLookupService(service)
 		require.NoError(t, svc.OutputAdmittedByTopic(t.Context(), &engine.OutputAdmittedByTopic{Topic: topic, AtomicBEEF: atomic}))
 	}
+	require.NoError(t, f.store.InsertAppliedTransaction(t.Context(), &overlay.AppliedTransaction{Topic: topic, Txid: tx.TxID()}))
 }
 
 func (f declaredCompleteFixture) check(t *testing.T, question, complete, total string, check func(string, []byte)) {
@@ -158,7 +160,9 @@ func TestCompleteDeclaredHolder(t *testing.T) {
 		f.insert(t, holderTopic, holderService, tx, true)
 		if i == 0 {
 			op := &transaction.Outpoint{Txid: *tx.TxID()}
-			require.NoError(t, f.store.MarkUTXOsAsSpent(t.Context(), []*transaction.Outpoint{op}, holderTopic, tx.TxID()))
+			spender := *tx.TxID()
+			spender[0] ^= 1
+			require.NoError(t, f.store.MarkUTXOsAsSpent(t.Context(), []*transaction.Outpoint{op}, holderTopic, &spender))
 			topic := holderTopic
 			stored, err := f.store.FindOutput(t.Context(), op, &topic, nil, false)
 			require.NoError(t, err)

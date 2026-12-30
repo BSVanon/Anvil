@@ -45,16 +45,20 @@ func TestWriteToRetiredLookupPrefixRebuildsMigratedCompletion(t *testing.T) {
 	if complete, err := fixture.db.Has(marker, nil); err != nil || complete {
 		t.Fatalf("invalidated completion=%t error=%v", complete, err)
 	}
+	var service *declaredlookup.LookupService
 	bootEngine(t, fixture, func(_ []declared.Loaded, _ []declared.Refused, services map[string]*declaredlookup.LookupService, warnings map[string]bool) {
 		if warnings[declaration.Manager] {
 			t.Fatalf("reindex_suggested=%v", warnings)
 		}
-		service := services[declaration.Service]
-		assertQueryCount(t, service, declaration.Service, `{"list":"all"}`, 1)
-		if current, err := service.HasCurrentCoverage(); err != nil || !current {
-			t.Fatalf("rebuilt coverage=%t error=%v", current, err)
+		service = services[declaration.Service]
+		if current, err := service.HasCurrentCoverage(); err != nil || current {
+			t.Fatalf("coverage during boot=%t error=%v", current, err)
 		}
 	})
+	assertQueryCount(t, service, declaration.Service, `{"list":"all"}`, 1)
+	if current, err := service.HasCurrentCoverage(); err != nil || !current {
+		t.Fatalf("rebuilt coverage=%t error=%v", current, err)
+	}
 }
 
 func TestConflictingDeclarationIsRefusedWithoutStoppingOtherSeeds(t *testing.T) {

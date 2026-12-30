@@ -67,8 +67,11 @@ func (s *Storage) deleteTopic(ctx context.Context, topic string, write func(*lev
 			return errDeleteTopicNoProgress
 		}
 	}
+	if err := s.deleteTopicCompletion(ctx, topic, write); err != nil {
+		return fmt.Errorf("storage: sweep topic completion: %w", err)
+	}
 	for _, family := range []string{
-		prefixConsumer, prefixTopicIndex, prefixMerkleIndex, prefixApplied,
+		prefixConsumer, prefixTopicIndex, prefixMerkleIndex,
 		prefixProtected, prefixPublicScore,
 	} {
 		if err := s.deleteTopicPrefix(ctx, []byte(family+topic+":"), write); err != nil {
@@ -76,6 +79,47 @@ func (s *Storage) deleteTopic(ctx context.Context, topic string, write func(*lev
 		}
 	}
 	return s.ResetTopicSize(topic)
+}
+
+func (s *Storage) deleteTopicCompletion(ctx context.Context, topic string, write func(*leveldb.Batch) error) error {
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
+	owed := []byte(owedPrefix + topic + ":")
+	applied := []byte(prefixApplied + topic + ":")
+	for {
+		iter := s.db.NewIterator(util.BytesPrefix(owed), nil)
+		batch := new(leveldb.Batch)
+		valid := 0
+		for iter.Next() && batch.Len() < deleteTopicBatchMax {
+			if err := ctx.Err(); err != nil {
+				iter.Release()
+				return err
+			}
+			pair, validKey := parseOwedKey(iter.Key())
+			if validKey && pair.Topic != topic {
+				continue
+			}
+			batch.Delete(iter.Key())
+			if validKey {
+				valid++
+				batch.Delete(appliedKey(topic, &pair.Txid))
+			}
+		}
+		err := iter.Error()
+		iter.Release()
+		if err != nil {
+			return err
+		}
+		if batch.Len() == 0 {
+			return s.deleteTopicPrefix(ctx, applied, write)
+		}
+		if err := write(batch); err != nil {
+			return err
+		}
+		if valid != 0 {
+			s.changeOwed(topic, -valid)
+		}
+	}
 }
 
 func (s *Storage) topicOutputPage(ctx context.Context, prefix []byte) ([]topicOutput, error) {

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -60,6 +61,8 @@ type Error struct {
 	Message string
 }
 
+func (e *Error) ErrorClass() string { return string(e.Code) }
+
 func (e *Error) Error() string { return string(e.Code) + ": " + e.Message }
 
 func invalidQuery() error {
@@ -72,16 +75,17 @@ func queryTooBroad() error {
 
 var (
 	// ErrQuotaExceeded is returned when an admission would cross TopicMaxBytes.
-	ErrQuotaExceeded   = errors.New("declared lookup topic quota exceeded")
-	errBadService      = errors.New("declared lookup service does not match")
-	errBadEvent        = errors.New("declared lookup event is invalid")
+	ErrQuotaExceeded   = &errclass.FixedClass{Class: "lookup_quota", Message: "declared lookup topic quota exceeded"}
+	errBadService      = &errclass.FixedClass{Class: "lookup_service", Message: "declared lookup service does not match"}
+	errBadEvent        = &errclass.FixedClass{Class: "bad_declared_event", Message: "declared lookup event is invalid"}
 	errBadStore        = errors.New("declared lookup storage record is invalid")
 	errBadNamespace    = errors.New("declared lookup namespace is invalid")
-	errClearIncomplete = errors.New("declared lookup clear did not finish")
+	errClearIncomplete = &errclass.FixedClass{Class: "lookup_service_failed", Message: "declared lookup clear did not finish"}
 )
 
 // LookupService is a canonical engine lookup service backed by LevelDB.
 type LookupService struct {
+	generation    atomic.Uint64
 	declaration   *declared.Declaration
 	db            *leveldb.DB
 	extractor     Extractor

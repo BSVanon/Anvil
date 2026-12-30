@@ -1,4 +1,4 @@
-// Package enginelog quiets two expected, high-volume classes of Error record
+// Package enginelog handles expected Error records
 // the overlay engine (github.com/bsv-blockchain/go-overlay-services) emits:
 // storage lookups whose contexts were cancelled or timed out, and its
 // SyncAdvertisements create call (engine.go:962) while Anvil's advertisement
@@ -15,6 +15,8 @@ import (
 	"log"
 	"log/slog"
 	"strings"
+
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 )
 
 // ErrAdvertMintPaused is returned when an advertisement create is intentionally
@@ -86,6 +88,22 @@ func (h *quietCancel) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h *quietCancel) Handle(ctx context.Context, r slog.Record) error {
+	if err := recordError(r); errors.Is(err, overlayctx.ErrAppliedInFlight) {
+		if !onlyAppliedFence(err) {
+			return h.inner.Handle(ctx, r)
+		}
+		// The pinned engine logs at the storage call site, and again at
+		// its advertisement boundary. Keep the first classified record.
+		switch r.Message {
+		case "failed to insert outputs", "failed to mark UTXOs as spent":
+			r = slog.NewRecord(r.Time, r.Level, "overlay submit hit the applied fence", r.PC)
+			r.AddAttrs(slog.String("error_class", "applied_in_flight"))
+			return h.inner.Handle(ctx, r)
+		default:
+			return nil
+		}
+	}
+
 	if r.Level == slog.LevelError && shouldDowngrade(r) {
 		r.Level = slog.LevelDebug
 		if !h.inner.Enabled(ctx, slog.LevelDebug) {
@@ -93,6 +111,25 @@ func (h *quietCancel) Handle(ctx context.Context, r slog.Record) error {
 		}
 	}
 	return h.inner.Handle(ctx, r)
+}
+
+func onlyAppliedFence(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		children := joined.Unwrap()
+		if len(children) == 0 {
+			return false
+		}
+		for _, child := range children {
+			if !onlyAppliedFence(child) {
+				return false
+			}
+		}
+		return true
+	}
+	if child := errors.Unwrap(err); child != nil {
+		return onlyAppliedFence(child)
+	}
+	return errors.Is(err, overlayctx.ErrAppliedInFlight)
 }
 
 func shouldDowngrade(r slog.Record) bool {

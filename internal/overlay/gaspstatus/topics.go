@@ -1,5 +1,11 @@
 package gaspstatus
 
+import (
+	"net/http"
+
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+)
+
 const TopicSyncDoneHeader = "X-Overlay-Gasp-Topic-Sync-Done"
 
 // RecordTopicSuccess marks a topic as synced for the lifetime of this tracker.
@@ -17,6 +23,7 @@ func (t *Tracker) RecordTopicSuccess(topic string) {
 type LookupReadiness struct {
 	Tracker       *Tracker
 	ServiceTopics map[string][]string
+	Completion    overlayctx.CompletionClaims
 }
 
 // HeaderValue returns the readiness of all topics the service indexes, or an
@@ -25,6 +32,7 @@ func (r *LookupReadiness) HeaderValue(service string) string {
 	if r == nil || len(r.ServiceTopics[service]) == 0 {
 		return ""
 	}
+	claim := overlayctx.BeginCompletionClaim(r.Completion, r.ServiceTopics[service]...)
 	t := r.Tracker
 	if t == nil {
 		return "false"
@@ -36,5 +44,59 @@ func (r *LookupReadiness) HeaderValue(service string) string {
 			return "false"
 		}
 	}
+	if !claim() {
+		return "false"
+	}
 	return "true"
+}
+
+// LookupClaims checks cached readiness and completeness as the status line
+// is written, after selection, hydration and encoding have all finished.
+type LookupClaims struct {
+	http.ResponseWriter
+	readiness *LookupReadiness
+	global    func() bool
+	topic     func() bool
+	written   bool
+}
+
+func (r *LookupReadiness) BracketLookup(w http.ResponseWriter) *LookupClaims {
+	c := &LookupClaims{ResponseWriter: w, readiness: r}
+	if r != nil && r.Completion != nil {
+		c.global = r.Completion.BeginCompletionClaim()
+	}
+	return c
+}
+
+func (c *LookupClaims) Select(service string) {
+	if c.global != nil {
+		c.topic = c.readiness.Completion.BeginCompletionClaim(c.readiness.ServiceTopics[service]...)
+	}
+}
+
+func (c *LookupClaims) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+func (c *LookupClaims) WriteHeader(status int) {
+	if !c.written {
+		c.written = true
+		h := c.Header()
+		if name := "X-Overlay-Gasp-Initial-Sync-Done"; h.Get(name) == "true" && c.global != nil && !c.global() {
+			h.Set(name, "false")
+		}
+		if c.topic != nil && !c.topic() {
+			for _, name := range []string{TopicSyncDoneHeader, "X-Overlay-Complete"} {
+				if h.Get(name) == "true" {
+					h.Set(name, "false")
+				}
+			}
+		}
+	}
+	c.ResponseWriter.WriteHeader(status)
+}
+
+func (c *LookupClaims) Write(body []byte) (int, error) {
+	if !c.written {
+		c.WriteHeader(http.StatusOK)
+	}
+	return c.ResponseWriter.Write(body)
 }

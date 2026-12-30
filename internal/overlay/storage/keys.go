@@ -73,7 +73,7 @@ func KeyPrefixes() []string {
 		prefixBEEF, prefixGASPNodeSize, prefixAncillary, prefixTxConsumed, prefixConsumer,
 		prefixApplied, prefixPeer, prefixMemberCursor,
 		prefixProtected, prefixPublicScore, prefixProvState, prefixTopicSize, prefixTopicOverhead,
-		prefixIndexIncomplete,
+		prefixIndexIncomplete, owedPrefix,
 	}
 }
 

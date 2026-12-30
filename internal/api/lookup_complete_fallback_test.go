@@ -13,12 +13,12 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
-	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/util"
@@ -187,23 +187,37 @@ func checkCompleteFallbackRestart(t *testing.T, beforeMarkers bool) {
 		_, err := eng.Submit(t.Context(), good, engine.SubmitModeHistorical, nil)
 		require.NoError(t, err)
 		indexed = op.String()
+		if beforeMarkers {
+			// v3.10.3 could leave stored membership without an index row,
+			// marker or completion debt after a failed notification.
+			beef, _, txid, err := transaction.ParseBeef(tagged.Beef)
+			require.NoError(t, err)
+			ctx, store, topic := t.Context(), storage.New(db), topics.UMPTopicName
+			require.NoError(t, store.InsertOutputs(ctx, topic, txid, []uint32{unindexed.Index}, nil, beef, nil))
+			overlaytest.RemoveLegacyFailedPairCompletion(t, db, topic, txid)
+			owed, err := store.HasOwed(topic, txid)
+			require.NoError(t, err)
+			require.False(t, owed)
+			applied, err := store.DoesAppliedTransactionExist(ctx, &overlay.AppliedTransaction{Topic: topic, Txid: txid})
+			require.NoError(t, err)
+			require.False(t, applied)
+			require.False(t, health.Default.Snapshot().LookupIndexIncomplete)
+			return
+		}
 		name := topics.UMPLookupServiceName
 		service, ok := eng.GetLookupService(name)
 		require.True(t, ok)
 		fault := readOnlyOnAdmission{LookupService: service, db: db}
-		if beforeMarkers {
-			// v3.10.3 used the same storage and UMP index writers, with no
-			// marker written after a failed lookup notification.
-			fault.LookupService = lookups.NewUMPLookupService(db)
-		} else {
-			info, err := os.Stat(path)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, os.Chmod(path, info.Mode().Perm())) }()
-			fault.afterReadOnly = func() { require.NoError(t, os.Chmod(path, 0500)) }
-		}
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, os.Chmod(path, info.Mode().Perm())) }()
+		fault.afterReadOnly = func() { require.NoError(t, os.Chmod(path, 0500)) }
 		eng.RegisterLookupService(name, fault)
 		_, _ = eng.Submit(t.Context(), tagged, engine.SubmitModeHistorical, nil)
-		require.Equal(t, !beforeMarkers, health.Default.Snapshot().LookupIndexIncomplete)
+		require.False(t, health.Default.Snapshot().LookupIndexIncomplete)
+		owed, err := storage.New(db).HasOwed(topics.UMPTopicName, &unindexed.Txid)
+		require.NoError(t, err)
+		require.True(t, owed)
 	}))
 	eng, db := openCompleteFallbackEngine(t, path, head)
 	store := storage.New(db)
@@ -215,7 +229,8 @@ func checkCompleteFallbackRestart(t *testing.T, beforeMarkers bool) {
 	require.NoError(t, err)
 	require.False(t, marked)
 	require.False(t, health.Default.Snapshot().LookupIndexIncomplete)
-	checkCompleteFallback(t, eng, completePresentation, completeRecovery, unindexed, []string{indexed}, nil)
+	checkCompleteFallback(t, eng, completePresentation, completeRecovery, unindexed,
+		[]string{indexed, unindexed.String()}, []string{unindexed.String()})
 }
 
 func TestCompleteLookupFallbackWrongHashRows(t *testing.T) {

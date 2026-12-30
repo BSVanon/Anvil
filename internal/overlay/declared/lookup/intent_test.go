@@ -4,9 +4,50 @@ import (
 	"context"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/stretchr/testify/require"
 )
+
+type countedOwedStorage struct {
+	engine.Storage
+	record storage.OwedRecord
+	reads  int
+}
+
+func (s *countedOwedStorage) ReadOwed(storage.OwedPair) (*storage.OwedRecord, error) {
+	s.reads++
+	return &s.record, nil
+}
+
+func (*countedOwedStorage) HasOwed(string, *chainhash.Hash) (bool, error) { return true, nil }
+
+func TestPendingIntentReadsOwedOnce(t *testing.T) {
+	for _, phase := range []string{"boot", "reconcile"} {
+		t.Run(phase, func(t *testing.T) {
+			db, _ := fixtureDB(t)
+			defer db.Close()
+			decl := fixtureDeclaration()
+			winner, loser := testIntentToken(1), testIntentToken(2)
+			vouts := []uint32{0, 1, 2}
+			store := &countedOwedStorage{record: storage.OwedRecord{Vouts: vouts, Intent: &winner}}
+			options := Options{Storage: store}
+			svc := fixtureService(t, db, decl, options)
+			txid := fixtureTx(t, `{"tag":"A","group":"x","rank":1}`).TxID()
+			require.NoError(t, svc.PrepareTransitions(txid, winner, vouts, nil))
+			require.NoError(t, svc.PrepareTransitions(txid, loser, vouts, nil))
+			if phase == "boot" {
+				svc = fixtureService(t, db, decl, options)
+			} else {
+				require.NoError(t, svc.ReconcileAttempt(loser, nil, nil))
+			}
+			assertPendingCount(t, svc, len(vouts))
+			require.Equal(t, 1, store.reads)
+		})
+	}
+}
 
 func TestNormalAdmissionRetiresPendingIntent(t *testing.T) {
 	db, _ := fixtureDB(t)

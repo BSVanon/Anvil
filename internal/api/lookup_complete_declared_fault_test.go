@@ -87,12 +87,12 @@ func TestCompleteDeclaredAdmissionFailureRestart(t *testing.T) {
 					}
 					dirty, err := f.index.Has([]byte(f.namespace+"\x00d"), nil)
 					require.NoError(t, err)
-					require.Equal(t, fault == "index write", dirty)
+					require.False(t, dirty)
 					pending := f.index.NewIterator(util.BytesPrefix([]byte(f.namespace+"\x00n:")), nil)
 					hasPending, pendingErr := pending.First(), pending.Error()
 					pending.Release()
 					require.NoError(t, pendingErr)
-					require.Equal(t, fault == "all notification writes", hasPending)
+					require.True(t, hasPending)
 				}
 				topic := goldenDeclaredTopic
 				stored, err := f.store.FindOutput(t.Context(), &transaction.Outpoint{Txid: *tx.TxID()}, &topic, nil, true)
@@ -103,13 +103,9 @@ func TestCompleteDeclaredAdmissionFailureRestart(t *testing.T) {
 			})
 			t.Run("after restart", func(t *testing.T) {
 				f := declaredCompleteSetup(t, dir, goldenDeclaredTopic, goldenDeclaredService, raw)
-				if fault == "legacy unmarked gap" {
-					f.check(t, question, "true", "1", func(wire string, body []byte) {
-						require.Equal(t, []string{storedID}, declaredAnswerIDs(t, wire, body))
-					})
-				} else {
-					f.check(t, question, "false", "0", nil)
-				}
+				f.check(t, question, "true", "1", func(wire string, body []byte) {
+					require.Equal(t, []string{storedID}, declaredAnswerIDs(t, wire, body))
+				})
 			})
 		})
 	}

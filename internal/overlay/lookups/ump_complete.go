@@ -48,6 +48,9 @@ func (s *UMPLookupService) CompleteExact(question *lookup.LookupQuestion) bool {
 	return selection.exact != nil
 }
 
+// IndexGeneration changes after a successful primary index mutation.
+func (s *UMPLookupService) IndexGeneration() uint64 { return s.generation.Load() }
+
 func (s *UMPLookupService) LookupAll(ctx context.Context, question *lookup.LookupQuestion) ([]lookup.LookupFormula, int, bool, error) {
 	selection, err := selectUMP(question)
 	if err != nil {

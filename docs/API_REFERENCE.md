@@ -2287,6 +2287,22 @@ installing marker is present or unreadable.
 
 ### `GET /admin/doctor` structured report (v3.9.0+)
 
+Operators can read unresolved index failures with `GET /admin/doctor/overlay-completion`.
+When the overlay engine is running and completion abandonment counters are unavailable,
+`overlay.index_completion_abandoned` warns with `index_completion_abandonment_unreadable` and omits both counts.
+The row's `legacy_without_beef` field counts older topic and transaction pairs kept without their transaction data.
+Lookup answers already omit those records. No action is needed. The row's status depends on the active abandonment `count`.
+The row uses `damaged_primary` for terminal damage to stored completion data and
+`bookkeeping_reset` when an unrecoverable counter was reset. If both are active,
+`bookkeeping_reset` takes precedence. The report gives the active count and a fixed
+summary. Individual dispositions are available through the operator repair route.
+`POST /admin/doctor/overlay-completion` runs one repair pass and returns HTTP
+204. If a pass is already running, it returns HTTP 503 with code
+`overlay_completion_repair_busy`. `anvil doctor --yes` runs the pass and then
+reads the `abandoned` list.
+Entries contain `Topic`, `Txid`, `error_class`, and, when known, `vout` and
+`service`. The doctor report and public status warning count unresolved entries.
+
 The authenticated doctor route preserves the existing `checks`,
 `config_warnings`, and `runtime_warnings` fields and adds a structured report:
 
@@ -2527,6 +2543,8 @@ unchanged.
 | `overlay.declared_advert_retention` | a declaration is retained or retention storage is unavailable | `topic:string`, `refusal_code:string` | warn when advertisements are retained or withdrawal is paused |
 | `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
 | `overlay.lookup_index_incomplete` | overlay runtime state is available | — | warn when a built-in lookup index may be incomplete |
+| `overlay.index_completion_pending` | overlay runtime state is available | `count:integer` | warn while index completion is pending |
+| `overlay.index_completion_abandoned` | overlay runtime state is available | `count:integer`, `legacy_without_beef:integer` | warn when index completion work was abandoned |
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |
 | `overlay.member_peer` | named peers are configured | — | warn for a refused or unhealthy member peer |
 | `overlay.member_sync` | named peers are configured | — | warn when named-peer synchronization is unhealthy |

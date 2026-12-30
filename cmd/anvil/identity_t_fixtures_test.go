@@ -18,6 +18,7 @@ import (
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/auth/certificates"
+	"github.com/bsv-blockchain/go-sdk/overlay"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
@@ -143,6 +144,7 @@ type identityTLegacyRow struct {
 	score                                          int64
 	indexes                                        []uint32
 	corruptPrimary, corruptItem, noItem, protected bool
+	callbackFailed                                 bool
 }
 
 func identityTLegacyDB(t *testing.T, dir string, f identityTFixture, rows ...identityTLegacyRow) {
@@ -179,6 +181,11 @@ func identityTLegacyInsert(t *testing.T, store *anvilstorage.Storage, db *leveld
 		indexes = []uint32{0}
 	}
 	require.NoError(t, store.InsertOutputs(ctx, identityTTopic, row.tx.TxID(), indexes, nil, beef, nil))
+	if row.callbackFailed {
+		overlaytest.RemoveLegacyFailedPairCompletion(t, db, identityTTopic, row.tx.TxID())
+	} else {
+		require.NoError(t, store.InsertAppliedTransaction(ctx, &overlay.AppliedTransaction{Topic: identityTTopic, Txid: row.tx.TxID()}))
+	}
 	subject := hex.EncodeToString(f.subjectKey.Compressed())
 	certifier := hex.EncodeToString(f.certifierKey.Compressed())
 	for _, index := range indexes {
@@ -186,7 +193,7 @@ func identityTLegacyInsert(t *testing.T, store *anvilstorage.Storage, db *leveld
 		if row.corruptPrimary {
 			require.NoError(t, db.Put([]byte("ovl3:"+identityTTopic+":"+suffix), []byte("invalid JSON"), nil))
 		}
-		if row.noItem {
+		if row.callbackFailed || row.noItem {
 			continue
 		}
 		record := map[string]any{

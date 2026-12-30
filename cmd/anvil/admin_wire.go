@@ -37,7 +37,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 			return snap.Outstanding, snap.BackfillTerminal, snap.Enabled
 		}
 	}
-	return api.AdminConfig{
+	admin := api.AdminConfig{
 		WalletUnconfirmed: unconfirmed,
 		WalletRepair:      repair,
 		RestartNeededKeys: func() []string {
@@ -123,6 +123,18 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 			return state
 		},
 	}
+	if rt.anvilStore != nil {
+		admin.TopicCompletion = rt.anvilStore
+	}
+	admin.RepairOverlayCompletion = rt.overlayCompletionRepair()
+	return admin
+}
+
+func (rt *nodeRuntime) overlayCompletionRepair() func(context.Context) error {
+	if rt.v3Eng == nil {
+		return nil
+	}
+	return func(ctx context.Context) error { return v3engine.RepairOverlayCompletion(ctx, rt.v3Eng) }
 }
 
 // storedBEEFUnreadable reads the overlay store's count of undecodable stored

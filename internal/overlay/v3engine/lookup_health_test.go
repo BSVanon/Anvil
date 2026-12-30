@@ -92,8 +92,9 @@ func TestSubmitLookupFailureWarnsOnceWithErrorClassOnly(t *testing.T) {
 		}
 		if record.Message == "overlay lookup indexing failed" {
 			count++
-			if record.Level != "WARN" || record.ErrorClass != "other" {
-				t.Errorf("lookup failure record = %s, want WARN with error_class other", scanner.Bytes())
+			// The closed lookup DB is a storage read failure: spec Revision 3.3 T1 classes it storage_read.
+			if record.Level != "WARN" || record.ErrorClass != "storage_read" {
+				t.Errorf("lookup failure record = %s, want WARN with error_class storage_read", scanner.Bytes())
 			}
 		}
 	}

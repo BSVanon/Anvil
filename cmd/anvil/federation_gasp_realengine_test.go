@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -30,12 +31,20 @@ import (
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/stretchr/testify/require"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 	const topic, service = "tm_net", "ls_net"
-	topics := map[string][2]string{topic: {"all_outputs", ""}}
-	a, _, _, sourceStore := newDeclaredKnobEngine(t, topics, "")
+	topics := map[string][]byte{topic: declaredKnobJSON(topic, "all_outputs", "")}
+	db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "source"), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	sourceStore := anvilstorage.New(db)
+	a, _, _, _ := newDeclaredKnobEngineWithConfig(t, topics, nil, false, func(cfg *v3engine.Config) {
+		cfg.Storage = sourceStore
+	})
 	aMux := canonicalGASPMux(a.Engine)
 	aMux.HandleFunc("/lookup", a.Lookup)
 	aServer := httptest.NewServer(aMux)
@@ -66,19 +75,16 @@ func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		require.NoError(t, sourceStore.InsertAppliedTransaction(t.Context(), &overlay.AppliedTransaction{Topic: ad.manager, Txid: txid}))
 	}
 
 	body, tx := declaredKnobBEEF(t, 1)
 	sourceStore.SetClock(func() time.Time { return time.Unix(1000, 0) })
 	submitDeclaredKnobGASP(t, a.Engine, body)
 	// Include a legacy source output that the current declaration refuses.
-	beef, _, _, err := transaction.ParseBeef(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := sourceStore.InsertOutputs(t.Context(), topic, tx.TxID(), []uint32{1}, nil, beef, nil); err != nil {
-		t.Fatal(err)
-	}
+	batch := new(leveldb.Batch)
+	putLegacyOutput(t, batch, topic, identityTPoint(tx, 1), 1000, 0, false)
+	require.NoError(t, db.Write(batch, nil))
 
 	for _, alreadyHeld := range []struct {
 		name string

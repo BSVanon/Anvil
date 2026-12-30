@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	declaredadmission "github.com/BSVanon/Anvil/internal/overlay/declared/admission"
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -46,35 +49,14 @@ func Submit(ctx context.Context, eng *engine.Engine, tagged overlay.TaggedBEEF, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	ctx = markCurrentSubmission(ctx, mode)
-	ctx = submitDecisionContext(ctx, eng, tagged.Topics)
-	if declaredadmission.HasSubmitFilters(ctx) {
-		beef, tx, txid, err := transaction.ParseBeef(tagged.Beef)
-		if err != nil {
-			return nil, err
-		}
-		if tx == nil {
-			return nil, engine.ErrInvalidBeef
-		}
-		ctx = sidecar.WithAdmissionSubject(ctx, txid, nil, beef.Clone())
-		return SubmitParsedBeef(ctx, eng, beef, txid, tagged.Topics, tagged.Beef, tagged.OffChainValues, mode, onSteakReady)
-	}
-	attemptCtx, coord, err := beginSubmitAttempt(ctx, eng)
+	beef, tx, txid, err := transaction.ParseBeef(tagged.Beef)
 	if err != nil {
 		return nil, err
 	}
-	attemptCtx, spent := withSpentBatch(attemptCtx)
-	returned := false // stays false when the engine panics, so a panic reports nothing
-	defer func() {
-		if errors.Is(err, ErrDeclaredStorageFull) {
-			coord.recordStoredBytesRefusal(err, tagged.Topics)
-		}
-		err = errors.Join(err, coord.finish(attemptCtx))
-		spent.release(err, returned)
-	}()
-	steak, err = eng.Submit(attemptCtx, tagged, mode, onSteakReady)
-	returned = true
-	return steak, err
+	if tx == nil {
+		return nil, engine.ErrInvalidBeef
+	}
+	return SubmitParsedBeef(ctx, eng, beef, txid, tagged.Topics, tagged.Beef, tagged.OffChainValues, mode, onSteakReady)
 }
 
 // markCurrentSubmission tells the topic managers a submit is new to this node
@@ -129,15 +111,27 @@ func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction
 	if err != nil {
 		return nil, err
 	}
-	attemptCtx, spent := withSpentBatch(attemptCtx)
+	var spent []*spentBatch
 	returned := false // stays false when the engine panics, so a panic reports nothing
 	defer func() {
 		if errors.Is(err, ErrDeclaredStorageFull) {
 			coord.recordStoredBytesRefusal(err, topics)
 		}
-		err = errors.Join(err, coord.finish(attemptCtx))
-		spent.release(err, returned)
+		finishErr := coord.finish(attemptCtx)
+		steak, err = submitResult(steak, err, finishErr, topics)
+		if returned && err == nil && onSteakReady != nil && steak != nil {
+			onSteakReady(&steak)
+		}
+		for _, batch := range spent {
+			batch.release(err, returned)
+		}
 	}()
+	attemptCtx = overlayctx.WithAdmissionBEEFLength(attemptCtx, len(atomicBeef))
+	topics = distinctSubmitTopics(topics)
+	completion := completionFor(eng)
+	if err = completion.submitTopics(attemptCtx, eng, topics, txid, false); err != nil {
+		return nil, err
+	}
 	ctx = submitDecisionContext(attemptCtx, eng, topics)
 	if declaredadmission.HasSubmitFilters(ctx) && beef != nil {
 		if len(atomicBeef) == 0 {
@@ -146,16 +140,84 @@ func SubmitParsedBeef(ctx context.Context, eng *engine.Engine, beef *transaction
 			ctx = sidecar.WithAdmissionSubject(ctx, txid, atomicBeef, nil)
 		}
 	}
-	if broadcaster, ok := currentSubmitBroadcaster(ctx, eng, mode); ok && beef != nil {
-		if tx := beef.FindTransactionByHash(txid); tx != nil {
-			var finish func()
-			ctx, finish = broadcaster.begin(ctx, tx)
-			defer finish()
+
+	ready := onSteakReady
+	if ready != nil {
+		onSteakReady = func(steak *overlay.Steak) {
+			call := ready
+			ready = nil
+			if call != nil {
+				call(steak)
+			}
 		}
 	}
-	steak, err = eng.SubmitParsedBeef(ctx, beef, txid, topics, atomicBeef, offChainValues, mode, onSteakReady)
-	returned = true
-	return steak, err
+	var finishBroadcast, finishSubmit func()
+	defer func() {
+		if finishSubmit != nil {
+			finishSubmit()
+		}
+		if finishBroadcast != nil {
+			finishBroadcast()
+		}
+	}()
+	for attempt := 0; ; attempt++ {
+		runCtx, batch := withSpentBatch(ctx)
+		runCtx, finishBroadcast = beginParsedBroadcast(runCtx, eng, beef, txid, mode)
+		finishSubmit = completion.trackSubmit(topics, txid)
+		steak, err = eng.SubmitParsedBeef(runCtx, beef, txid, topics, atomicBeef, offChainValues, mode, onSteakReady)
+		finishSubmit()
+		finishSubmit = nil
+		if finishBroadcast != nil {
+			finishBroadcast()
+			finishBroadcast = nil
+		}
+		if errors.Is(err, storage.ErrAppliedInFlight) {
+			batch.keepCommitted()
+			spent = append(spent, batch)
+			if attempt < len(topics) {
+				// The legacy early ack snapshot belongs to the first run.
+				// Once fenced, use the authoritative result of the rerun.
+				ctx = overlayctx.WithTopicCommitNotifier(ctx, func(string) {})
+				continue
+			}
+		} else {
+			spent = append(spent, batch)
+			if err != nil {
+				_ = completion.submitTopics(attemptCtx, eng, topics, txid, true)
+			}
+		}
+		returned = true
+		return steak, err
+	}
+}
+
+func beginParsedBroadcast(ctx context.Context, eng *engine.Engine, beef *transaction.Beef, txid *chainhash.Hash, mode engine.SumbitMode) (context.Context, func()) {
+	if broadcaster, ok := currentSubmitBroadcaster(ctx, eng, mode); ok && beef != nil {
+		if tx := beef.FindTransactionByHash(txid); tx != nil {
+			return broadcaster.begin(ctx, tx)
+		}
+	}
+	return ctx, nil
+}
+
+func distinctSubmitTopics(topics []string) []string {
+	seen := make(map[string]struct{}, len(topics))
+	return slices.DeleteFunc(slices.Clone(topics), func(topic string) bool {
+		_, duplicate := seen[topic]
+		seen[topic] = struct{}{}
+		return duplicate
+	})
+}
+
+func submitResult(steak overlay.Steak, err, finishErr error, topics []string) (overlay.Steak, error) {
+	if finishErr == nil && errors.Is(err, storage.ErrAppliedInFlight) {
+		duplicate := make(overlay.Steak, len(topics))
+		for _, topic := range topics {
+			duplicate[topic] = &overlay.AdmittanceInstructions{}
+		}
+		return duplicate, nil
+	}
+	return steak, errors.Join(err, finishErr)
 }
 
 func currentSubmitBroadcaster(ctx context.Context, eng *engine.Engine, mode engine.SumbitMode) (*submitBroadcaster, bool) {

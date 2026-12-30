@@ -56,7 +56,7 @@ func identityTGASPServe(t *testing.T) error {
 	protected := f.tx(t, 33, true)
 	protectedPoint := identityTPoint(protected, 0)
 	dir := t.TempDir()
-	identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: batch, indexes: indexes, noItem: true},
+	identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: batch, indexes: indexes, callbackFailed: true},
 		identityTLegacyRow{tx: tailTx, noItem: true, score: 1_700_000_002},
 		identityTLegacyRow{tx: protected, protected: true, score: 1_700_000_004})
 	n := newFaultNode(t, dir, nil, true)

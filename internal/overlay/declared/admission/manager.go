@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -25,14 +26,14 @@ const (
 
 var (
 	errCanceled       = errors.New("declared admission canceled")
-	errNilContext     = errors.New("declared admission context is nil")
+	errNilContext     = &errclass.FixedClass{Class: "lookup_admission_context", Message: "declared admission context is nil"}
 	errNilDeclaration = errors.New("declared admission declaration is nil")
 	errNilTransaction = errors.New("declared admission transaction is nil")
 	errNilBEEF        = errors.New("declared admission BEEF is nil")
 	errNilTxID        = errors.New("declared admission transaction id is nil")
 	errTxNotFound     = errors.New("declared admission transaction is absent from BEEF")
-	errPanic          = errors.New("declared admission recovered a panic")
-	errCryptoLimit    = errors.New("declared admission crypto limit reached")
+	errPanic          = &errclass.FixedClass{Class: "panic", Message: "declared admission recovered a panic"}
+	errCryptoLimit    = &errclass.FixedClass{Class: "lookup_admission_limit", Message: "declared admission crypto limit reached"}
 )
 
 // TopicManager is a canonical topic manager backed by one validated

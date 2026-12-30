@@ -20,7 +20,7 @@ func OpenWithRecover(path string, o *opt.Options) (*leveldb.DB, error) {
 
 // OpenWithRecoveryStatus also reports whether recovery succeeded, for callers
 // that need to detect potential data loss.
-func OpenWithRecoveryStatus(path string, o *opt.Options) (*leveldb.DB, bool, error) {
+func OpenWithRecoveryStatus(path string, o *opt.Options, beforeRecover ...func() error) (*leveldb.DB, bool, error) {
 	db, err := leveldb.OpenFile(path, o)
 	if err == nil {
 		return db, false, nil
@@ -32,6 +32,11 @@ func OpenWithRecoveryStatus(path string, o *opt.Options) (*leveldb.DB, bool, err
 
 	slog.Warn("leveldb corrupted, attempting recovery", "error_class", errclass.ErrorClass(err))
 
+	for _, prepare := range beforeRecover {
+		if err := prepare(); err != nil {
+			return nil, false, err
+		}
+	}
 	db, err = leveldb.RecoverFile(path, o)
 	if err != nil {
 		slog.Error("leveldb recovery failed", "error_class", errclass.ErrorClass(err))

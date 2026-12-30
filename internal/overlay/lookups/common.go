@@ -3,12 +3,13 @@ package lookups
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -71,10 +72,10 @@ func decodeItemKeyOutpoint(key []byte, prefix string) (*transaction.Outpoint, bo
 func loadFocusTx(beefBytes []byte) (*transaction.Transaction, *chainhash.Hash, error) {
 	_, tx, focusTxid, err := transaction.ParseBeef(beefBytes)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parse beef: %w", err)
+		return nil, nil, lookupguard.ErrAdmissionBEEF
 	}
 	if tx == nil || focusTxid == nil {
-		return nil, nil, errors.New("beef yielded no focus transaction")
+		return nil, nil, lookupguard.ErrAdmissionBEEF
 	}
 	return tx, focusTxid, nil
 }
@@ -111,7 +112,7 @@ func scanPrefix(db prefixIterator, prefix []byte, fn func(key, value []byte) err
 			return err
 		}
 	}
-	return iter.Error()
+	return storage.WrapReadError(iter.Error())
 }
 
 // formulaList builds a LookupAnswer with Type=AnswerTypeFormula from a
@@ -141,7 +142,7 @@ func jsonUnmarshalQuery(raw []byte, dst interface{}) error {
 		return nil
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
-		return fmt.Errorf("invalid query: %w", err)
+		return lookupguard.ErrLookupQuery
 	}
 	return nil
 }

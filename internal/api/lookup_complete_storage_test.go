@@ -137,13 +137,20 @@ func TestCompleteLookupReadOnlyIndexAcrossRestart(t *testing.T) {
 			out, err := store.FindOutput(t.Context(), op, &topic, &spent, true)
 			require.NoError(t, err)
 			require.NotNil(t, out.Beef)
-			checkCompleteStoredRoutes(t, eng, selectors, "0", "false")
+			wantTotal := "0"
+			if phase == "restart" {
+				wantTotal = "1"
+			}
+			checkCompleteStoredRoutes(t, eng, selectors, wantTotal, "false")
 			srv := NewServer(ServerConfig{})
 			t.Cleanup(srv.Close)
 			report := doctor.Collect(t.Context(), doctor.Inputs{LocalResults: srv.adminDoctorLocalResults(t.Context())})
-			result := doctorResultByID(t, report.Results, "overlay.lookup_index_incomplete")
-			require.Equal(t, doctor.StatusWarn, result.Status)
-			require.Equal(t, doctor.Code("lookup_index_incomplete"), result.Code)
+			owed, err := store.HasOwed(topic, &op.Txid)
+			require.NoError(t, err)
+			require.Equal(t, phase == "failed admission", owed)
+			for _, result := range report.Results {
+				require.NotEqual(t, "overlay.lookup_index_incomplete", result.ID)
+			}
 		})
 	}
 }

@@ -4,15 +4,48 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
+
+func TestDeleteTopicPrunesMalformedOwedKey(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "overlay")
+	db, err := leveldb.OpenFile(path, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	malformed := []byte(owedPrefix + topicA + ":bad-txid")
+	require.NoError(t, db.Put(malformed, nil, nil))
+	store := New(db)
+	require.NoError(t, store.InsertOutputs(ctx, topicA, makeHash(0x21), nil, nil, nil, nil))
+	sibling, siblingTx := topicA+":sibling", makeHash(0x22)
+	require.NoError(t, store.InsertOutputs(ctx, sibling, siblingTx, nil, nil, nil, nil))
+	require.NoError(t, store.DeleteTopic(ctx, topicA))
+	exists, err := db.Has(malformed, nil)
+	require.NoError(t, err)
+	require.False(t, exists)
+	require.Equal(t, 0, store.OwedCount(topicA))
+	require.NoError(t, db.Close())
+
+	reopened, err := leveldb.OpenFile(path, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	reloaded := New(reopened)
+	pairs, err := reloaded.OwedPairs(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []OwedPair{{Topic: sibling, Txid: *siblingTx}}, pairs)
+	require.Equal(t, len(pairs), reloaded.OwedCount())
+	require.Equal(t, store.OwedCount(topicA), reloaded.OwedCount(topicA))
+	require.Equal(t, store.OwedCount(sibling), reloaded.OwedCount(sibling))
+}
 
 func TestDeleteTopicBoundsConsumerBatches(t *testing.T) {
 	store, db := newStore(t)

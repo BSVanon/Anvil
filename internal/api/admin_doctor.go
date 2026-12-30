@@ -93,6 +93,13 @@ func (s *Server) adminDoctorInputs() doctor.Inputs {
 // check and the ops alert webhook run the same collection, so they see exactly
 // what the operator sees.
 func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Report, []adminDoctorCheck) {
+	report, checks, completion := s.prepareAdminDoctor(ctx, scoped)
+	report.ApplyIndexCompletion(completion())
+	return report, checks
+}
+
+func (s *Server) prepareAdminDoctor(ctx context.Context, scoped bool) (doctor.Report, []adminDoctorCheck, func() (int, bool, bool)) {
+	completion := s.beginOverlayCompletionSnapshot()
 	checks := make([]adminDoctorCheck, 0, len(s.healthChecks))
 	inputs := s.adminDoctorInputs()
 	inputs.Sidecars = nil
@@ -107,6 +114,9 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 		localResults = s.admin.cfg.DoctorLocalResults
 	}
 	inputs.LocalResults = append(inputs.LocalResults, localResults(ctx)...)
+	if s.admin.cfg.TopicCompletion != nil {
+		inputs.LocalResults = append(inputs.LocalResults, s.overlayCompletionDoctorRow())
+	}
 	if !scoped {
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorSiteConfigResults()...)
 		inputs.LocalResults = append(inputs.LocalResults, s.adminDoctorAdvertRetentionResults()...)
@@ -144,7 +154,7 @@ func (s *Server) collectAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 			Fields: map[string]any{"item": "warning_" + strconv.Itoa(index+1)},
 		})
 	}
-	return doctor.Collect(ctx, inputs), checks
+	return doctor.Collect(ctx, inputs), checks, completion
 }
 
 func (s *Server) adminDoctorLocalResults(ctx context.Context) []doctor.Result {

@@ -55,47 +55,62 @@ func submitTSingleFlight(t *testing.T, _ string) error {
 	require.NoError(t, err)
 	type result struct {
 		status   int
+		retry    string
+		body     string
 		timedOut bool
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	start := func() <-chan result {
-		done := make(chan result, 1)
+	type requestResult struct {
+		done chan struct{}
+		result
+	}
+	start := func() *requestResult {
+		request := &requestResult{done: make(chan struct{})}
 		go func() {
+			defer close(request.done)
 			req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/overlay/submit", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/octet-stream")
 			req.Header.Set("X-Topics", string(encodedTopics))
 			w := httptest.NewRecorder()
 			n.handler.ServeHTTP(w, req)
-			done <- result{w.Code, ctx.Err() != nil}
-			close(done)
+			request.result = result{w.Code, w.Header().Get("Retry-After"), w.Body.String(), ctx.Err() != nil}
 		}()
-		return done
+		t.Cleanup(func() {
+			release()
+			require.NoError(t, faultAwait(context.WithoutCancel(t.Context()), request.done))
+		})
+		return request
+	}
+	join := func(request *requestResult) result {
+		select {
+		case <-request.done:
+			return request.result
+		case <-ctx.Done():
+			return result{timedOut: true}
+		}
 	}
 	first := start()
-	defer func() {
-		release()
-		cancel()
-		<-first
-	}()
-	require.NoError(t, faultAwait(t.Context(), entered), "first request never attempted resume")
-	second := start()
-	defer func() {
-		release()
-		cancel()
-		<-second
-	}()
-	var secondResult result
+	defer release()
 	select {
-	case secondResult = <-second:
+	case <-entered:
+	case <-first.done:
+		require.False(t, first.timedOut, "first request timed out before reaching resume")
+		require.Equal(t, http.StatusServiceUnavailable, first.status)
+		return faultCheckRule("ER6", "first request returned with no resume attempt", false)
 	case <-ctx.Done():
-		secondResult.timedOut = true
+		t.Fatal(ctx.Err())
 	}
+	secondResult := join(start())
 	release()
-	firstResult := <-first
+	firstResult := join(first)
+	var refusal struct{ Code string }
+	codeErr := json.Unmarshal([]byte(secondResult.body), &refusal)
+
 	return errors.Join(
 		faultCheckRule("ER6", "overlapping requests did not take one resume and one retryable response",
-			attempts.Load() == 1 && secondResult.status == http.StatusServiceUnavailable),
+			attempts.Load() == 1 && secondResult.status == http.StatusServiceUnavailable &&
+				secondResult.retry != "" && codeErr == nil && refusal.Code == "index_completion_pending"),
 		faultCheckRule("ER4", "a request waited past its deadline or the first resume failed", !firstResult.timedOut && !secondResult.timedOut && firstResult.status == http.StatusOK),
 		submitTHasOutput(t, submitTRead(n, submitTFake), point, true, "ER4"),
 	)
@@ -121,7 +136,7 @@ func submitTWrappedFallback(t *testing.T, tracker string) error {
 	tx := submitTTx(t, 2600)
 	point := identityTPoint(tx, 0)
 	run := func(t *testing.T, race bool) error {
-		n, _ := submitTNewFakeNode(t, point, 0, submitTX)
+		n, probe := submitTNewFakeNode(t, point, 0, submitTX)
 		n.rt.v3Eng.SLAPTrackers = []string{tracker}
 		observer, trace := submitTCountInserts(n, point)
 		graph, root := submitTFallbackGraph(t, n, tx)
@@ -140,7 +155,7 @@ func submitTWrappedFallback(t *testing.T, tracker string) error {
 			require.NoError(t, send().err)
 		}
 		require.True(t, n.stored(submitTX, point).Found)
-		return faultCheckRule("ER6", "two calls through the wrapped fallback reached the output batch", trace.count(submitTX) == 1)
+		return faultCheckRule("ER6", "two calls through the wrapped fallback reached the output batch", trace.count(submitTX) == 1 && probe.callCount() == 1)
 	}
 	t.Run("clean", func(t *testing.T) { require.NoError(t, run(t, false)) })
 	return run(t, true)

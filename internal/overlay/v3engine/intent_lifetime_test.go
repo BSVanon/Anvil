@@ -80,7 +80,7 @@ func TestFailedBroadcastsRetireAllSubmitIntents(t *testing.T) {
 	}
 }
 
-func TestRepeatedIndexFailuresRetireAllSubmitIntents(t *testing.T) {
+func TestRepeatedIndexFailuresLeaveIntentsForCompletion(t *testing.T) {
 	health.Default.Reset()
 	defer health.Default.Reset()
 	fixture := newStallingEngine(t)
@@ -93,11 +93,11 @@ func TestRepeatedIndexFailuresRetireAllSubmitIntents(t *testing.T) {
 			t.Fatalf("submit %d unexpectedly succeeded", i)
 		}
 	}
-	assertPending(t, service, 0)
-	assertDirtyAndSuggested(t, service)
+	assertPending(t, service, 12)
+	assertCleanAndUnsignaled(t, service)
 }
 
-func TestIndexPanicRetiresStoredSubmitIntent(t *testing.T) {
+func TestIndexPanicLeavesStoredSubmitIntentForCompletion(t *testing.T) {
 	health.Default.Reset()
 	defer health.Default.Reset()
 	fixture := newStallingEngine(t)
@@ -117,11 +117,11 @@ func TestIndexPanicRetiresStoredSubmitIntent(t *testing.T) {
 			Beef: uniqueDeclaredBEEF(t, 1), Topics: []string{commitDeclaredTopic},
 		}, engine.SubmitModeHistorical, nil)
 	}()
-	assertPending(t, service, 0)
-	assertDirtyAndSuggested(t, service)
+	assertPending(t, service, 1)
+	assertCleanAndUnsignaled(t, service)
 }
 
-func TestStoragePanicRetiresStoredSubmitIntent(t *testing.T) {
+func TestStoragePanicLeavesStoredSubmitIntentForCompletion(t *testing.T) {
 	health.Default.Reset()
 	defer health.Default.Reset()
 	fixture := newStallingEngine(t)
@@ -137,8 +137,8 @@ func TestStoragePanicRetiresStoredSubmitIntent(t *testing.T) {
 			Beef: uniqueDeclaredBEEF(t, 1), Topics: []string{commitDeclaredTopic},
 		}, engine.SubmitModeHistorical, nil)
 	}()
-	assertPending(t, service, 0)
-	assertDirtyAndSuggested(t, service)
+	assertPending(t, service, 1)
+	assertCleanAndUnsignaled(t, service)
 }
 
 func TestIntentCountTracksOnlyBlockedSubmits(t *testing.T) {

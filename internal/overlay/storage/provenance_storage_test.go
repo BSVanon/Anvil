@@ -26,9 +26,7 @@ func TestProvenanceFirstSeenWinsAndPublicReadFloor(t *testing.T) {
 	store, db := newStore(t)
 	txid := makeHash(0x61)
 	store.SetClock(func() time.Time { return time.Unix(10, 0) })
-	if err := store.InsertOutputs(ingress(provenance.IngressMember), topicA, txid, []uint32{0}, nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyProvenanceOutput(t, store, &transaction.Outpoint{Txid: *txid}, true)
 	store.SetClock(func() time.Time { return time.Unix(20, 0) })
 	if err := store.InsertOutputs(ingress(provenance.IngressPublic), topicA, txid, []uint32{0, 1}, nil, nil, nil); err != nil {
 		t.Fatal(err)
@@ -78,9 +76,7 @@ func TestProvenanceFirstSeenWinsAndPublicReadFloor(t *testing.T) {
 	}
 
 	publicFirstTx := makeHash(0x60)
-	if err := store.InsertOutputs(ingress(provenance.IngressPublic), topicA, publicFirstTx, []uint32{0}, nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	seedLegacyProvenanceOutput(t, store, &transaction.Outpoint{Txid: *publicFirstTx}, false)
 	if err := store.InsertOutputs(ingress(provenance.IngressMember), topicA, publicFirstTx, []uint32{0}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}

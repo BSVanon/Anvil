@@ -6,6 +6,8 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	sdklookup "github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/opt"
@@ -13,6 +15,9 @@ import (
 )
 
 var _ lookupguard.CompleteService = (*LookupService)(nil)
+
+// IndexGeneration changes after a successful primary index mutation.
+func (s *LookupService) IndexGeneration() uint64 { return s.generation.Load() }
 
 func (s *LookupService) LookupAll(ctx context.Context, question *sdklookup.LookupQuestion) ([]sdklookup.LookupFormula, int, bool, error) {
 	if ctx.Err() != nil || question == nil || question.Service != s.declaration.Service {
@@ -29,6 +34,7 @@ func (s *LookupService) LookupAll(ctx context.Context, question *sdklookup.Looku
 	if err != nil {
 		return nil, 0, false, err
 	}
+	settledAtEmission := s.beginCompletionClaim()
 	view, err := s.db.GetSnapshot()
 	if err != nil {
 		return nil, 0, false, lookupguard.ErrIncomplete
@@ -63,7 +69,7 @@ func (s *LookupService) LookupAll(ctx context.Context, question *sdklookup.Looku
 	if ctx.Err() != nil {
 		return nil, 0, false, lookupguard.ErrIncomplete
 	}
-	return formulas, len(formulas), settled, nil
+	return formulas, len(formulas), settled && settledAtEmission(), nil
 }
 
 func (s *LookupService) snapshotSettled(view *leveldb.Snapshot) bool {
@@ -83,13 +89,26 @@ func (s *LookupService) snapshotSettled(view *leveldb.Snapshot) bool {
 // HasCurrentCoverage checks the completion version independently of dirty and
 // pending state. Boot uses it to identify namespaces that need a rebuild.
 func (s *LookupService) HasCurrentCoverage() (bool, error) {
+	claim := s.beginCompletionClaim()
+	current, err := s.hasCurrentCoverage(s.db)
+	return current && claim(), err
+}
+
+// HasCoverageMarker reports whether the namespace rebuild persisted coverage.
+// Boot uses this to diagnose rebuild failures independently of engine debt.
+func (s *LookupService) HasCoverageMarker() (bool, error) {
 	return s.hasCurrentCoverage(s.db)
+}
+
+func (s *LookupService) beginCompletionClaim() func() bool {
+	source, _ := s.storage.(overlayctx.CompletionClaims)
+	return overlayctx.BeginCompletionClaim(source, s.declaration.Manager)
 }
 
 func (s *LookupService) hasCurrentCoverage(reader interface {
 	Get([]byte, *opt.ReadOptions) ([]byte, error)
 }) (bool, error) {
-	completion, err := reader.Get(s.completeKey, nil)
+	completion, err := storage.ReadResult(reader.Get(s.completeKey, nil))
 	if isNotFound(err) {
 		return false, nil
 	}

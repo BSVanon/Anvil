@@ -220,7 +220,7 @@ func TestSidecarEventsFromDaemonStores(t *testing.T) {
 
 	overlayHash := &chainhash.Hash{1, 2}
 	require.NoError(t, store.InsertOutputs(context.Background(), "tm_sample", overlayHash, []uint32{1, 1, 5}, nil, nil, nil))
-	require.NoError(t, store.InsertOutputs(context.Background(), "tm_sample", overlayHash, []uint32{1, 5}, nil, nil, nil))
+	require.ErrorIs(t, store.InsertOutputs(context.Background(), "tm_sample", overlayHash, []uint32{1, 5}, nil, nil, nil), storage.ErrAppliedInFlight)
 
 	genesis, err := chain.HashAtHeight(0)
 	require.NoError(t, err)

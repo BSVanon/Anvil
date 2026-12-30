@@ -57,7 +57,10 @@ func runTopicOffline(command, manager string, cfg *config.Config, topicsDir stri
 		return fmt.Errorf("declaration %q is not installed", manager)
 	}
 	topicManager := admission.NewTopicManager(installed.Decl)
-	service, err := declaredlookup.New(installed.Decl, directory.DB(), topicManager, declaredlookup.Options{Namespace: v3engine.DeclaredNamespace(manager, installed.Fingerprint), TopicMaxBytes: cfg.Overlay.TopicMaxBytes})
+	service, err := declaredlookup.New(installed.Decl, directory.DB(), topicManager, declaredlookup.Options{
+		Namespace: v3engine.DeclaredNamespace(manager, installed.Fingerprint), TopicMaxBytes: cfg.Overlay.TopicMaxBytes,
+		Storage: store,
+	})
 	if err != nil {
 		return errors.New("cannot open declared index")
 	}

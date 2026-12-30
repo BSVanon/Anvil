@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
@@ -12,9 +14,11 @@ import (
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/declared/operations"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
 const declaredLookupInitCode = "lookup_init_failed"
@@ -83,7 +87,8 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 	for _, item := range loaded {
 		manager := admission.NewTopicManager(item.Decl, logger)
 		namespace := DeclaredNamespace(item.Decl.Manager, item.Fingerprint)
-		if err := InvalidateDeclaredNamespaceCompletions(cfg.LookupDB, item.Decl.Manager, item.Fingerprint); err != nil {
+		invalidated, err := invalidateRestoredDeclaredCoverage(cfg, item)
+		if err != nil {
 			logger.Warn("declared topic refused", "manager", item.Decl.Manager, "code", declaredLookupInitCode)
 			refused = append(refused, declared.Refused{File: item.File, Fingerprint: item.Fingerprint, Code: declared.Code(declaredLookupInitCode), Message: "declared index cannot be opened"})
 			continue
@@ -117,7 +122,11 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 			reindexSuggested[item.Decl.Manager] = true
 		} else if dirty, err := service.IsDirty(); err != nil || dirty {
 			reindexSuggested[item.Decl.Manager] = true
-			logger.Warn("declared topic index needs reindexing", "manager", item.Decl.Manager, "code", "declared_reindex_required")
+			logger.Warn("declared topic index needs reindexing", "code", "declared_reindex_required")
+		} else if invalidated {
+			if err := cfg.Storage.ClearDeclaredCoverageInvalidation(item.Decl.Manager); err != nil {
+				logger.Warn("declared coverage invalidation cleanup failed", "code", "declared_coverage_cleanup_failed")
+			}
 		}
 		managers[item.Decl.Manager] = manager
 		services[item.Decl.Service] = service
@@ -139,10 +148,88 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 	return nil
 }
 
+func invalidateRestoredDeclaredCoverage(cfg *Config, item declared.Loaded) (bool, error) {
+	var invalidated bool
+	if cfg.Storage != nil {
+		var err error
+		invalidated, err = cfg.Storage.DeclaredCoverageInvalidated(item.Decl.Manager)
+		if err != nil {
+			return false, err
+		}
+	}
+	keep := item.Fingerprint
+	if invalidated {
+		keep = ""
+	}
+	return invalidated, InvalidateDeclaredNamespaceCompletions(cfg.LookupDB, item.Decl.Manager, keep)
+}
+
+func canDeclareOwedTopic(topic string) bool {
+	return declared.IsManagerName(topic) && !slices.Contains(ReservedTopicNames(), topic)
+}
+
+func (c *owedCompletion) missingDeclaredLookup(eng *engine.Engine, topic string) bool {
+	if service := c.coord.services[topic]; service != nil {
+		return !eng.HasLookupService(service.CompletionServiceName())
+	}
+	return canDeclareOwedTopic(topic)
+}
+
+func (c *owedCompletion) checkDeclaredLookup(topic string, services []owedLookup) error {
+	if declaredService := c.coord.services[topic]; declaredService != nil {
+		name := declaredService.CompletionServiceName()
+		if slices.ContainsFunc(services, func(service owedLookup) bool { return service.name == name }) {
+			return nil
+		}
+		return errDeclaredLookupUnavailable
+	}
+	if !canDeclareOwedTopic(topic) {
+		return nil
+	}
+	// The declaration file may be unreadable or gone. Its persisted namespace
+	// still identifies debt belonging to a declared lookup.
+	if c.lookupDB != nil {
+		iter := c.lookupDB.NewIterator(util.BytesPrefix([]byte(DeclaredManagerNamespace(topic))), nil)
+		defer iter.Release()
+		if iter.First() {
+			return errDeclaredLookupUnavailable
+		}
+		if err := storage.WrapReadError(iter.Error()); err != nil {
+			return err
+		}
+	}
+	// A declaration can exist before its namespace is built. Its filename
+	// identifies the topic even if the loader could not read or accept it.
+	if c.declarationsDir != "" {
+		_, err := os.Lstat(filepath.Join(c.declarationsDir, topic+".json"))
+		if !os.IsNotExist(err) {
+			return errDeclaredLookupUnavailable
+		}
+	}
+	return nil
+}
+
 func rebuildUnknownDeclaredCoverage(ctx context.Context, cfg *Config, logger *slog.Logger, item declared.Loaded, service *declaredlookup.LookupService) bool {
-	current, err := service.HasCurrentCoverage()
+	// Reindex reads stored outputs. Leave owed admissions and their intent
+	// records for completion so a rebuild cannot publish them early.
+	current, err := service.HasCoverageMarker()
+	if cfg.Storage != nil {
+		if owed, debtErr := cfg.Storage.HasBootDebt(item.Decl.Manager); debtErr != nil || owed {
+			return err == nil && current
+		}
+	}
 	if current {
-		return true
+		// With no debt, boot recovery only leaves unfenced intents. Their
+		// dirty namespace needs a rebuild even with a current marker.
+		var pending int
+		pending, err = service.PendingIntentCount()
+		if err == nil {
+			dirty, dirtyErr := service.IsDirty()
+			if pending == 0 || (dirtyErr == nil && !dirty) {
+				return true
+			}
+			err = dirtyErr
+		}
 	}
 	started := time.Now()
 	if err == nil {
@@ -152,7 +239,7 @@ func rebuildUnknownDeclaredCoverage(ctx context.Context, cfg *Config, logger *sl
 			err = service.Reindex(ctx, source)
 		}
 		if err == nil {
-			current, err = service.HasCurrentCoverage()
+			current, err = service.HasCoverageMarker()
 		}
 	}
 	duration := time.Since(started)
@@ -160,7 +247,9 @@ func rebuildUnknownDeclaredCoverage(ctx context.Context, cfg *Config, logger *sl
 		logger.Warn("declared topic boot rebuild incomplete", "manager", item.Decl.Manager, "code", "declared_rebuild_incomplete", "duration_ms", duration.Milliseconds())
 		return false
 	}
-	logger.Info("declared topic boot rebuild complete", "manager", item.Decl.Manager, "duration_ms", duration.Milliseconds())
+	if current, err := service.HasCoverageMarker(); err == nil && current {
+		logger.Info("declared topic boot rebuild complete", "manager", item.Decl.Manager, "duration_ms", duration.Milliseconds())
+	}
 	return true
 }
 

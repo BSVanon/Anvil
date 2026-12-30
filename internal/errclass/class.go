@@ -54,15 +54,26 @@ var (
 	ErrProxyNotAnswering = errors.New("netguard: the proxy does not answer as SOCKS5")
 )
 
+// FixedClass carries a class and a diagnostic that are both fixed strings.
+type FixedClass struct {
+	Class, Message string
+}
+
+func (e *FixedClass) Error() string      { return e.Message }
+func (e *FixedClass) ErrorClass() string { return e.Class }
+
 // ErrorClass returns a fixed class for err, or an empty string for nil.
 func ErrorClass(err error) string {
 	if err == nil {
 		return ""
 	}
 	var ce *classError
+	var named interface{ ErrorClass() string }
 	switch {
 	case errors.As(err, &ce):
 		return ce.class
+	case errors.As(err, &named):
+		return named.ErrorClass()
 	case errors.Is(err, ErrRefused):
 		return ClassRefused
 	case errors.Is(err, ErrOnionNeedsProxy):

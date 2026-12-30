@@ -380,11 +380,11 @@ v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:4
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:452	"failed to check if transaction exists"
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:467	"failed to identify admissible outputs"
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:487	"failed to find outputs"
-v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:539	"failed to mark UTXOs as spent"
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:539	"failed to mark UTXOs as spent"		"overlay submit hit the applied fence"	error_class=applied_in_flight
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:559	"failed to notify lookup service about spent output"
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:573	"failed to broadcast transaction"
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:599	"failed to delete UTXO deep"
-v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:606	"failed to insert outputs"
+v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:606	"failed to insert outputs"		"overlay submit hit the applied fence"	error_class=applied_in_flight
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:620	"failed to insert applied transaction"
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:669	"failed to notify lookup service about admitted output"
 v1.3.1 github.com/bsv-blockchain/go-overlay-services/pkg/core/engine/engine.go:682	"failed to update consumed by"

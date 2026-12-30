@@ -32,12 +32,17 @@ func (s *Server) adminTopics() adminTopicsResponse {
 	active := append(make([]operations.Entry, 0, len(s.admin.cfg.TopicBoot.Loaded)), s.admin.cfg.TopicBoot.Loaded...)
 	if s.admin.cfg.TopicHealth != nil {
 		suggested := make(map[string]struct{})
-		for _, manager := range s.admin.cfg.TopicHealth.Snapshot().DeclaredReindexSuggested {
+		_, abandoned, available := s.overlayAbandonmentSummary(true)
+		for _, manager := range s.declaredReindexSuggestions(s.admin.cfg.TopicHealth.Snapshot().DeclaredReindexSuggested, abandoned) {
 			suggested[manager] = struct{}{}
 		}
 		for i := range active {
-			_, active[i].ReindexSuggested = suggested[active[i].Manager]
+			_, live := suggested[active[i].Manager]
+			active[i].ReindexSuggested = live || (!available && active[i].ReindexSuggested)
 		}
+	}
+	for i := range active {
+		active[i].IndexCompletionPending = s.overlayCompletionCount(active[i].Manager)
 	}
 	bootRefused := append(make([]operations.Refusal, 0, len(s.admin.cfg.TopicBoot.Refused)), s.admin.cfg.TopicBoot.Refused...)
 	restartRequired := s.admin.cfg.TopicsEnabled && !sameTopicState(s.admin.cfg.TopicBoot, onDisk)

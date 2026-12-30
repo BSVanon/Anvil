@@ -50,10 +50,11 @@ import (
 // overlayctx.ReadOnly. Anvil code that holds the store itself, outside the
 // engine, still has its context honored.
 type detachedStorage struct {
-	inner    engine.Storage
-	coord    *intentCoordinator
-	beefCaps map[string]uint64
-	sidecars *sidecar.Registry
+	inner      engine.Storage
+	coord      *intentCoordinator
+	completion *owedCompletion
+	beefCaps   map[string]uint64
+	sidecars   *sidecar.Registry
 }
 
 var _ engine.Storage = detachedStorage{}
@@ -173,6 +174,9 @@ func (s detachedStorage) InsertAppliedTransaction(ctx context.Context, tx *overl
 	if tx == nil {
 		return err
 	}
+	if err == nil {
+		noteSpentTopicCommitted(ctx, tx.Topic)
+	}
 	return s.submitError(ctx, err, tx.Txid)
 }
 
@@ -252,30 +256,31 @@ func (s detachedStorage) GASPNodeSize(ctx context.Context, txid *chainhash.Hash)
 	return sizer.GASPNodeSize(reading(ctx), txid)
 }
 
-// detachedLookup passes the five notification callbacks to inner with the
-// context's cancellation and deadline removed, so a commit cannot stop
-// between the store and a lookup index. Lookup keeps the caller's context: a
-// client that disconnects still stops a query at the service's own check.
+// detachedLookup lets the engine finish commit notifications after a client
+// disconnects. Lookups and owed replay keep their cancellation.
 type detachedLookup struct {
 	inner engine.LookupService
 }
 
 var _ engine.LookupService = detachedLookup{}
 
-// OutputAdmittedByTopic implements engine.LookupService without cancellation.
+func lookupNotificationContext(ctx context.Context) context.Context {
+	if ctx.Value(owedReplayKey{}) != nil {
+		return ctx
+	}
+	return context.WithoutCancel(ctx)
+}
+
 func (l detachedLookup) OutputAdmittedByTopic(ctx context.Context, payload *engine.OutputAdmittedByTopic) error {
-	return l.inner.OutputAdmittedByTopic(context.WithoutCancel(ctx), payload)
+	return l.inner.OutputAdmittedByTopic(lookupNotificationContext(ctx), payload)
 }
 
-// OutputSpent implements engine.LookupService without cancellation.
 func (l detachedLookup) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
-	return l.inner.OutputSpent(context.WithoutCancel(ctx), payload)
+	return l.inner.OutputSpent(lookupNotificationContext(ctx), payload)
 }
 
-// OutputNoLongerRetainedInHistory implements engine.LookupService without
-// cancellation.
 func (l detachedLookup) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
-	return l.inner.OutputNoLongerRetainedInHistory(context.WithoutCancel(ctx), outpoint, topic)
+	return l.inner.OutputNoLongerRetainedInHistory(lookupNotificationContext(ctx), outpoint, topic)
 }
 
 // OutputEvicted implements engine.LookupService without cancellation.

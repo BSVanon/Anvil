@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
@@ -24,10 +25,10 @@ const (
 	TotalHeader        = "X-Overlay-Total"
 )
 
-var ErrIncomplete = errors.New("lookup could not enumerate all matches")
+var ErrIncomplete = &errclass.FixedClass{Class: "lookup_incomplete", Message: "lookup could not enumerate all matches"}
 
 // ErrCompleteUnsupported selects the existing answer path for this request.
-var ErrCompleteUnsupported = errors.New("complete enumeration is unavailable for this lookup")
+var ErrCompleteUnsupported = &errclass.FixedClass{Class: "lookup_complete_unsupported", Message: "complete enumeration is unavailable for this lookup"}
 
 // CompleteService enumerates the eligible set in answer order. A successful
 // enumeration returns its exact size and whether the selection was settled.

@@ -22,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
@@ -90,7 +92,10 @@ func (s *IdentityLookupService) OutputAdmittedByTopic(ctx context.Context, paylo
 		return fmt.Errorf("identity lookup: %w", err)
 	}
 	if int(payload.OutputIndex) >= len(tx.Outputs) {
-		return fmt.Errorf("identity lookup: output index %d out of range for tx %s", payload.OutputIndex, focusTxid.String())
+		return lookupguard.ErrAdmissionVout
+	}
+	if present, err := hasBootAdmission(ctx, s.db, itemKey(identityItemPrefix, focusTxid, payload.OutputIndex)); present || err != nil {
+		return err
 	}
 	out := tx.Outputs[payload.OutputIndex]
 	if out.LockingScript == nil {
@@ -102,6 +107,16 @@ func (s *IdentityLookupService) OutputAdmittedByTopic(ctx context.Context, paylo
 		// here is non-fatal.
 		return nil
 	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	primary := itemKey(identityItemPrefix, focusTxid, payload.OutputIndex)
+	exists, err := storage.ReadResult(s.db.Has(primary, nil))
+	if err != nil {
+		return fmt.Errorf("identity lookup: check primary: %w", err)
+	}
+	if exists {
+		return nil
+	}
 	rec := identityRecord{
 		IdentityKey:  strings.ToLower(entry.IdentityKey),
 		CertifierKey: strings.ToLower(entry.CertifierKey),
@@ -111,10 +126,10 @@ func (s *IdentityLookupService) OutputAdmittedByTopic(ctx context.Context, paylo
 	}
 	body, err := json.Marshal(&rec)
 	if err != nil {
-		return fmt.Errorf("identity lookup: marshal record: %w", err)
+		return lookupguard.ErrLookupEncoding
 	}
 	batch := new(leveldb.Batch)
-	batch.Put(itemKey(identityItemPrefix, focusTxid, payload.OutputIndex), body)
+	batch.Put(primary, body)
 	if rec.IdentityKey != "" {
 		batch.Put(identityHashKey(identityKeyIndexPrefix, rec.IdentityKey, focusTxid, payload.OutputIndex), nil)
 	}
@@ -173,10 +188,10 @@ func (s *IdentityLookupService) Lookup(ctx context.Context, question *lookup.Loo
 		return nil, err
 	}
 	if question == nil {
-		return nil, errors.New("identity lookup: nil question")
+		return nil, lookupguard.ErrLookupQuestion
 	}
 	if question.Service != topics.IdentityLookupServiceName {
-		return nil, fmt.Errorf("identity lookup: service %q not supported", question.Service)
+		return nil, lookupguard.ErrLookupService
 	}
 	var q topics.IdentityLookupQuery
 	if err := jsonUnmarshalQuery(question.Query, &q); err != nil {
@@ -228,7 +243,7 @@ func (s *IdentityLookupService) Lookup(ctx context.Context, question *lookup.Loo
 		}, nil
 
 	default:
-		return nil, errors.New("identity lookup: query must include identityKey, certifierKey, outpoint, or attributes")
+		return nil, lookupguard.ErrLookupQuery
 	}
 }
 
@@ -290,8 +305,10 @@ func (s *IdentityLookupService) findAllByHash(prefix, hashHex, filterCertifier s
 
 // removeOutpoint deletes record + both secondary indexes.
 func (s *IdentityLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
 	primary := itemKey(identityItemPrefix, txid, vout)
-	body, err := s.db.Get(primary, nil)
+	body, err := storage.ReadResult(s.db.Get(primary, nil))
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
 			return nil

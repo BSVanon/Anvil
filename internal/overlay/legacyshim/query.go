@@ -20,6 +20,8 @@ import (
 // Query translates a legacy lookup body into the canonical lookup question,
 // then reconstructs the legacy output metadata from each bounded BEEF.
 func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
+	claims := s.TopicSync.BracketLookup(w)
+	w = claims
 	s.writeSyncHeaders(w)
 	complete := lookupguard.WantsComplete(r)
 	if complete && !lookupguard.ValidComplete(r) {
@@ -43,6 +45,7 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		writeLegacyError(w, http.StatusBadRequest, "service required")
 		return
 	}
+	claims.Select(q.Service)
 	var cursor int
 	var err error
 	if !complete {

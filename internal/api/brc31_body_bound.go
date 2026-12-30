@@ -110,6 +110,8 @@ var brc31BodyRoutes = map[string]brc31BodyRoute{
 	"GET /admin/upgrade":                       brc31JSONRoute(maxBRC31DefaultBody),
 	"PATCH /admin/upgrade":                     brc31JSONRoute(maxAdminJSONBody),
 	"GET /admin/doctor":                        brc31JSONRoute(maxBRC31DefaultBody),
+	"GET /admin/doctor/overlay-completion":     brc31JSONRoute(maxBRC31DefaultBody),
+	"POST /admin/doctor/overlay-completion":    brc31JSONRoute(maxBRC31DefaultBody),
 	"GET /admin/topics":                        brc31JSONRoute(maxBRC31DefaultBody),
 	"PUT /admin/topics/{manager}":              brc31JSONRoute(maxBRC31DefaultBody),
 	"DELETE /admin/topics/{manager}":           brc31JSONRoute(maxBRC31DefaultBody),

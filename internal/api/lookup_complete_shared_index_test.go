@@ -63,8 +63,15 @@ func TestCompleteLookupReadOnlySharedIndexAcrossRestart(t *testing.T) {
 			out, err := store.FindOutput(t.Context(), op, &topic, &spent, true)
 			require.NoError(t, err)
 			require.NotNil(t, out.Beef)
-			checkCompleteStoredRoutes(t, eng, []string{selector}, "0", "false")
-			require.FileExists(t, filepath.Join(dbPath, "lk_incomplete3:"+topic))
+			wantTotal := "0"
+			if phase == "restart" {
+				wantTotal = "1"
+			}
+			checkCompleteStoredRoutes(t, eng, []string{selector}, wantTotal, "false")
+			owed, err := store.HasOwed(topic, &op.Txid)
+			require.NoError(t, err)
+			require.Equal(t, phase == "failed admission", owed)
+			require.NoFileExists(t, filepath.Join(dbPath, "lk_incomplete3:"+topic))
 		})
 	}
 }

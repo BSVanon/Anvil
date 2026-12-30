@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
@@ -62,11 +64,11 @@ func NewLookupService(declaration *declared.Declaration, db *leveldb.DB, extract
 }
 
 func (s *LookupService) loadUsage() error {
-	stored, err := s.db.Get(s.usageKey, nil)
+	stored, err := storage.ReadResult(s.db.Get(s.usageKey, nil))
 	if err == nil && len(stored) == 8 {
 		iter := s.db.NewIterator(util.BytesPrefix(s.primary), nil)
 		hasRecord := iter.First()
-		iterErr := iter.Error()
+		iterErr := storage.WrapReadError(iter.Error())
 		iter.Release()
 		if iterErr != nil {
 			return iterErr
@@ -103,7 +105,7 @@ func (s *LookupService) scanUsage() (int64, error) {
 		for iter.Next() {
 			used += int64(len(iter.Key()) + len(iter.Value()))
 		}
-		err := iter.Error()
+		err := storage.WrapReadError(iter.Error())
 		iter.Release()
 		if err != nil {
 			return 0, err
@@ -134,6 +136,12 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 	if err != nil || tx == nil || txid == nil || int(payload.OutputIndex) >= len(tx.Outputs) {
 		return errBadEvent
 	}
+	boot := overlayctx.IsBootAdmission(ctx)
+	if boot {
+		if present, err := storage.ReadResult(s.db.Has(s.primaryKey(*txid, payload.OutputIndex), nil)); present || err != nil {
+			return err
+		}
+	}
 	captures, ok, err := s.extractor.Extract(ctx, tx, payload.OutputIndex)
 	if err != nil {
 		return err
@@ -142,7 +150,7 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 		return errBadEvent
 	}
 	var seconds int64
-	if s.admissionTime == nil {
+	if boot || s.admissionTime == nil {
 		seconds = s.now().UTC().Unix()
 	} else {
 		outpoint := &transaction.Outpoint{Txid: *txid, Index: payload.OutputIndex}
@@ -155,7 +163,7 @@ func (s *LookupService) OutputAdmittedByTopic(ctx context.Context, payload *engi
 	if token, ok := IntentTokenFromContext(ctx); ok {
 		attempt = &token
 	}
-	return s.storeCapturesForAttempt(txid, payload.OutputIndex, captures, &seconds, attempt)
+	return s.storeCapturesForAttempt(txid, payload.OutputIndex, captures, &seconds, attempt, true)
 }
 
 // MarkDirty records that storage committed an output whose declared index
@@ -170,22 +178,26 @@ func (s *LookupService) DeclaredManager() string { return s.declaration.Manager 
 // IsComplete reports whether a rebuild finished and no later notification
 // marked the index dirty. LookupAll checks the marker's coverage version.
 func (s *LookupService) IsComplete() (bool, error) {
+	claim := s.beginCompletionClaim()
 	dirty, err := s.IsDirty()
 	if err != nil || dirty {
 		return false, err
 	}
-	return s.db.Has(s.completeKey, nil)
+	complete, err := storage.ReadResult(s.db.Has(s.completeKey, nil))
+	return complete && claim(), err
 }
 
 // IsDirty reports whether a live index notification failed after storage
 // committed its output.
-func (s *LookupService) IsDirty() (bool, error) { return s.db.Has(s.dirtyKey, nil) }
+func (s *LookupService) IsDirty() (bool, error) { return storage.ReadResult(s.db.Has(s.dirtyKey, nil)) }
 
 // MarkComplete records that an empty namespace or a finished rebuild is
 // current. It does not clear a dirty marker; rebuild removes that first.
 func (s *LookupService) MarkComplete() error {
 	return s.db.Put(s.completeKey, []byte{completeCoverageVersion}, &opt.WriteOptions{Sync: true})
 }
+
+func (s *LookupService) RetainsSpent() bool { return s.declaration.Admission.SpentInputs == "retain" }
 
 func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
 	if err := ctx.Err(); err != nil {
@@ -194,7 +206,7 @@ func (s *LookupService) OutputSpent(ctx context.Context, payload *engine.OutputS
 	if payload == nil || payload.Topic != s.declaration.Manager || payload.Outpoint == nil {
 		return nil
 	}
-	if s.declaration.Admission.SpentInputs == "retain" {
+	if s.RetainsSpent() {
 		return nil
 	}
 	var attempt *IntentToken

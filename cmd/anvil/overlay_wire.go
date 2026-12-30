@@ -105,7 +105,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		// the federation fields populated and is upgraded in place
 		// once nodeWallet is ready. Until then, outbound advertising
 		// is dormant but inbound GASP routes are served normally.
-		anvilStore = anvilstorage.New(overlayDir.DB())
+		anvilStore = anvilstorage.NewForBoot(overlayDir.DB())
 		skippedNodeSizes, err := anvilStore.BackfillGASPNodeSizes(context.Background(), func(processed int) {
 			logger.Info("overlay GASP node-size backfill progress", "beef_records", processed)
 		})
@@ -184,6 +184,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 			identityHex = fmt.Sprintf("%x", identityKey.PubKey().Compressed())
 		}
 		v3Eng, rt.advertRetentionBoot = newOverlayWithAdvertRetention(overlayConfig, &declaredBoot, overlayExisted, logger, identityHex)
+		rt.cleanups = append(rt.cleanups, v3engine.StartCompletionRetries(v3Eng, time.Now))
 		health.Default.SetDeclaredQuotaSource(func() []health.TopicQuota {
 			managers := make([]string, 0, len(declaredLoaded))
 			services := make(map[string]*declaredlookup.LookupService, len(declaredLoaded))
@@ -221,7 +222,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		readinessTopics := maps.Clone(serviceTopics)
 		readinessTopics[ship.Service] = []string{ship.Topic}
 		readinessTopics[slap.Service] = []string{slap.Topic}
-		topicSync := &gaspstatus.LookupReadiness{Tracker: gaspTracker, ServiceTopics: readinessTopics}
+		topicSync := &gaspstatus.LookupReadiness{Tracker: gaspTracker, ServiceTopics: readinessTopics, Completion: anvilStore}
 		v3Handlers.TopicSync = topicSync
 		legacyShim = &legacyshim.Shim{
 			Engine:        v3Eng,

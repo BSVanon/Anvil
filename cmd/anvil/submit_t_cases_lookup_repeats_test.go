@@ -129,8 +129,8 @@ func submitTRepeatCallbacks(t *testing.T, service string) error {
 			func(a, b faultResponse) bool {
 				return a.Status == b.Status && bytes.Equal(a.Body, b.Body) && a.Complete == b.Complete
 			})),
-		faultCheckRule("ER5", "repeated admission rewrote a built-in primary or its indexes",
-			service == submitTService || !slices.Contains(steps, faultBeforeWrite)),
+		faultCheckRule("ER5", "repeated admission rewrote a primary or its indexes",
+			!slices.Contains(steps, faultBeforeWrite)),
 	)
 	for _, event := range []struct {
 		name string

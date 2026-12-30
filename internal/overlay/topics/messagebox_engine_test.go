@@ -14,7 +14,9 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
+	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
+	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
@@ -36,7 +38,10 @@ import (
 // found).
 func TestMessageBoxEngine_PureRevocationDeletesStorageRow(t *testing.T) {
 	ctx := context.Background()
-	eng := newTestEngine(t)
+	eng := newTestEngineWith(t, func(cfg *v3engine.Config) {
+		// Share the hydration store and index as in the CLI wiring.
+		cfg.Storage = anvilstorage.New(cfg.LookupDB)
+	})
 
 	priv, err := ec.NewPrivateKey()
 	if err != nil {

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -54,8 +55,8 @@ func TestTopicSizeChargesAboutOneBeefPerTransaction(t *testing.T) {
 		t.Fatalf("size=%+v, want %d outputs and between %d and %d bytes", got, outputs, whole, whole+outputs-1)
 	}
 	// A repeat of the same outputs adds nothing.
-	if err := s.InsertOutputs(ctxBg(), topicA, tx.TxID(), vouts, nil, beef, nil); err != nil {
-		t.Fatal(err)
+	if err := s.InsertOutputs(ctxBg(), topicA, tx.TxID(), vouts, nil, beef, nil); !errors.Is(err, ErrAppliedInFlight) {
+		t.Fatalf("repeat insert = %v, want the applied fence", err)
 	}
 	if again := mustTopicSize(t, s, topicA); again != got {
 		t.Fatalf("a repeat insert changed the size: %+v -> %+v", got, again)

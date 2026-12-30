@@ -50,14 +50,18 @@ func doctorDeclaredTopicResult(item operations.Entry) doctor.Result {
 }
 
 func doctorDeclaredReindexSuggestions(overlayHealth map[string]interface{}) int {
-	issues := 0
-	if topics, ok := overlayHealth["declared_reindex_suggested"].([]interface{}); ok {
+	value := overlayHealth["declared_reindex_suggested"]
+	count, _ := value.(float64)
+	issues := max(0, int(count))
+	if topics, ok := value.([]interface{}); ok {
 		for _, topic := range topics {
-			if name, ok := topic.(string); ok {
-				warn("declared topic %s needs reindexing (%s)", name, doctor.CodeDeclaredReindexRequired)
+			if _, ok := topic.(string); ok {
 				issues++
 			}
 		}
+	}
+	if issues > 0 {
+		warn("%d declared topic(s) need reindexing (%s)", issues, doctor.CodeDeclaredReindexRequired)
 	}
 	return issues
 }

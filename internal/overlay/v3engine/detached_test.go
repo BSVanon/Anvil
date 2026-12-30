@@ -270,6 +270,21 @@ func TestDetachedLookup_NotificationsIgnoreCancellation(t *testing.T) {
 	}
 }
 
+func TestDetachedLookup_OwedReplayKeepsCancellation(t *testing.T) {
+	seen := recorder{}
+	view := detachedLookup{inner: recordingLookup{seen: seen}}
+	ctx := context.WithValue(replayCancellation{cancelledCtx()}, owedReplayKey{}, true)
+	_ = view.OutputAdmittedByTopic(ctx, nil)
+	_ = view.OutputSpent(ctx, nil)
+	_ = view.OutputNoLongerRetainedInHistory(ctx, nil, "")
+	for _, name := range []string{"OutputAdmittedByTopic", "OutputSpent", "OutputNoLongerRetainedInHistory"} {
+		got := seen[name]
+		if got.err != context.Canceled || got.value != nil {
+			t.Errorf("%s reached the lookup with error %v and caller value %v", name, got.err, got.value)
+		}
+	}
+}
+
 // TestDetachedLookup_KeepsTheHealthRecord: New registers each service as
 // detachedLookup over countingLookup. A notify failure must still propagate
 // and be recorded in the health registry, while the service sees a live

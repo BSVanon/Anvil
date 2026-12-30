@@ -6,45 +6,42 @@ import (
 	"fmt"
 
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
-const declaredNamespacePrefix = "dt:"
+const declaredNamespacePrefix = storage.DeclaredNamespacePrefix
 const declaredDeleteBatch = 4096
 
 // DeclaredNamespace returns the private LevelDB namespace for the exact
 // declaration bytes that built an index.
 func DeclaredNamespace(manager, fingerprint string) string {
-	return declaredNamespacePrefix + manager + ":" + fingerprint
+	return DeclaredManagerNamespace(manager) + fingerprint
 }
 
 // DeclaredManagerNamespace returns the prefix for all fingerprints of one
 // manager. Valid manager names cannot contain a colon.
 func DeclaredManagerNamespace(manager string) string {
-	return declaredNamespacePrefix + manager + ":"
+	return storage.DeclaredManagerNamespace(manager)
 }
 
 // InvalidateDeclaredNamespaceCompletions makes retained generations other
 // than keepFingerprint ineligible to report themselves as current.
 func InvalidateDeclaredNamespaceCompletions(db *leveldb.DB, manager, keepFingerprint string) error {
-	prefix := []byte(DeclaredManagerNamespace(manager))
-	keep := declaredlookup.CompletionMarkerKey(DeclaredNamespace(manager, keepFingerprint))
-	iter := db.NewIterator(util.BytesPrefix(prefix), nil)
-	defer iter.Release()
-	batch := new(leveldb.Batch)
-	for iter.Next() {
-		key := iter.Key()
-		separator := bytes.IndexByte(key, 0)
-		if separator < 0 || len(key) != separator+2 || key[separator+1] != 'c' || (keepFingerprint != "" && bytes.Equal(key, keep)) {
-			continue
-		}
-		batch.Delete(append([]byte(nil), key...))
+	var keep []byte
+	if keepFingerprint != "" {
+		keep = declaredlookup.CompletionMarkerKey(DeclaredNamespace(manager, keepFingerprint))
 	}
-	if err := iter.Error(); err != nil {
+	batch := new(leveldb.Batch)
+	if err := storage.StageDeclaredCoverageDeletes(db, batch, manager, keep); err != nil {
 		return err
 	}
-	return db.Write(batch, nil)
+	if batch.Len() == 0 {
+		return nil
+	}
+	return db.Write(batch, &opt.WriteOptions{Sync: true})
 }
 
 // DeleteDeclaredNamespaces removes a manager's old index keys in bounded

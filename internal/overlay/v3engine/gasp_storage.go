@@ -104,7 +104,7 @@ func (s submitFinallyGASPStorage) FinalizeGraph(ctx context.Context, graphID *tr
 		if errors.Is(err, ErrDeclaredStorageFull) {
 			coord.recordStoredBytesRefusal(err, []string{s.topic})
 		}
-		err = errors.Join(err, coord.finish(attemptCtx))
+		_, err = submitResult(nil, err, coord.finish(attemptCtx), []string{s.topic})
 	}()
 	return s.inner.FinalizeGraph(attemptCtx, graphID)
 }

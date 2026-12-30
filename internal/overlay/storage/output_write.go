@@ -43,6 +43,9 @@ func (s *Storage) InsertOutputs(
 
 	s.insertMu.Lock()
 	defer s.insertMu.Unlock()
+	if err := s.checkAppliedFence(topic, txid); err != nil {
+		return err
+	}
 
 	newVouts := make([]uint32, 0, len(outputs))
 	seen := make(map[uint32]struct{}, len(outputs))
@@ -125,16 +128,21 @@ func (s *Storage) InsertOutputs(
 			batch.Put(publicScoreKey(topic, score, op), nil)
 		}
 	}
-	if batch.Len() == 0 {
-		return nil
-	}
 	if err := s.addTopicSize(batch, topic, int64(len(newVouts)), int64(charge)*int64(len(newVouts)), int64(OutputOverheadBytes(topic))*int64(len(newVouts))); err != nil {
 		return err
 	}
+	owed, err := encodeOwedRecord(ctx, outputs, outpointsConsumed)
+	if err != nil {
+		return err
+	}
+	batch.Put(appliedKey(topic, txid), nil)
+	batch.Put(owedKey(topic, txid), owed)
+	s.changeOwed(topic, 1)
 	if s.beforeInsertWriteHook != nil {
 		s.beforeInsertWriteHook()
 	}
 	if err := s.db.Write(batch, nil); err != nil {
+		s.changeOwed(topic, -1)
 		return fmt.Errorf("storage: write batch: %w", err)
 	}
 	if len(newVouts) > 0 {
@@ -224,14 +232,16 @@ func (s *Storage) MarkUTXOsAsSpent(ctx context.Context, outpoints []*transaction
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
+	if err := s.checkAppliedFence(topic, spendTxid); err != nil {
+		return err
+	}
 	for _, op := range outpoints {
 		if op == nil {
 			continue
 		}
-		s.insertMu.Lock()
-		err := s.markSpent(op, topic, spendTxid)
-		s.insertMu.Unlock()
-		if err != nil {
+		if err := s.markSpent(op, topic, spendTxid); err != nil {
 			return err
 		}
 	}

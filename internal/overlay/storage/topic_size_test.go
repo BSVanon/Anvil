@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
@@ -60,8 +62,8 @@ func TestTopicSizeKeptOnWritesEqualsRebuild(t *testing.T) {
 			t.Fatal(err)
 		}
 		// A repeat of the same outputs adds nothing.
-		if err := s.InsertOutputs(ctxBg(), topicA, tx.TxID(), []uint32{0, 1}, nil, beef, nil); err != nil {
-			t.Fatal(err)
+		if err := s.InsertOutputs(ctxBg(), topicA, tx.TxID(), []uint32{0, 1}, nil, beef, nil); !errors.Is(err, ErrAppliedInFlight) {
+			t.Fatalf("repeat insert = %v, want the applied fence", err)
 		}
 	}
 	// Another topic keeps its own counter.
@@ -83,7 +85,8 @@ func TestTopicSizeKeptOnWritesEqualsRebuild(t *testing.T) {
 	if err := s.DeleteOutput(ctxBg(), &transaction.Outpoint{Txid: *txs[1].TxID(), Index: 0}, topicA); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.MarkUTXOsAsSpent(ctxBg(), []*transaction.Outpoint{{Txid: *txs[2].TxID(), Index: 0}}, topicA, txs[3].TxID()); err != nil {
+	spender := chainhash.Hash{1}
+	if err := s.MarkUTXOsAsSpent(ctxBg(), []*transaction.Outpoint{{Txid: *txs[2].TxID(), Index: 0}}, topicA, &spender); err != nil {
 		t.Fatal(err)
 	}
 	shrunk, _ := sizedBeef(t, 3, 1)

@@ -51,7 +51,9 @@ func TestReindexSourceReproducesLiveNamespaceForRetainAndRemove(t *testing.T) {
 				}
 			}
 			op := &transaction.Outpoint{Txid: *tx.TxID(), Index: 0}
-			if err := store.MarkUTXOsAsSpent(context.Background(), []*transaction.Outpoint{op}, declaration.Manager, tx.TxID()); err != nil {
+			spender := *tx.TxID()
+			spender[0] ^= 1
+			if err := store.MarkUTXOsAsSpent(context.Background(), []*transaction.Outpoint{op}, declaration.Manager, &spender); err != nil {
 				t.Fatal(err)
 			}
 			if err := service.OutputSpent(context.Background(), &engine.OutputSpent{Topic: declaration.Manager, Outpoint: op}); err != nil {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
@@ -18,7 +19,7 @@ func (s *LookupService) CompatibilityMetadata(outpoint *transaction.Outpoint) (m
 	if outpoint == nil || s.declaration.Lookup.Legacy.Metadata == "omit" {
 		return nil, false, nil
 	}
-	encoded, err := s.db.Get(s.primaryKey(outpoint.Txid, outpoint.Index), nil)
+	encoded, err := storage.ReadResult(s.db.Get(s.primaryKey(outpoint.Txid, outpoint.Index), nil))
 	if isNotFound(err) {
 		return nil, false, nil
 	}

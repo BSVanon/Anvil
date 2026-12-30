@@ -38,6 +38,8 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 	// and the node's sync-state are bound atomically (matches the legacy
 	// /overlay/query behavior). They ride on every response — 200 and 4xx —
 	// so a caller can bind freshness to the exact answer regardless of outcome.
+	claims := h.TopicSync.BracketLookup(w)
+	w = claims
 	h.writeSyncHeaders(w)
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "POST required")
@@ -73,6 +75,7 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "query required")
 		return
 	}
+	claims.Select(raw.Service)
 	if complete {
 		h.lookupComplete(w, r, t, &lookup.LookupQuestion{Service: raw.Service, Query: raw.Query})
 		return

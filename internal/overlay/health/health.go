@@ -110,6 +110,7 @@ type Snapshot struct {
 	Total                    int64                  `json:"lookup_errors_total"`
 	SelfTestOK               bool                   `json:"self_test_ok"`
 	DeclaredReindexSuggested []string               `json:"declared_reindex_suggested,omitempty"`
+	IndexCompletionPending   int                    `json:"index_completion_pending,omitempty"`
 	LookupIndexIncomplete    bool                   `json:"-"`
 }
 

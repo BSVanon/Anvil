@@ -39,7 +39,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("pass", "systemd.service_active"), r("fail", "systemd.service_active"), r("warn", "systemd.service_active"), r("warn", "systemd.service_active"),
 		r("pass", "api.reachable"),
 		r("pass", "spv.proofs_stored"), r("warn", "spv.invalid"), r("warn", "status.warning"), r("fail", "api.reachable"),
-		r("warn", "overlay.lookup_notify"), r("warn", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"),
+		r("warn", doctor.IndexCompletionPendingID), r("warn", "overlay.lookup_notify"), r("warn", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"),
 		r("pass", "overlay.lookup_notify"), r("pass", "overlay.lookup_notify"), r("skip", "overlay.lookup_notify"),
 		r("pass", "arc.policy"), r("warn", "arc.policy"), r("pass", "whatsonchain.chain_info"), r("warn", "whatsonchain.chain_info"),
 		r("pass", "envelope.store"), r("skip", "envelope.store"),
@@ -123,6 +123,7 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 		r("warn", "federation.advert_url"), r("pass", "federation.advert_url"), r("skip", "federation.advert_url"),
 	},
 	"doctorDeclaredReindexSuggestions":     {r("warn", "overlay.declared_reindex")},
+	"doctorOverlayCompletionStep":          {r("warn", "overlay.index_completion_abandoned"), r("warn", "overlay.index_completion_abandoned"), r("warn", "overlay.index_completion_abandoned"), r("warn", "overlay.index_completion_abandoned"), r("warn", "overlay.index_completion_abandoned")},
 	"printDeclaredAdvertRetentionWarnings": {r("warn", "overlay.declared_advert_retention"), r("warn", "overlay.declared_advert_retention")},
 	"doctorDeclaredTopicCheck": {
 		r("pass", "config.declared_topic"), r("fail", "config.declared_topic"), r("fail", "config.declared_topic"), r("warn", "config.declared_topic"),
@@ -197,7 +198,6 @@ var legacyDoctorRegistrations = buildLegacyDoctorRegistry(map[string][]legacyOut
 	},
 	"checkHeaderIntegrity": {r("fail", headerIntegrityIDs...)},
 })
-
 var dataDirectoryIDs = []string{
 	"data_dir.headers", "data_dir.envelopes", "data_dir.overlay", "data_dir.wallet", "data_dir.invoices", "data_dir.proofs",
 }

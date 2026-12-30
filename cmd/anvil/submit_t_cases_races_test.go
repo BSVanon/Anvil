@@ -111,62 +111,22 @@ func submitTPath(t *testing.T, n *faultNode, tx *transaction.Transaction, path s
 	return nil
 }
 
-type submitTRaceSlot struct {
-	entered  chan struct{}
-	released chan struct{}
-	done     chan struct{}
-	release  func()
-	result   submitTRaceResult
-}
-
 func submitTRace(t *testing.T, store *faultStorageObserver, point transaction.Outpoint, holdTopics []string, paths ...submitTRacePath) []submitTRaceResult {
 	t.Helper()
-	slots := make([]submitTRaceSlot, len(paths))
-	for i := range slots {
-		slot := &slots[i]
-		slot.entered, slot.released, slot.done = make(chan struct{}), make(chan struct{}), make(chan struct{})
-		slot.release = sync.OnceFunc(func() { close(slot.released) })
-	}
 	require.Len(t, holdTopics, len(paths))
-	selected := make([]atomic.Bool, len(slots))
-	store.afterAppliedRead = func(ctx context.Context, pair *overlay.AppliedTransaction, applied bool) error {
-		if applied || *pair.Txid != point.Txid {
+	selected := make([]atomic.Bool, len(paths))
+	return submitTRaceHeld(t, func(hold func(context.Context, int) error) {
+		store.afterAppliedRead = func(ctx context.Context, pair *overlay.AppliedTransaction, applied bool) error {
+			if !applied && *pair.Txid == point.Txid {
+				for i, topic := range holdTopics {
+					if pair.Topic == topic && selected[i].CompareAndSwap(false, true) {
+						return hold(ctx, i)
+					}
+				}
+			}
 			return nil
 		}
-		for i, topic := range holdTopics {
-			if pair.Topic == topic && selected[i].CompareAndSwap(false, true) {
-				close(slots[i].entered)
-				return faultAwait(ctx, slots[i].released)
-			}
-		}
-		return nil
-	}
-	started := 0
-	defer func() {
-		for i := range started {
-			slots[i].release()
-		}
-		for i := range started {
-			require.NoError(t, faultAwait(t.Context(), slots[i].done))
-		}
-	}()
-	for i, path := range paths {
-		slot := &slots[i]
-		started++
-		go func() {
-			defer close(slot.done)
-			slot.result = path()
-		}()
-		require.NoError(t, faultAwait(t.Context(), slot.entered), "path %d failed to pass the applied check", i)
-	}
-	var results []submitTRaceResult
-	for i := range slots {
-		slot := &slots[i]
-		slot.release()
-		require.NoError(t, faultAwait(t.Context(), slot.done), "held path %d did not finish", i)
-		results = append(results, slot.result)
-	}
-	return results
+	}, paths...)
 }
 
 type submitTInserts struct {
@@ -224,6 +184,25 @@ func submitTCheckPath(t *testing.T, result submitTRaceResult) {
 	}
 }
 
+func submitTDuplicateHTTP(status int, body, path string, topics ...string) bool {
+	if status != http.StatusOK {
+		return false
+	}
+	if len(topics) == 0 {
+		topics = []string{submitTX}
+	}
+	want := make(map[string]json.RawMessage, len(topics))
+	for _, topic := range topics {
+		if path == "legacy" {
+			want[topic] = json.RawMessage(`{"coinsToRetain":null,"outputsToAdmit":null}`)
+		} else {
+			want[topic] = json.RawMessage(`{"ancillaryTxIDs":[],"coinsRemoved":[],"coinsToRetain":[],"outputsToAdmit":[]}`)
+		}
+	}
+	encoded, err := json.Marshal(want)
+	return err == nil && strings.TrimSpace(body) == string(encoded)
+}
+
 func submitTPathRace(t *testing.T, subject, tracker string) error {
 	tx := submitTTx(t, 1600)
 	var parent *transaction.Transaction
@@ -236,7 +215,7 @@ func submitTPathRace(t *testing.T, subject, tracker string) error {
 		require.True(t, ok)
 	}
 	point := identityTPoint(tx, 0)
-	run := func(t *testing.T, race bool) (submitTRaceResult, int, int) {
+	run := func(t *testing.T, first, second string, race bool) (submitTRaceResult, int, int, bool) {
 		n, probe := submitTNewFakeNode(t, point, 0, submitTX)
 		eng := n.rt.v3Eng
 		eng.SLAPTrackers = []string{tracker}
@@ -264,36 +243,65 @@ func submitTPathRace(t *testing.T, subject, tracker string) error {
 		}
 		submitTCheckPath(t, winner)
 		require.True(t, n.stored(submitTX, point).Found, "winner never admitted output")
+		spentOnce := true
 		if parent != nil {
-			require.False(t, n.stored(submitTX, identityTPoint(parent, 0)).Found, "revocation did not remove the spent output")
+			parentPoint := identityTPoint(parent, 0)
+			require.False(t, n.stored(submitTX, parentPoint).Found, "revocation did not remove the spent output")
+			require.NoError(t, submitTHasOutput(t, submitTReadOrdinary(n, submitTFake), parentPoint, false, "ER6"))
+			probe.mu.Lock()
+			spentOnce = probe.spends[parentPoint] == 1
+			probe.mu.Unlock()
 		}
 		trace.requireStorageError(t, loser.err)
-		return loser, trace.count(submitTX), probe.callCount()
+		return loser, trace.count(submitTX), probe.callCount(), spentOnce
 	}
-	var duplicate submitTRaceResult
-	t.Run("clean", func(t *testing.T) {
-		var commits, callbacks int
-		duplicate, commits, callbacks = run(t, false)
-		submitTCheckPath(t, duplicate)
-		require.Equal(t, 1, commits)
-		require.Equal(t, 1, callbacks)
-	})
-	loser, commits, callbacks := run(t, true)
-	// The pinned GASP fallback reports a storage refusal to its caller.
-	// Anvil-owned boundaries must produce their normal duplicate answer.
-	mapped := loser.err == nil || second == "gasp-fallback"
-	return errors.Join(
-		faultCheckRule("ER6", fmt.Sprintf("storage inserts=%d, admission callbacks=%d", commits, callbacks), commits == 1 && callbacks == 1),
-		faultCheckRule("ER6", fmt.Sprintf("%s loser response differs from a sequential duplicate: %+v", second, loser),
-			mapped && loser.status == duplicate.status && loser.body == duplicate.body),
-	)
+	check := func(first, second string) error {
+		var duplicate submitTRaceResult
+		t.Run("clean-"+first+"-then-"+second, func(t *testing.T) {
+			var commits, callbacks int
+			var spentOnce bool
+			duplicate, commits, callbacks, spentOnce = run(t, first, second, false)
+			submitTCheckPath(t, duplicate)
+			require.Equal(t, 1, commits)
+			require.Equal(t, 1, callbacks)
+			require.True(t, spentOnce)
+			if duplicate.status != 0 {
+				require.True(t, submitTDuplicateHTTP(duplicate.status, duplicate.body, second), duplicate.body)
+			}
+		})
+		loser, commits, callbacks, spentOnce := run(t, first, second, true)
+		mapped := loser.err == nil || second == "gasp-fallback"
+		return errors.Join(
+			faultCheckRule("ER6", fmt.Sprintf("storage inserts=%d, admission callbacks=%d, revocation spend once=%t", commits, callbacks, spentOnce),
+				commits == 1 && callbacks == 1 && spentOnce),
+			faultCheckRule("ER6", fmt.Sprintf("%s loser response differs from a sequential duplicate: %+v", second, loser),
+				mapped && loser.status == duplicate.status && loser.body == duplicate.body),
+		)
+	}
+	result := check(first, second)
+	if first != second {
+		result = errors.Join(result, check(second, first))
+	}
+	return result
 }
 
 func submitTOverlap(t *testing.T, subject string) error {
 	tx := submitTTx(t, 1700)
+	var parent *transaction.Transaction
+	if subject == "overlapping-topics" {
+		parent = tx
+		tx = submitTSpend(parent, submitTOutput(1000, script.OpTRUE))
+	}
 	point := identityTPoint(tx, 0)
 	run := func(t *testing.T, race bool) error {
 		n, _ := submitTNewFakeNode(t, point, 0, submitTX, submitTY, submitTZ)
+		if parent != nil {
+			_, err := n.submit(t.Context(), parent, []string{submitTY, submitTZ}, engine.SubmitModeHistorical, false, nil)
+			require.NoError(t, err)
+			for _, topic := range []string{submitTY, submitTZ} {
+				require.True(t, n.stored(topic, identityTPoint(parent, 0)).Found)
+			}
+		}
 		store, trace := submitTCountInserts(n, point)
 		path := func(topics ...string) submitTRacePath {
 			return func() submitTRaceResult {
@@ -322,6 +330,10 @@ func submitTOverlap(t *testing.T, subject string) error {
 			trace.requireStorageError(t, observed.err)
 			var steak overlay.Steak
 			require.NoError(t, json.Unmarshal([]byte(observed.body), &steak))
+			result = errors.Join(result, faultCheckRule("ER6", "STEAK omitted a submitted topic", len(steak) == i+1))
+			for _, topic := range want[:i+1] {
+				result = errors.Join(result, faultCheckRule("ER6", "STEAK omitted "+topic, steak[topic] != nil))
+			}
 			result = errors.Join(result, faultCheckRule("ER6", fmt.Sprintf("request %d result %+v", i, observed),
 				observed.err == nil && observed.ready == 1 && faultAdmitted(steak, want[i], 0)))
 			for _, earlier := range want[:i] {
@@ -335,5 +347,9 @@ func submitTOverlap(t *testing.T, subject string) error {
 		return result
 	}
 	t.Run("clean", func(t *testing.T) { require.NoError(t, run(t, false)) })
-	return run(t, true)
+	result := run(t, true)
+	if subject == "overlapping-topics" {
+		result = errors.Join(result, submitTEarlySpendFence(t))
+	}
+	return result
 }

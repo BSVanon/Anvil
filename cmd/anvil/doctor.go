@@ -172,6 +172,7 @@ func cmdDoctor(args []string) {
 	// ── 4. Local API ──
 	section("Local API")
 	apiURL := fmt.Sprintf("http://127.0.0.1%s", normalizePort(cfg.Node.APIListen))
+	doctorOverlayCompletionStep(options, cfg, apiURL)
 	statusResp, statusErr := doctorStatusProbe(apiURL)
 	apiAvailable := statusErr == nil
 	operatorResponse := fetchDoctorOperatorResponse(cfg, apiURL)
@@ -223,6 +224,9 @@ func cmdDoctor(args []string) {
 	if apiAvailable {
 		if oh, ok := statusResp["overlay_health"].(map[string]interface{}); ok {
 			issues += doctorDeclaredReindexSuggestions(oh)
+			if count, _ := oh["index_completion_pending"].(float64); count > 0 {
+				warn("index completion pending (%.0f)", count)
+			}
 			recent, _ := oh["lookup_errors_recent_1h"].(float64)
 			total, _ := oh["lookup_errors_total"].(float64)
 			selfTestOK, selfTestObserved := oh["self_test_ok"].(bool)
