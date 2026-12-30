@@ -173,40 +173,30 @@ func (s correctionFailureLookup) OutputNoLongerRetainedInHistory(_ context.Conte
 }
 
 func TestOwedCorrectionPersistentFailure(t *testing.T) {
-	for _, repair := range []bool{false, true} {
-		t.Run(fmt.Sprintf("doctor=%t", repair), func(t *testing.T) {
-			fixture := newStallingEngine(t)
-			pair := seedOwedDeclaredCoverage(t, fixture.declaredService, fixture.store)
-			require.NoError(t, fixture.store.DeleteOutput(t.Context(), &transaction.Outpoint{Txid: pair.Txid}, pair.Topic))
-			service, ok := fixture.eng.GetLookupService(commitDeclaredService)
-			require.True(t, ok)
-			fixture.eng.RegisterLookupService(commitDeclaredService, correctionFailureLookup{service, errors.New("private callback error")})
-			if repair {
-				require.NoError(t, RepairOverlayCompletion(t.Context(), fixture.eng))
-			} else {
-				start := time.Now()
-				for attempt := range 8 {
-					// The seventh attempt is past the window. Count and time both matter.
-					RetryOwedDue(t.Context(), fixture.eng, start.Add(time.Duration(attempt)*5*time.Hour))
-					owed, err := fixture.store.ReadOwed(pair)
-					require.NoError(t, err)
-					if attempt < 7 {
-						require.NotNil(t, owed)
-						require.False(t, fixture.store.BeginCompletionClaim(pair.Topic)())
-						require.Len(t, owed.Failures, 1)
-						require.EqualValues(t, attempt+1, owed.Failures[0].Count)
-					}
-				}
-			}
-			owed, err := fixture.store.HasOwed(pair.Topic, &pair.Txid)
-			require.NoError(t, err)
-			require.False(t, owed)
-			entries, err := fixture.store.Abandonments()
-			require.NoError(t, err)
-			require.Len(t, entries, 1)
-			require.Equal(t, "other", entries[0].ErrorClass)
-			assertPending(t, fixture.declaredService, 0)
-		})
+	var logs lockedBuffer
+	fixture := newStallingEngineQuota(t, nil, 0, func(c *Config) {
+		c.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	})
+	pair := seedOwedDeclaredCoverage(t, fixture.declaredService, fixture.store)
+	point := &transaction.Outpoint{Txid: pair.Txid}
+	require.NoError(t, fixture.store.DeleteOutput(t.Context(), point, pair.Topic))
+	service, ok := fixture.eng.GetLookupService(commitDeclaredService)
+	require.True(t, ok)
+	failure := errors.New("private callback error")
+	fixture.eng.RegisterLookupService(commitDeclaredService, correctionFailureLookup{service, failure})
+	start := time.Now()
+	// Revision 3.4 keeps removal work owed past the admission age-out and through doctor repair.
+	for attempt := range 8 {
+		RetryOwedDue(t.Context(), fixture.eng, start.Add(time.Duration(attempt)*5*time.Hour))
+	}
+	assertRemovalOwed(t, fixture.store, pair)
+	require.NoError(t, RepairOverlayCompletion(t.Context(), fixture.eng))
+	assertRemovalOwed(t, fixture.store, pair)
+	assertPending(t, fixture.declaredService, 1)
+	captured := logs.String()
+	require.Equal(t, 9, bytes.Count([]byte(captured), []byte(`msg="overlay completion attempt failed" error_class=other`)))
+	for _, private := range []string{pair.Txid.String(), point.String(), failure.Error()} {
+		require.NotContains(t, captured, private)
 	}
 }
 

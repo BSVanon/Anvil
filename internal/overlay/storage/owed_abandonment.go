@@ -59,8 +59,10 @@ func (s *Storage) AbandonLookupGuarded(pair OwedPair, failure AbandonedLookup, g
 	}
 	var pairCounted bool
 	for _, prior := range record.Abandoned {
+		// A prior disposition can close a damage receipt only for the same correction.
 		if sameSpendingBEEFDamage(prior, failure) ||
 			(prior.Vout == failure.Vout && prior.Service == failure.Service &&
+				prior.Correction == failure.Correction && (!failure.Correction || prior.ErrorClass == failure.ErrorClass) &&
 				prior.ErrorClass != AbandonmentUnreadableSpendBEEF && failure.ErrorClass != AbandonmentUnreadableSpendBEEF) {
 			return false, nil
 		}

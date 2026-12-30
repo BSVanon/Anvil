@@ -304,7 +304,7 @@ func (c *owedCompletion) correctOutput(ctx context.Context, pair storage.OwedPai
 	for _, service := range services {
 		if attempt != nil && attempt.abandonedCorrection(point.Index, service.name) {
 			declared := c.coord.services[pair.Topic]
-			if declared != nil && declared.CompletionServiceName() == service.name && attempt.abandonedDamage(point.Index, service.name) {
+			if declared != nil && declared.CompletionServiceName() == service.name {
 				err = errors.Join(err, declared.ConfirmDamagedCompletionRecord(point))
 			}
 			continue

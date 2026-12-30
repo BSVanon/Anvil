@@ -33,13 +33,6 @@ func terminalDecodeClass(err error) string {
 	}
 }
 
-func retryableLookupClass(err error) string {
-	if transientLookupError(err) {
-		return ""
-	}
-	return errclass.ErrorClass(err)
-}
-
 func transientLookupError(err error) bool {
 	return errors.Is(err, storage.ErrRead) || errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) || declaredlookup.IsCompletionServiceFailed(err)
@@ -51,9 +44,9 @@ type owedFailures struct {
 	dirty   bool
 }
 
-func (f *owedFailures) observe(vout uint32, service, class string, correction bool) string {
+func (f *owedFailures) observe(vout uint32, service, class string) string {
 	i := slices.IndexFunc(f.history, func(entry storage.OwedLookupFailure) bool {
-		return entry.Vout == vout && entry.Service == service && entry.Correction == correction
+		return entry.Vout == vout && entry.Service == service && !entry.Correction
 	})
 	if class == "" {
 		if i >= 0 {
@@ -64,7 +57,7 @@ func (f *owedFailures) observe(vout uint32, service, class string, correction bo
 	}
 	f.dirty = true
 	failure := storage.OwedLookupFailure{
-		AbandonedLookup: storage.AbandonedLookup{Vout: vout, Service: service, ErrorClass: class, Correction: correction},
+		AbandonedLookup: storage.AbandonedLookup{Vout: vout, Service: service, ErrorClass: class},
 		First:           f.now,
 		Count:           1,
 	}
@@ -98,7 +91,8 @@ func (a *owedReplayAttempt) abandonedDamage(vout uint32, service string) bool {
 
 func (a *owedReplayAttempt) abandonedCorrection(vout uint32, service string) bool {
 	return slices.ContainsFunc(a.record.Abandoned, func(entry storage.AbandonedLookup) bool {
-		return entry.Vout == vout && entry.Service == service && entry.Correction
+		return entry.Vout == vout && entry.Service == service && entry.Correction &&
+			entry.ErrorClass == storage.AbandonmentDamagedDeclared
 	})
 }
 
@@ -112,14 +106,17 @@ func (c *owedCompletion) disposition(ctx context.Context, pair storage.OwedPair,
 	switch {
 	case isDeclared && declaredlookup.IsDamagedCompletionRecord(err):
 		class = storage.AbandonmentDamagedDeclared
-	case !correction && isDeclared && declaredlookup.IsBadCompletionEvent(err):
+	case correction:
+		// Revision 3.4: keep removal work owed so it can clear the stale row.
+		return err
+	case isDeclared && declaredlookup.IsBadCompletionEvent(err):
 		class = abandonDeclaredEvent
-	case !correction:
+	default:
 		class = terminalDecodeClass(err)
 	}
 	if class == "" && ctx.Err() == nil {
-		retryClass := retryableLookupClass(err)
-		class = attempt.failures.observe(point.Index, name, retryClass, correction)
+		retryClass := errclass.ErrorClass(err)
+		class = attempt.failures.observe(point.Index, name, retryClass)
 		if attempt.repair {
 			class = retryClass
 		}
@@ -130,7 +127,9 @@ func (c *owedCompletion) disposition(ctx context.Context, pair storage.OwedPair,
 	if err := c.abandonLookupFailure(pair, point, name, class, correction); err != nil {
 		return err
 	}
-	attempt.failures.observe(point.Index, name, "", correction)
+	if !correction {
+		attempt.failures.observe(point.Index, name, "")
+	}
 	if !isDeclared {
 		return nil
 	}
