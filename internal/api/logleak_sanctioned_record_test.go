@@ -22,15 +22,15 @@ func (record logLeakSanctionedRecord) checkRequest(r *http.Request, request []lo
 		return fmt.Errorf("sanctioned record has an empty value")
 	}
 	for _, field := range request {
-		root, _, _ := strings.Cut(strings.ToLower(field.name), ".")
+		root, _, _ := strings.Cut(strings.ToLower(field.Name), ".")
 		// These carriers can supply a transaction whose txid is implicit in
 		// the bytes. Refuse a declaration even when the ID is absent as text.
-		if field.surface == "binary body" ||
-			strings.EqualFold(field.name, HeaderBSVPayment) ||
-			(field.surface == "body" && (root == "tx" || root == "inputbeef")) ||
-			(field.surface == "header" && field.name == "content-type" && strings.HasPrefix(strings.ToLower(field.value), "multipart/")) ||
-			len(txid.Find("request", field.value)) > 0 {
-			return fmt.Errorf("sanctioned record may contain a request-derived value on %s", field.surface)
+		if field.Surface == "binary body" ||
+			strings.EqualFold(field.Name, HeaderBSVPayment) ||
+			(field.Surface == "body" && (root == "tx" || root == "inputbeef")) ||
+			(field.Surface == "header" && field.Name == "content-type" && strings.HasPrefix(strings.ToLower(field.Value), "multipart/")) ||
+			len(txid.Find("request", field.Value)) > 0 {
+			return fmt.Errorf("sanctioned record may contain a request-derived value on %s", field.Surface)
 		}
 	}
 	// An internalization can carry the client's transaction in its body.

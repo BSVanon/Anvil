@@ -79,14 +79,14 @@ func auditLogLeakHandshakeRequest(r *http.Request, s *testlog.Sentinels) (nonce,
 		return "", "", err
 	}
 	for _, field := range values {
-		if field.surface != "body" {
+		if field.Surface != "body" {
 			continue
 		}
-		switch field.name {
+		switch field.Name {
 		case "initialNonce":
-			nonce = field.value
+			nonce = field.Value
 		case "identityKey":
-			identity = field.value
+			identity = field.Value
 		}
 	}
 	if nonce == "" || identity == "" {
@@ -120,11 +120,18 @@ func (c *logLeakBoxCall) checkedHandshakeResponse(t *testing.T, srv *Server, res
 	c.s.RegisterExact("handshake signature bytes", logLeakBoxMarshal(t, wallet.BytesList(message.Signature)))
 	// BRC-103 §6.1 requires initialNonce in initialResponse. The pinned SDK
 	// sends the same session nonce in the BRC-104 §6.5 nonce field.
-	expected := logLeakBoxMarshal(t, &auth.AuthMessage{
+	expectedMessage := &auth.AuthMessage{
 		Version: auth.AUTH_VERSION, MessageType: auth.MessageTypeInitialResponse,
 		IdentityKey: message.IdentityKey, Nonce: stored.SessionNonce, InitialNonce: stored.SessionNonce,
 		YourNonce: nonce, Signature: message.Signature,
-	})
+	}
+	if gate := srv.certificateGate.Gate; gate != nil {
+		expectedMessage.RequestedCertificates = *gate.RequestedCertificates()
+		for _, certifier := range expectedMessage.RequestedCertificates.Certifiers {
+			c.s.RegisterExact("configured certifier identity", certifier.ToDERHex())
+		}
+	}
+	expected := logLeakBoxMarshal(t, expectedMessage)
 	requireLogLeakJSONEq(t, expected, body)
 	require.ElementsMatch(t, c.s.Find("body", expected), c.s.Find("body", body))
 

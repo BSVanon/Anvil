@@ -162,13 +162,17 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 		r = r.WithContext(logLeakOuterResponseContext(r.Context(), h.t, h.sentinels))
 		setup := r.Method == http.MethodPost && r.URL.Path == logLeakAuthPath
 		var nonce, identity string
+		var certificateResponse bool
 		if setup || r.URL.Path == h.path {
 			r.Header = r.Header.Clone()
 			r.Header.Set("Referer", "https://client.example/"+h.sentinels.Referer)
 		}
 		if setup {
 			var err error
-			nonce, identity, err = auditLogLeakHandshakeRequest(r, h.sentinels)
+			certificateResponse, err = auditLogLeakCertificateResponse(r, h.sentinels)
+			if err == nil && !certificateResponse {
+				nonce, identity, err = auditLogLeakHandshakeRequest(r, h.sentinels)
+			}
 			if err != nil {
 				// Record the failure on the test as well: AuthFetch retries a
 				// handshake whose error mentions a missing session, which
@@ -194,7 +198,7 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 		if err != nil || (!setup && r.URL.Path != h.path) {
 			return res, err
 		}
-		if setup && h.checkHandshake != nil {
+		if setup && !certificateResponse && h.checkHandshake != nil {
 			if err := h.checkHandshake(res, nonce, identity); err != nil {
 				return nil, err
 			}
@@ -207,14 +211,20 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 				return nil, err
 			}
 			res.Body = io.NopCloser(bytes.NewReader(body))
+			if certificateResponse {
+				if res.StatusCode != http.StatusOK || len(body) != 0 {
+					h.recordFailure("certificate response acknowledgement = %d with %d bytes", res.StatusCode, len(body))
+				}
+				testlog.Check(h.t, append(h.sentinels.InHeaders(res.Header), h.sentinels.Find("body", string(body))...))
+			}
 			h.mu.Lock()
 			h.trailers = append(h.trailers, res.Trailer.Clone())
 			h.mu.Unlock()
 		}
 		h.mu.Lock()
-		if setup {
+		if setup && !certificateResponse {
 			h.peerNonce = nonce
-		} else {
+		} else if !setup {
 			h.wire = res.Header.Clone()
 		}
 		h.mu.Unlock()

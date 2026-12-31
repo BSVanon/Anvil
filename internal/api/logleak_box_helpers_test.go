@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -40,14 +39,10 @@ type logLeakBoxCall struct {
 	wrapHandler         func(*Server, http.Handler) http.Handler
 }
 
-// Run after handler construction, before starting the measured request.
-// The callback tracks new store values before the request can expose them.
-type logLeakFreshWrite func(string)
+type logLeakFreshWrite testlog.FreshWrite
 
 func (write logLeakFreshWrite) beforeRequest() {
-	if write != nil {
-		write(strings.ToLower(rand.Text()))
-	}
+	testlog.FreshWrite(write).BeforeRequest()
 }
 
 type logLeakBoxVariant func(call *logLeakBoxCall, success bool) int

@@ -2,11 +2,7 @@ package api
 
 import (
 	"net/http"
-	"strconv"
 	"strings"
-	"testing"
-
-	"github.com/stretchr/testify/require"
 )
 
 type logLeakHeaderProfile uint8
@@ -77,24 +73,6 @@ func (c logLeakResponseContract) withHeaders(h http.Header, dynamic ...string) l
 	return c
 }
 
-func logLeakRequireRefusalHeaders(t *testing.T, want, actual http.Header, dynamic []string, wireBody string) {
-	t.Helper()
-	for _, name := range dynamic {
-		values := actual.Values(name)
-		require.Len(t, values, 1, name)
-		require.NotEmpty(t, values[0], name)
-		switch name {
-		case "Date":
-			_, err := http.ParseTime(values[0])
-			require.NoError(t, err)
-		case "Content-Length":
-			require.Equal(t, strconv.Itoa(len(wireBody)), values[0])
-		}
-		want[name] = values
-	}
-	require.Equal(t, want, actual, "exact refusal header set")
-}
-
 // AuthFetch verifies the signed values before the refusal shape is checked.
 var logLeakAuthResponseHeaders = []string{
 	"X-Bsv-Auth-Identity-Key", "X-Bsv-Auth-Message-Type", "X-Bsv-Auth-Nonce",
@@ -130,7 +108,7 @@ func logLeakPathRefusalHeaderContract(pattern, variant string, inner bool) logLe
 		contract.contentType, contract.headers = "text/plain; charset=utf-8", corsNosniffHeaders.header(inner)
 	case "GET /content/{origin}/{path...}":
 		contract.contentType, contract.headers = "text/plain; charset=utf-8", contentDirectoryHeaders.header(inner)
-	case "GET /admin/sites/{entry}/scope":
+	case "GET /admin/sites/{entry}/scope", "/admin/":
 		contract.headers = brc31Headers.header(inner)
 	case "POST /bootstrap/block/{blockHash}":
 		contract.contentType = "text/plain; charset=utf-8"

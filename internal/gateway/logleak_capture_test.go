@@ -44,7 +44,7 @@ type logLeakGatewayRow struct {
 	success string
 	failure string
 	extras  []string
-	probe   func(*testing.T)
+	probe   func(*testing.T, *testlog.ProbeChecks)
 }
 
 // Router and SiteHandler dispatch directly. The dispatch inventory in
@@ -61,52 +61,64 @@ func TestLogLeakGT13GR6GatewayRouteClasses(t *testing.T) {
 	// TestSidecarGatewayDispatchInventory.
 	patterns := slices.Sorted(maps.Keys(logLeakGatewayRoutes))
 	require.Equal(t, []string{"mesh upgrade", "site content", "site path", "site root"}, patterns)
-	counts := make(map[testlog.RouteClass]int)
 	for _, pattern := range patterns {
-		row := logLeakGatewayRoutes[pattern]
-		counts[row.class]++
-		if err := testlog.CheckRouteClass(pattern, row.class, "", row.probe != nil || (row.success != "" && row.failure != "")); err != nil {
-			t.Error(err)
-		}
+		require.Equal(t, testlog.Upstream, logLeakGatewayRoutes[pattern].class, pattern)
 	}
-	t.Logf("Gateway: %d no_input, %d local, %d upstream", counts[testlog.NoInput], counts[testlog.Local], counts[testlog.Upstream])
 }
 
 func TestLogLeakGT11GR1GR5GatewayTraffic(t *testing.T) {
 	for pattern, route := range logLeakGatewayRoutes {
+		var checks testlog.ProbeChecks
 		if route.probe != nil {
-			t.Run(pattern, route.probe)
-		}
-		if route.success != "" {
+			t.Run(pattern, func(t *testing.T) { route.probe(t, &checks) })
+		} else {
+			if route.class == testlog.Upstream {
+				require.NotEmpty(t, route.success, "%s: upstream route must name its success case", pattern)
+				require.NotEmpty(t, route.failure, "%s: upstream route must name its refusal case", pattern)
+			}
 			for _, name := range append([]string{route.success, route.failure}, route.extras...) {
-				t.Run(name, func(t *testing.T) { logLeakGatewayCase(t, name) })
+				refusal := name == route.failure || name == "map member"
+				checks.Run(t, name, refusal, func(t *testing.T) { logLeakGatewayCase(t, name, &checks) })
 			}
 		}
+		t.Run("coverage "+pattern, func(t *testing.T) {
+			require.NoError(t, testlog.CheckRouteClass(pattern, route.class, "", checks.Complete()))
+		})
 	}
-	t.Run("directory", func(t *testing.T) { logLeakGatewayCase(t, "directory") })
+	var directory testlog.ProbeChecks
+	directory.Run(t, "directory", true, func(t *testing.T) { logLeakGatewayCase(t, "directory", &directory) })
+	t.Run("coverage directory", func(t *testing.T) { require.True(t, directory.Executed()) })
 }
 
-func logLeakGatewayCase(t *testing.T, name string) {
+func logLeakGatewayCase(t *testing.T, name string, checks *testlog.ProbeChecks) {
 	t.Helper()
 
 	s := testlog.For("GT-11/" + name)
 	capture := testlog.Start(t)
 	f := newSiteMapFixture()
 	g := &logLeakContent{graphContent: f.g, s: s, fail: true}
-	policy, _, _ := newTestPolicy(t, "domain site.example.org\n", &fakeTXTLookup{records: []string{"ordfs=" + f.origin}})
-	host, path, want, status := "site.example.org", "/", "<h1>home</h1>", http.StatusOK
+	host := s.Path + ".example.org"
+	policy, _, _ := newTestPolicy(t, "domain "+host+"\n", &fakeTXTLookup{records: []string{"ordfs=" + f.origin}})
+	path, want, status, served := "/", "<h1>home</h1>", http.StatusOK, f.index
+	for outpoint := range f.g.nodes {
+		s.RegisterExact("fixture content outpoint", outpoint)
+		txid, _, _ := strings.Cut(outpoint, "_")
+		s.RegisterExact("fixture content transaction ID", txid)
+	}
 	var upstream atomic.Int32
 	outpoint := s.TxID + "_0"
 	switch name {
+	case "map":
+		// Use the default site-map root fixture.
 	case "non-map":
 		f.v.versions[f.origin] = []string{f.origin}
-		want = "old root"
+		want, served = "old root", f.origin
 	case "direct content":
-		path, want = "/content/"+outpoint, "direct content"
+		path, want, served = "/content/"+outpoint, "direct content", outpoint
 		f.g.set(outpoint, want)
 		g.fail = false
 	case "mapped path":
-		path, want = "/"+s.Path, "mapped content"
+		path, want, served = "/"+s.Path, "mapped content", f.about
 		f.g.set(f.mapOut, string(siteMapJSON(siteMapPair(s.Path, f.about))))
 		f.g.set(f.about, want)
 	case "request locator":
@@ -124,6 +136,8 @@ func logLeakGatewayCase(t *testing.T, name string) {
 		want, status = "fetch failed\n", http.StatusBadGateway
 	case "directory":
 		host, path, want, status = "api.example.org", "/content/"+outpoint+"/", "content not found\n", http.StatusNotFound
+	default:
+		t.Fatalf("unknown gateway log-leak case %q", name)
 	}
 	netguard.SetRoundTripperForTest(t, testlog.TransportFunc(func(r *http.Request) (*http.Response, error) {
 		upstream.Add(1)
@@ -139,6 +153,14 @@ func logLeakGatewayCase(t *testing.T, name string) {
 	router := &Router{APIHost: "api.example.org", API: api, Sites: NewSiteHandler(SiteHandlerConfig{
 		Policy: policy, Content: g, Versions: f.v, ContentScope: "any",
 	})}
+	if status == http.StatusOK {
+		testlog.FreshWrite(func(fresh string) {
+			want = s.Body + "-" + fresh
+			s.RegisterExact("fresh site body", want)
+			f.g.set(served, want)
+			f.g.set(f.exact, s.Upstream)
+		}).BeforeRequest()
+	}
 	ts := httptest.NewUnstartedServer(router)
 	ts.Config.ErrorLog = capture.ErrorLog()
 	ts.Start()
@@ -147,6 +169,19 @@ func logLeakGatewayCase(t *testing.T, name string) {
 	require.NoError(t, err)
 	req.Host = host
 	req.Header.Set("Referer", "https://client.example/"+s.Referer)
+	pattern := "/"
+	if name == "directory" {
+		pattern = "/content/{origin}/{path...}"
+	} else {
+		require.True(t, s.ContainsSentinel(req.Host))
+		switch name {
+		case "direct content", "request locator":
+			pattern = "/content/{locator}"
+		case "mapped path", "mapped path error":
+			pattern = "/{sitePath...}"
+		}
+	}
+	testlog.AuditRequest(t, req, pattern, s, nil)
 	res, err := ts.Client().Do(req)
 	require.NoError(t, err)
 	body, err := io.ReadAll(res.Body)
@@ -155,31 +190,46 @@ func logLeakGatewayCase(t *testing.T, name string) {
 	ts.Close()
 	require.Equal(t, status, res.StatusCode)
 	require.Equal(t, want, string(body))
-	switch name {
-	case "map":
-		require.Positive(t, f.g.calls[f.index])
-	case "non-map":
-		require.Positive(t, f.g.calls[f.origin])
-	case "direct content":
-		require.Positive(t, f.g.calls[outpoint])
-		require.Equal(t, []string{outpoint}, res.Header.Values(outpointHeader))
-		res.Header.Del(outpointHeader)
-	case "mapped path":
-		require.Positive(t, f.g.calls[f.about])
-	case "tracked root":
-		require.Positive(t, g.failed.Load())
-		require.Empty(t, res.Header.Values("ETag"))
-	case "directory":
-		require.Positive(t, upstream.Load())
-		require.Equal(t, "text/plain; charset=utf-8", res.Header.Get("Content-Type"))
-		require.Equal(t, "nosniff", res.Header.Get("X-Content-Type-Options"))
-		require.Empty(t, res.Header.Get("Location"))
-		require.Empty(t, res.Header.Get(outpointHeader))
-		require.Empty(t, res.Header.Get(siteMapHeader))
-	default:
-		require.Positive(t, g.failed.Load())
+	headers := res.Header.Clone()
+	if status == http.StatusOK {
+		media := f.g.contentTypes[served]
+		if media == "" {
+			media = "text/html"
+		}
+		checks.Success(t, headers, media, f.g.calls[served])
+		for key, value := range map[string]string{
+			originHeader: f.origin, outpointHeader: served, siteMapHeader: f.mapOut, "ETag": `"` + served + `"`,
+		} {
+			// Direct content returns its origin and outpoint without a site map or ETag.
+			if key == siteMapHeader && (name == "non-map" || name == "direct content") || key == "ETag" && name == "direct content" {
+				require.Empty(t, headers.Values(key))
+				continue
+			}
+			require.Equal(t, []string{value}, headers.Values(key), key)
+			headers.Del(key)
+		}
+	} else {
+		expected := http.Header{
+			"Content-Type":           {"text/plain; charset=utf-8"},
+			"X-Content-Type-Options": {"nosniff"},
+		}
+		if name == "directory" {
+			require.Positive(t, upstream.Load())
+		} else {
+			require.Positive(t, g.failed.Load())
+			expected.Set("Access-Control-Allow-Origin", "*")
+			expected.Set("Access-Control-Expose-Headers", originHeader+", "+outpointHeader)
+			if name == "map member" || name == "mapped path error" {
+				expected.Set("Access-Control-Expose-Headers", originHeader+", "+outpointHeader+", "+siteMapHeader)
+			}
+		}
+		testlog.RequireRefusalHeaders(t, expected, headers.Clone(), []string{"Date", "Content-Length"}, string(body))
 	}
-	testlog.RequireResponseJSON(t, res.StatusCode, res.Header, body)
-	found := append(s.InOutput(capture.Finish()), s.InHeaders(res.Header)...)
-	testlog.Check(t, append(found, s.Find("body", string(body))...))
+	testlog.RequireResponseJSON(t, res.StatusCode, headers, body)
+	found := append(s.InOutput(capture.Finish()), s.InHeaders(headers)...)
+	found = append(found, s.InHeaders(res.Trailer)...)
+	if status != http.StatusOK {
+		found = append(found, s.Find("body", string(body))...)
+	}
+	testlog.Check(t, found)
 }

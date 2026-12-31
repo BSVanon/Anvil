@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"crypto/rand"
+	"crypto/sha1"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -17,9 +19,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func logLeakMeshUpgrade(t *testing.T) {
+func logLeakMeshUpgrade(t *testing.T, checks *testlog.ProbeChecks) {
 	for _, variant := range []string{"success", "helper error"} {
-		t.Run(variant, func(t *testing.T) {
+		checks.Run(t, variant, variant != "success", func(t *testing.T) {
 			s := testlog.For("GT-11/mesh/" + variant)
 			capture := testlog.Start(t)
 			key, err := ec.NewPrivateKey()
@@ -44,13 +46,29 @@ func logLeakMeshUpgrade(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/mesh?probe="+s.Query, nil)
 			require.NoError(t, err)
 			req.Header.Set("Referer", "https://client.example/"+s.Referer)
-			req.Header.Set("Origin", "https://client.example")
+			req.Header.Set("Origin", "https://"+s.Form+".example.org")
+			var accept string
+			fixed := map[testlog.RequestValue]string{
+				{Surface: "header", Name: "connection", Value: "Upgrade"}:       "selects an HTTP upgrade",
+				{Surface: "header", Name: "upgrade", Value: "websocket"}:        "selects WebSocket",
+				{Surface: "header", Name: "sec-websocket-version", Value: "13"}: "requests RFC 6455",
+			}
 			if variant == "success" {
 				req.Header.Set("Connection", "Upgrade")
 				req.Header.Set("Upgrade", "websocket")
 				req.Header.Set("Sec-WebSocket-Version", "13")
-				req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString([]byte("the sample nonce"))) // RFC 6455 section 1.3 sample
+				nonce := make([]byte, 16)
+				_, err := rand.Read(nonce)
+				require.NoError(t, err)
+				wireKey := base64.StdEncoding.EncodeToString(nonce)
+				s.RegisterExact("WebSocket client key", wireKey)
+				req.Header.Set("Sec-WebSocket-Key", wireKey)
+				// RFC 6455 §4.2.2 defines the accept value for this key.
+				digest := sha1.Sum([]byte(wireKey + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+				accept = base64.StdEncoding.EncodeToString(digest[:])
+				s.RegisterExact("WebSocket accept", accept)
 			}
+			testlog.AuditRequest(t, req, "/mesh", s, fixed)
 			client := server.Client()
 			client.Timeout = 3 * time.Second
 			response, err := client.Do(req)
@@ -60,12 +78,15 @@ func logLeakMeshUpgrade(t *testing.T) {
 			if variant == "success" {
 				require.Equal(t, http.StatusSwitchingProtocols, response.StatusCode)
 				require.Equal(t, "websocket", strings.ToLower(response.Header.Get("Upgrade")))
-				require.Equal(t, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=", response.Header.Get("Sec-WebSocket-Accept"))
+				require.Equal(t, []string{accept}, response.Header.Values("Sec-WebSocket-Accept"))
+				response.Header.Del("Sec-WebSocket-Accept")
+				checks.Reached(t, int(calls.Load()))
 			} else {
 				require.Equal(t, http.StatusBadRequest, response.StatusCode)
 				body, err = io.ReadAll(response.Body)
 				require.NoError(t, err)
 				require.Equal(t, "not websocket protocol", string(body))
+				testlog.RequireRefusalHeaders(t, http.Header{}, response.Header, nil, string(body))
 			}
 			require.NoError(t, response.Body.Close())
 			select {

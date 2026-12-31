@@ -65,7 +65,7 @@ func (c logLeakResponseContract) checkHeaders(t *testing.T, header http.Header, 
 			want.Set(name, value)
 		}
 	}
-	logLeakRequireRefusalHeaders(t, want, header, c.dynamicHeaders, body)
+	testlog.RequireRefusalHeaders(t, want, header, c.dynamicHeaders, body)
 }
 
 type logLeakAdmissionContract struct {
