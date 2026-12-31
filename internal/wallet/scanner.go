@@ -2,6 +2,7 @@ package wallet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -165,7 +166,8 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		}
 		if known, err := s.walletSpent(ctx, utxo); err != nil || known {
 			if err != nil {
-				failed[key] = spentCheckFailed(ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value})
+				detail := ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value}
+				failed[key] = spentCheckFailed(detail, errors.Is(err, errSweepPending))
 			}
 			spent[key] = known
 			continue
@@ -199,7 +201,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 			// since the first look.
 			var err error
 			if known, err = s.walletSpent(ctx, utxo); err != nil {
-				failed[key] = spentCheckFailed(detail)
+				failed[key] = spentCheckFailed(detail, errors.Is(err, errSweepPending))
 			}
 		}
 		switch {
@@ -208,7 +210,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 			if record, ok := target.paymentRecord(utxo); ok && record.PendingTxID != "" {
 				if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
 					detail.Status = "error"
-					detail.Error = "known payment's pending marker could not be cleared"
+					detail.Error = scanKnownClearFailed
 					result.Errors++
 					break
 				}
@@ -226,7 +228,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 			// the scan ran (its pending spender failed). It is a candidate next
 			// scan, where the spent check runs on it first.
 			detail.Status = "skipped"
-			detail.Error = "left the wallet during the scan"
+			detail.Error = scanLeftWallet
 		}
 		result.Details = append(result.Details, detail)
 	}

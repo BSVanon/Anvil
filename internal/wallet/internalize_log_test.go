@@ -13,8 +13,31 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestInternalizeStorageFailureBody(t *testing.T) {
+	nw, _ := newStorageBroadcastWallet(t)
+	args, _ := unminedDepositFixture(t, nw)
+	body, err := json.Marshal(args)
+	require.NoError(t, err)
+
+	require.NoError(t, nw.provider.Database.DB.Callback().Create().
+		Before("gorm:create").Register("test:internalize-storage-failure", func(tx *gorm.DB) {
+		if isTransactionMutation(tx) {
+			_ = tx.AddError(sqlite3.Error{Code: sqlite3.ErrBusy})
+		}
+	}))
+	mux := http.NewServeMux()
+	nw.RegisterRoutes(mux, func(h http.HandlerFunc) http.HandlerFunc { return h })
+	response := httptest.NewRecorder()
+	mux.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/wallet/internalize", bytes.NewReader(body)))
+	require.Equal(t, http.StatusInternalServerError, response.Code)
+	const want = `{"error":"failed to internalize action: failed to process internalizeAction: failed to store new transaction: failed to create transaction: failed to create transaction: failed to create new transaction model: database is locked"}`
+	require.Equal(t, want+"\n", response.Body.String())
+}
 
 func TestInternalizeForeignTransactionDoesNotLogTxID(t *testing.T) {
 	capture := testlog.Start(t)

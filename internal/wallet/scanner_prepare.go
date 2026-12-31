@@ -3,6 +3,7 @@ package wallet
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -31,19 +32,19 @@ func (s *Scanner) prepare(ctx context.Context, utxo wocUTXO) (preparedCoin, Scan
 
 	// Must be confirmed to have a merkle proof
 	if utxo.Height <= 0 {
-		return failedScan(detail, "skipped", "unconfirmed — need merkle proof for BEEF")
+		return failedScan(detail, "skipped", scanUnconfirmed)
 	}
 
 	// Fetch raw transaction hex from WhatsOnChain
 	rawTxHex, err := s.fetchRawTx(utxo.TxHash)
 	if err != nil {
-		return failedScan(detail, "error", "raw transaction unavailable")
+		return failedScan(detail, "error", scanRawUnavailable)
 	}
 
 	// Decode the raw transaction bytes WhatsOnChain returned.
 	txBytesRaw, txParseErr := hex.DecodeString(rawTxHex)
 	if txParseErr != nil {
-		return failedScan(detail, "error", "raw transaction is not valid hex")
+		return failedScan(detail, "error", scanRawInvalidHex)
 	}
 
 	// fetchRawTx trusts WhatsOnChain for the bytes themselves; verify
@@ -61,27 +62,27 @@ func (s *Scanner) prepare(ctx context.Context, utxo wocUTXO) (preparedCoin, Scan
 	// parse, the merkle proof fetch, the BEEF, the outpoint — is keyed
 	// off these same bytes, so this one check protects all of it.
 	if !fetchedTxMatches(txBytesRaw, utxo.TxHash) {
-		return failedScan(detail, "error", "raw transaction does not match its txid")
+		return failedScan(detail, "error", scanRawWrongTxID)
 	}
 
 	parsedTx, txParseErr := transaction.NewTransactionFromBytes(txBytesRaw)
 	if txParseErr != nil {
-		return failedScan(detail, "error", "raw transaction could not be parsed")
+		return failedScan(detail, "error", scanRawUnparseable)
 	}
 
 	// Fetch merkle proof (tries ARC then WoC TSC fallback)
 	if utxo.Height > int64(^uint32(0)) {
-		return failedScan(detail, "error", "block height exceeds uint32 range")
+		return failedScan(detail, "error", scanHeightOutOfRange)
 	}
 	merkleHex, err := s.fetchMerkleProof(ctx, utxo.TxHash, uint32(utxo.Height))
 	if err != nil {
-		return failedScan(detail, "error", "proof unavailable")
+		return failedScan(detail, "error", scanProofUnavailable)
 	}
 
 	// Build BEEF from parsed tx + merkle path
 	beefBytes, err := buildBEEFFromTx(parsedTx, merkleHex)
 	if err != nil {
-		return failedScan(detail, "error", "could not build BEEF")
+		return failedScan(detail, "error", scanBEEFFailed)
 	}
 	return preparedCoin{utxo: utxo, tx: parsedTx, beef: beefBytes}, detail, true
 }
@@ -98,7 +99,7 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 			(uint64(utxo.TxPos) >= uint64(len(coin.tx.Outputs)) ||
 				coin.tx.Outputs[utxo.TxPos].LockingScript == nil ||
 				hex.EncodeToString(*coin.tx.Outputs[utxo.TxPos].LockingScript) != record.ScriptHex) {
-			detail.Status, detail.Error = "error", "output does not pay the invoice address"
+			detail.Status, detail.Error = "error", scanInvoiceMismatch
 			result.Errors++
 			return
 		}
@@ -113,7 +114,18 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 	}
 	if err != nil {
 		detail.Status = "error"
-		detail.Error = "could not internalize coin"
+		switch {
+		case errors.Is(err, errSweepFailed):
+			detail.Error = scanSweepFailed
+		case internalizeStorageFailed(err):
+			detail.Error = scanWalletStorageFailed
+		case InternalizeProofNotVerified(err):
+			detail.Error = scanProofNotVerified
+		case InternalizeRefused(err):
+			detail.Error = scanWalletRefused
+		default:
+			detail.Error = scanInternalizeFailed
+		}
 		result.Errors++
 		return
 	}
@@ -123,7 +135,7 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 	if basket == EarningsBasket && record.PendingTxID != "" {
 		if err := s.paymentScripts.Complete(record, utxo.TxHash, utxo.TxPos); err != nil {
 			detail.Status = "error"
-			detail.Error = "payment was inserted but its pending marker could not be cleared"
+			detail.Error = scanPendingClearFailed
 			result.Errors++
 			return
 		}

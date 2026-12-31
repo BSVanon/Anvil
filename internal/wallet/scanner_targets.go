@@ -3,6 +3,7 @@ package wallet
 import (
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"time"
 
@@ -160,6 +161,8 @@ func (s *Scanner) basketSatoshis(ctx context.Context, basket string) (uint64, er
 	return total, nil
 }
 
+var errSweepFailed = errors.New("wallet sweep failed")
+
 func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *transaction.Transaction, utxo wocUTXO) error {
 	outpoint := transaction.Outpoint{Txid: *parsedTx.TxID(), Index: utxo.TxPos}
 	key := outpointKey(utxo.TxHash, utxo.TxPos)
@@ -183,7 +186,7 @@ func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *tran
 		Options: &sdk.CreateActionOptions{TrustSelf: trustSelf, AcceptDelayedBroadcast: &acceptDelayed},
 	}, "anvil-scanner")
 	if err != nil {
-		return fmt.Errorf("create action: %w", err)
+		return fmt.Errorf("%w: create action: %w", errSweepFailed, err)
 	}
 	if car.SignableTransaction != nil {
 		if err := s.signAndComplete(ctx, car, parsedTx, utxo); err != nil {
@@ -199,7 +202,7 @@ func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *tran
 				var releaseErr error
 				released, releaseErr = s.defaultOutputs.ReleaseSweepReservation(context.WithoutCancel(ctx), car.SignableTransaction.Reference, false)
 				if releaseErr != nil {
-					return fmt.Errorf("sign action: %w (release failed: %v)", err, releaseErr)
+					return fmt.Errorf("%w: sign action: %w (release failed: %v)", errSweepFailed, err, releaseErr)
 				}
 			}
 			if !released && (abortErr != nil || aborted == nil || !aborted.Aborted) {
@@ -209,12 +212,12 @@ func (s *Scanner) importDefault(ctx context.Context, beef []byte, parsedTx *tran
 				s.failedSweepAborts[key] = append([]byte(nil), car.SignableTransaction.Reference...)
 			}
 			if abortErr != nil && !released {
-				return fmt.Errorf("sign action: %w (abort failed: %v)", err, abortErr)
+				return fmt.Errorf("%w: sign action: %w (abort failed: %v)", errSweepFailed, err, abortErr)
 			}
 			if !released && (aborted == nil || !aborted.Aborted) {
-				return fmt.Errorf("sign action: %w (abort refused)", err)
+				return fmt.Errorf("%w: sign action: %w (abort refused)", errSweepFailed, err)
 			}
-			return err
+			return fmt.Errorf("%w: %w", errSweepFailed, err)
 		}
 	}
 	return nil

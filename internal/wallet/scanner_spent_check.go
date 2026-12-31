@@ -17,6 +17,8 @@ import (
 // completed sweeps reach this check.
 const spentCheckRows = 8
 
+var errSweepPending = errors.New("a sweep of this coin is not signed yet")
+
 // outputState is the part of a wallet output row the spent check reads.
 type outputState struct {
 	spendable bool
@@ -75,7 +77,7 @@ func (s *Scanner) walletSpent(ctx context.Context, utxo wocUTXO) (bool, error) {
 	}
 	for _, txid := range sweeps {
 		if txid == "" || txid == zeroTxID {
-			return false, errors.New("a sweep of this coin is not signed yet")
+			return false, errSweepPending
 		}
 	}
 	raw, err := s.rawTxs.RawTransactions(ctx, sweeps)
@@ -104,8 +106,11 @@ func (s *Scanner) walletSpent(ctx context.Context, utxo wocUTXO) (bool, error) {
 }
 
 // spentCheckFailed is the scan outcome of a coin whose spent check failed.
-func spentCheckFailed(detail ScanDetail) ScanDetail {
-	detail.Status, detail.Error = "error", "could not check the wallet's record of the coin"
+func spentCheckFailed(detail ScanDetail, sweepPending bool) ScanDetail {
+	detail.Status, detail.Error = "error", scanWalletReadFailed
+	if sweepPending {
+		detail.Error = scanSweepPending
+	}
 	return detail
 }
 
