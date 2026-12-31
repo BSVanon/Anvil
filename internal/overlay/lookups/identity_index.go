@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -12,10 +13,13 @@ import (
 )
 
 const (
-	identityReversePrefix = identityV2Prefix + "rev:"
-	identityBigPrefix     = identityV2Prefix + "big:"
-	identityHandlePrefix  = identityV2Prefix + "hnd:"
-	identityHandleType    = "XgCFdUfxEcI+3xtDjsIuSAjMl5EwzCUjsQc45ds1lC8=" // BRC-169 §4.5
+	identityReversePrefix    = identityV2Prefix + "rev:"
+	identityBigPrefix        = identityV2Prefix + "big:"
+	identityHandlePrefix     = identityV2Prefix + "hnd:"
+	identityWithheldPrefix   = identityV2Prefix + "wth:"
+	identityNotCurrentPrefix = identityV2Prefix + "nc:"
+	identityTombstonePrefix  = identityPrefix + "gone:"
+	identityHandleType       = "XgCFdUfxEcI+3xtDjsIuSAjMl5EwzCUjsQc45ds1lC8=" // BRC-169 §4.5
 )
 
 type identityKeySet map[string][]byte
@@ -130,6 +134,9 @@ func decodeIdentityReverse(body []byte, suffix string) identityReverse {
 // suffix is the canonical txid and decimal uint32 from the reverse row's
 // outpoint. Stripping it leaves only the family and its selector/order fields.
 func isIdentityServingKey(key, suffix string) bool {
+	if _, _, mark := parseIdentityMarkKey(key); mark {
+		return false
+	}
 	stem, ok := strings.CutSuffix(key, ":"+suffix)
 	if !ok {
 		return false
@@ -158,6 +165,22 @@ func isIdentityServingKey(key, suffix string) bool {
 		}
 	}
 	return false
+}
+
+func parseIdentityMarkKey(key string) (prefix, suffix string, ok bool) {
+	for _, prefix := range [...]string{identityWithheldPrefix, identityNotCurrentPrefix, identityTombstonePrefix} {
+		suffix, found := strings.CutPrefix(key, prefix)
+		if !found {
+			continue
+		}
+		txid, index, _ := strings.Cut(suffix, ":")
+		vout, err := strconv.ParseUint(index, 10, 32)
+		if isIdentityHex(txid, 64) && err == nil && index == strconv.FormatUint(vout, 10) {
+			return prefix, suffix, true
+		}
+		break
+	}
+	return "", "", false
 }
 
 func isIdentityOrder(s string) bool {

@@ -34,7 +34,7 @@ func newRealQuotaShim(t *testing.T) (*legacyshim.Shim, *declaredlookup.LookupSer
 		t.Cleanup(func() { _ = db.Close() })
 		return db
 	}
-	storageDB, lookupDB := open("storage"), open("lookup")
+	storageDB := open("storage")
 	topicsDir := filepath.Join(root, "topics")
 	if err := os.MkdirAll(topicsDir, 0o750); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func newRealQuotaShim(t *testing.T) (*legacyshim.Shim, *declaredlookup.LookupSer
 	store := anvilstorage.New(storageDB)
 	var service *declaredlookup.LookupService
 	eng, err := v3engine.New(&v3engine.Config{
-		Storage: store, HeadersStore: headersStore, LookupDB: lookupDB,
+		Storage: store, HeadersStore: headersStore, LookupDB: storageDB,
 		HostingURL: "https://anvil.test", DeclaredDir: topicsDir, TopicMaxBytes: 1000,
 		OnDeclaredLoad: func(_ []declared.Loaded, _ []declared.Refused, services map[string]*declaredlookup.LookupService, _ map[string]bool) {
 			service = services["ls_neutral"]

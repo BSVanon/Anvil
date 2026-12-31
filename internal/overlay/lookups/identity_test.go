@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/auth/certificates"
@@ -18,6 +20,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
 )
 
@@ -29,7 +32,36 @@ func newIdentityLookup(t *testing.T) *IdentityLookupService {
 		t.Fatalf("open leveldb: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return NewIdentityLookupService(db)
+	service, err := NewIdentityLookupService(storage.New(db), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service
+}
+
+func TestIdentityAdmissionClassifiesRawReadError(t *testing.T) {
+	s := newIdentityLookup(t)
+	subject, _ := ec.PrivateKeyFromBytes([]byte{3})
+	certifier, _ := ec.PrivateKeyFromBytes([]byte{4})
+	payload := buildIdentityAdmitPayload(t, subject, certifier, 1, 2)
+	_, txid, err := loadFocusTx(payload.AtomicBEEF)
+	require.NoError(t, err)
+	primary := itemKey(identityItemPrefix, txid, payload.OutputIndex)
+	require.NoError(t, s.db.Close())
+	_, raw := s.db.Has(primary, nil)
+	require.ErrorIs(t, raw, leveldb.ErrClosed)
+	require.NotErrorIs(t, raw, storage.ErrRead)
+
+	for name, ctx := range map[string]context.Context{
+		"primary": t.Context(),
+		"boot":    overlayctx.WithBootAdmission(t.Context()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := s.OutputAdmittedByTopic(ctx, payload)
+			require.ErrorIs(t, err, leveldb.ErrClosed)
+			require.ErrorIs(t, err, storage.ErrRead)
+		})
+	}
 }
 
 // identityPlaceholder32 returns a base64-encoded 32-byte buffer for

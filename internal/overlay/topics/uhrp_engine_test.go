@@ -55,12 +55,6 @@ func newTestEngineWith(t *testing.T, mutate func(*v3engine.Config)) *engine.Engi
 	}
 	t.Cleanup(func() { _ = storageDB.Close() })
 
-	lookupDB, err := leveldb.OpenFile(filepath.Join(root, "lookup-ldb"), nil)
-	if err != nil {
-		t.Fatalf("open lookup db: %v", err)
-	}
-	t.Cleanup(func() { _ = lookupDB.Close() })
-
 	hdrStore, err := headers.NewTestStore(filepath.Join(root, "headers"))
 	if err != nil {
 		t.Fatalf("open headers store: %v", err)
@@ -74,7 +68,7 @@ func newTestEngineWith(t *testing.T, mutate func(*v3engine.Config)) *engine.Engi
 	cfg := &v3engine.Config{
 		Storage:      anvilstorage.New(storageDB),
 		HeadersStore: hdrStore,
-		LookupDB:     lookupDB,
+		LookupDB:     storageDB,
 		HostingURL:   "https://anvil.example.test",
 	}
 	if mutate != nil {

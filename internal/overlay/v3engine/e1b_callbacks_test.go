@@ -258,7 +258,11 @@ func TestLookupHandlerErrorClasses(t *testing.T) {
 		{"ls_ship", "tm_ship"}, {"ls_slap", "tm_slap"}, {commitDeclaredService, commitDeclaredTopic},
 	} {
 		t.Run(pair[0], func(t *testing.T) {
-			raw, ok := fixture.eng.GetLookupService(pair[0])
+			eng := fixture.eng
+			if pair[0] == topics.IdentityLookupServiceName {
+				eng, _ = newTestEngine(t)
+			}
+			raw, ok := eng.GetLookupService(pair[0])
 			require.True(t, ok)
 			_, err := raw.Lookup(t.Context(), &lookup.LookupQuestion{Service: pair[0], Query: []byte("{")})
 			wantQuery, wantEvent := "lookup_query", "lookup_admission_beef"

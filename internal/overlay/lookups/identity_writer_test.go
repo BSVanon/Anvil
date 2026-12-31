@@ -42,8 +42,13 @@ func keySuffix(op *transaction.Outpoint) string {
 
 func identityWriterRows(t *testing.T, db *leveldb.DB) map[string]string {
 	t.Helper()
+	return identityDBRows(t, db, util.BytesPrefix([]byte("lk_identity:")))
+}
+
+func identityDBRows(t *testing.T, db *leveldb.DB, keyRange *util.Range) map[string]string {
+	t.Helper()
 	rows := make(map[string]string)
-	it := db.NewIterator(util.BytesPrefix([]byte("lk_identity:")), nil)
+	it := db.NewIterator(keyRange, nil)
 	defer it.Release()
 	for it.Next() {
 		rows[string(it.Key())] = string(it.Value())
@@ -87,7 +92,7 @@ func TestIdentityWriterKeyLifecycle(t *testing.T) {
 	rec.Fields = map[string]string{"inline": "MiXeD", "large": strings.Repeat("\x00", 900)}
 	write := func() {
 		t.Helper()
-		require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+		require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 	}
 
 	write()
@@ -124,7 +129,7 @@ func TestIdentityWriterKeyLifecycle(t *testing.T) {
 	require.Equal(t, before, identityWriterRows(t, w.db))
 	assertIdentityServingSet(t, w, op)
 
-	require.NoError(t, w.remove(op, nil, writerRevision(t, w)))
+	require.NoError(t, w.remove(op, nil, writerRevision(t, w), false))
 	assertIdentityServingSet(t, w, op)
 }
 
@@ -135,12 +140,12 @@ func TestIdentityWriterGarbageItemRestart(t *testing.T) {
 	want := identityWriterRows(t, w.db)
 	rec := identityRecordFixture()
 	rec.Fields["big"] = strings.Repeat("x", 4096)
-	require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+	require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 	want[identityClockKey] = identityWriterRows(t, w.db)[identityClockKey]
 	reverse := assertIdentityServingSet(t, w, op)
 	require.Contains(t, reverse.Keys, fmt.Sprintf("lk_identity:v2:big:%x:%s", sha256.Sum256([]byte("big")), keySuffix(op)))
 	require.NoError(t, w.db.Put([]byte("lk_identity:item:"+keySuffix(op)), []byte("garbage"), nil))
-	require.NoError(t, w.remove(op, nil, writerRevision(t, w)))
+	require.NoError(t, w.remove(op, nil, writerRevision(t, w), false))
 	assertIdentityServingSet(t, w, op)
 	require.NoError(t, w.db.Close())
 	w = openIdentityWriter(t, dir)
@@ -156,7 +161,7 @@ func TestIdentityWriterRebuildsInvalidReverse(t *testing.T) {
 			suffix := keySuffix(op)
 			rec := identityRecordFixture()
 			rec.Fields["big"] = strings.Repeat("y", 4096)
-			require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+			require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 			reverse := assertIdentityServingSet(t, w, op)
 			poison := "lk_identity:v2:unknown:" + suffix
 			// A valid-looking owned key before the poison must also survive.
@@ -171,9 +176,9 @@ func TestIdentityWriterRebuildsInvalidReverse(t *testing.T) {
 
 			if operation == "write" {
 				rec.Fields = nil
-				require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+				require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 			} else {
-				require.NoError(t, w.remove(op, nil, writerRevision(t, w)))
+				require.NoError(t, w.remove(op, nil, writerRevision(t, w), false))
 			}
 			for _, key := range []string{poison, decoy} {
 				val, err := w.db.Get([]byte(key), nil)
@@ -194,8 +199,10 @@ func TestIdentityWriterLegacyLookup(t *testing.T) {
 	w := openIdentityWriter(t, t.TempDir())
 	op := admitWriterOutput(t, w, 4)
 	rec := identityRecordFixture()
-	require.NoError(t, w.write(op, rec, writerRevision(t, w)))
-	legacy := NewIdentityLookupService(w.db)
+	require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
+	legacy, err := NewIdentityLookupService(w.store, w.db)
+	require.NoError(t, err)
+	require.Same(t, w, legacy.writer)
 	for _, query := range []topics.IdentityLookupQuery{
 		{IdentityKey: rec.IdentityKey},
 		{CertifierKey: rec.CertifierKey},
@@ -250,6 +257,7 @@ func TestIdentityWriterReverseValidation(t *testing.T) {
 		"lk_identity:v2:rvo:" + digest + ":" + suffix,
 		"lk_identity:v2:rgone:" + suffix,
 		"lk_identity:v2:rpend:" + suffix,
+		"lk_identity:gone:" + suffix,
 		"lk_identity:v2:gone:" + suffix,
 		"lk_identity:clock:" + suffix,
 		"lk_identity:v2:wth:" + suffix,
@@ -275,7 +283,7 @@ func TestIdentityWriterRemoveUnionsLegacyRows(t *testing.T) {
 	w := openIdentityWriter(t, t.TempDir())
 	op := admitWriterOutput(t, w, 9)
 	rec := identityRecordFixture()
-	require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+	require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 	reverse := assertIdentityServingSet(t, w, op)
 	keys := reverse.Keys[:0]
 	for _, key := range reverse.Keys {
@@ -287,6 +295,6 @@ func TestIdentityWriterRemoveUnionsLegacyRows(t *testing.T) {
 	body, err := json.Marshal(reverse)
 	require.NoError(t, err)
 	require.NoError(t, w.db.Put([]byte("lk_identity:v2:rev:"+keySuffix(op)), body, nil))
-	require.NoError(t, w.remove(op, nil, writerRevision(t, w)))
+	require.NoError(t, w.remove(op, nil, writerRevision(t, w), false))
 	assertIdentityServingSet(t, w, op)
 }

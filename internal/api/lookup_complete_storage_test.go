@@ -126,7 +126,7 @@ func TestCompleteLookupReadOnlyIndexAcrossRestart(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = index.Close() })
 			store := storage.New(output)
-			eng, err := v3engine.New(&v3engine.Config{Storage: store, LookupDB: index, HeadersStore: head})
+			eng, err := v3engine.New(&v3engine.Config{Storage: store, LookupDB: index, HeadersStore: head, BuiltinTopics: []string{topics.UMPTopicName}})
 			require.NoError(t, err)
 			if phase == "failed admission" {
 				checkCompleteStoredRoutes(t, eng, selectors, "0", "false")

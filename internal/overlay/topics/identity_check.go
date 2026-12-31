@@ -13,13 +13,14 @@ import (
 	"github.com/bsv-blockchain/go-sdk/wallet"
 )
 
-// VerdictKind distinguishes admission, a silent shape mismatch, and refusal.
+// VerdictKind distinguishes admission, a shape mismatch, refusal, and interruption.
 type VerdictKind uint8
 
 const (
 	Admit VerdictKind = iota
 	NotIdentity
 	Refused
+	Transient
 )
 
 // Verdict carries a fixed reason code for refusals.
@@ -47,6 +48,9 @@ const (
 // CheckIdentityOutput applies the same admission rule to a candidate anywhere
 // its full transaction is available.
 func CheckIdentityOutput(ctx context.Context, tx *transaction.Transaction, vout uint32) (*CheckedIdentity, Verdict) {
+	if ctx.Err() != nil {
+		return nil, Verdict{Kind: Transient}
+	}
 	return checkIdentityOutput(ctx, tx, vout, identityOutputLimitExceeded(tx))
 }
 
@@ -89,7 +93,14 @@ func identityPushDropFields(out *transaction.TransactionOutput) [][]byte {
 	return nil
 }
 
-func checkIdentityOutput(ctx context.Context, tx *transaction.Transaction, vout uint32, overLimit bool) (*CheckedIdentity, Verdict) {
+func checkIdentityOutput(ctx context.Context, tx *transaction.Transaction, vout uint32, overLimit bool) (checked *CheckedIdentity, verdict Verdict) {
+	// The scan and verifier can finish their current operation after cancellation.
+	// Give the interruption precedence over any result they return.
+	defer func() {
+		if ctx.Err() != nil {
+			checked, verdict = nil, Verdict{Kind: Transient}
+		}
+	}()
 	if overLimit {
 		return nil, Verdict{Kind: Refused, Code: "tx_identity_outputs"}
 	}
@@ -113,19 +124,26 @@ func checkIdentityOutput(ctx context.Context, tx *transaction.Transaction, vout 
 	if len(cert.Keyring) > maxIdentityKeyring || len(cert.Fields) > maxIdentityFields {
 		return nil, Verdict{Kind: Refused, Code: "keyring_size"}
 	}
-
+	if ctx.Err() != nil {
+		return nil, Verdict{Kind: Transient}
+	}
 	// ts-sdk 9e3ede6b src/identity/IdentityClient.ts:78-99 selects scalar 1
 	// as the verifier and signs the concatenated payload. Its protocol and
 	// key ID are in src/identity/types/index.ts:19-24.
-	ctx = context.WithoutCancel(ctx)
 	privateKey, _ := ec.PrivateKeyFromBytes([]byte{1})
 	anyone, err := wallet.NewCompletedProtoWallet(privateKey)
 	if err != nil || !verifyIdentityFields(ctx, anyone, &cert.Subject, fields) {
 		return nil, Verdict{Kind: Refused, Code: "field_signature"}
 	}
+	if ctx.Err() != nil {
+		return nil, Verdict{Kind: Transient}
+	}
 
 	if verifyIdentityCertificate(ctx, anyone.ProtoWallet, &cert.Certificate, fieldNames) == certificateSignatureInvalid {
 		return nil, Verdict{Kind: Refused, Code: "cert_signature"}
+	}
+	if ctx.Err() != nil {
+		return nil, Verdict{Kind: Transient}
 	}
 
 	// BRC-52 §Verifiable Certificates permits an absent or empty keyring.

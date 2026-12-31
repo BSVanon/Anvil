@@ -198,7 +198,6 @@ func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, q
 	}
 	t.Cleanup(func() { _ = hdrStore.Close() })
 	overlaytest.SeedFundingBlock(t, hdrStore)
-
 	store := anvilstorage.New(storageDB)
 	stall := &stallingStorage{Storage: store}
 	var declaredService *declaredlookup.LookupService
@@ -209,6 +208,7 @@ func newStallingEngineQuota(t *testing.T, broadcaster transaction.Broadcaster, q
 		HostingURL:    "https://anvil.test",
 		DeclaredDir:   declaredDir,
 		TopicMaxBytes: quota,
+		BuiltinTopics: []string{topics.UHRPTopicName, topics.UMPTopicName, topics.KVStoreTopicName, topics.MessageBoxTopicName}, // Lookup writes are faulted independently.
 		OnDeclaredLoad: func(_ []declared.Loaded, _ []declared.Refused, services map[string]*declaredlookup.LookupService, _ map[string]bool) {
 			declaredService = services[commitDeclaredService]
 		},

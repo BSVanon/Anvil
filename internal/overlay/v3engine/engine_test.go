@@ -44,13 +44,6 @@ func newTestEngineWith(t *testing.T, mutate func(*Config)) (*engine.Engine, *lev
 	}
 	t.Cleanup(func() { _ = storageDB.Close() })
 
-	lookupDir := filepath.Join(root, "lookup-ldb")
-	lookupDB, err := leveldb.OpenFile(lookupDir, nil)
-	if err != nil {
-		t.Fatalf("open lookup db: %v", err)
-	}
-	t.Cleanup(func() { _ = lookupDB.Close() })
-
 	hdrDir := filepath.Join(root, "headers")
 	hdrStore, err := headers.NewTestStore(hdrDir)
 	if err != nil {
@@ -62,7 +55,7 @@ func newTestEngineWith(t *testing.T, mutate func(*Config)) (*engine.Engine, *lev
 	cfg := &Config{
 		Storage:      anvilstorage.New(storageDB),
 		HeadersStore: hdrStore,
-		LookupDB:     lookupDB,
+		LookupDB:     storageDB,
 		HostingURL:   "https://anvil.test",
 	}
 	if mutate != nil {
@@ -72,7 +65,7 @@ func newTestEngineWith(t *testing.T, mutate func(*Config)) (*engine.Engine, *lev
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}
-	return eng, lookupDB
+	return eng, cfg.LookupDB
 }
 
 // buildUHRPTaggedBEEF assembles a TaggedBEEF carrying a one-output tx whose

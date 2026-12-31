@@ -63,7 +63,7 @@ func TestOwedSpendingBEEFDamageCount(t *testing.T) {
 				}
 			}
 			for range 2 {
-				eng := restartOwedBuiltin(t, f, cfg, nil)
+				eng := restartOwedBuiltin(t, f, cfg, cfg.BuiltinTopics)
 				check()
 				require.NoError(t, RepairOverlayCompletion(t.Context(), eng))
 				check()

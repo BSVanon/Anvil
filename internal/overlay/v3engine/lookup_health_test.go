@@ -60,7 +60,7 @@ func TestSubmitLookupFailureWarnsOnceWithErrorClassOnly(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
 
-	eng, lookupDB := newTestEngine(t)
+	eng, lookupDB := newTestEngineWithSplitLookup(t)
 	if err := lookupDB.Close(); err != nil {
 		t.Fatal(err)
 	}

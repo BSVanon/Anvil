@@ -90,6 +90,9 @@ func (m *IdentityTopicManager) AdmitContext(ctx context.Context, txData []byte, 
 			return nil, err
 		}
 		checked, verdict := checkIdentityOutput(ctx, tx, uint32(i), overLimit)
+		if verdict.Kind == Transient {
+			return nil, ctx.Err()
+		}
 		if verdict.Kind == Refused {
 			m.log.skip(IdentityTopicName, i, verdict.Code)
 		}
@@ -113,6 +116,9 @@ func (m *IdentityTopicManager) AdmitContext(ctx context.Context, txData []byte, 
 	// ts-stack f999e0c1 IdentityTopicManager.ts:63-82 retains no prior outputs.
 	for i := range previousUTXOs {
 		coinsRemoved = append(coinsRemoved, i)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 
 	if len(outputsToAdmit) == 0 && len(coinsRemoved) == 0 {

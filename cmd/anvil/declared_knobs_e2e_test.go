@@ -112,7 +112,7 @@ func newDeclaredKnobEngineWithConfig(t *testing.T, topics map[string][]byte, arc
 		t.Cleanup(func() { _ = db.Close() })
 		return db
 	}
-	storageDB, lookupDB := open("storage"), open("lookup")
+	storageDB := open("storage")
 	dir := filepath.Join(root, "topics")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatal(err)
@@ -147,7 +147,7 @@ func newDeclaredKnobEngineWithConfig(t *testing.T, topics map[string][]byte, arc
 		}
 	}
 	store := anvilstorage.New(storageDB)
-	cfg := &v3engine.Config{Storage: store, HeadersStore: headersStore, LookupDB: lookupDB, HostingURL: "https://anvil.test", DeclaredDir: dir, NetworkCheck: network, Broadcaster: broadcaster}
+	cfg := &v3engine.Config{Storage: store, HeadersStore: headersStore, LookupDB: storageDB, HostingURL: "https://anvil.test", DeclaredDir: dir, NetworkCheck: network, Broadcaster: broadcaster}
 	if configure != nil {
 		configure(cfg)
 	}

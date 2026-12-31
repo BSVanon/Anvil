@@ -44,6 +44,7 @@ func TestRealEngineSHIPDiscoveryCatchesUpRestartedDeclaredTopic(t *testing.T) {
 	sourceStore := anvilstorage.New(db)
 	a, _, _, _ := newDeclaredKnobEngineWithConfig(t, topics, nil, false, func(cfg *v3engine.Config) {
 		cfg.Storage = sourceStore
+		cfg.LookupDB = db
 	})
 	aMux := canonicalGASPMux(a.Engine)
 	aMux.HandleFunc("/lookup", a.Lookup)

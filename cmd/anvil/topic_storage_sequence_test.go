@@ -29,7 +29,7 @@ func newTopicStorageSequenceEngine(t *testing.T) (*engine.Engine, *anvilstorage.
 		t.Cleanup(func() { _ = db.Close() })
 		return db
 	}
-	storageDB, lookupDB := open("storage"), open("lookup")
+	storageDB := open("storage")
 	topicsDir := filepath.Join(root, "topics")
 	if err := os.MkdirAll(topicsDir, 0o750); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func newTopicStorageSequenceEngine(t *testing.T) (*engine.Engine, *anvilstorage.
 	overlaytest.SeedFundingBlock(t, headersStore)
 	store := anvilstorage.New(storageDB)
 	eng, err := v3engine.New(&v3engine.Config{
-		Storage: store, HeadersStore: headersStore, LookupDB: lookupDB,
+		Storage: store, HeadersStore: headersStore, LookupDB: storageDB,
 		HostingURL: "https://anvil.test", DeclaredDir: topicsDir, TopicMaxBytes: 1000,
 	})
 	if err != nil {

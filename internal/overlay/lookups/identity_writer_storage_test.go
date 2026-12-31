@@ -89,9 +89,10 @@ var errIdentityWriterTestIO = errors.New("injected writer I/O failure")
 
 type identityWriterFaultDB struct {
 	*leveldb.DB
-	failBatch bool
-	failHas   bool
-	writes    int
+	failBatch  bool
+	failHas    bool
+	writes     int
+	afterWrite func() error
 }
 
 func (f *identityWriterFaultDB) Write(batch *leveldb.Batch, opts *opt.WriteOptions) error {
@@ -99,7 +100,13 @@ func (f *identityWriterFaultDB) Write(batch *leveldb.Batch, opts *opt.WriteOptio
 	if f.failBatch {
 		return errIdentityWriterTestIO
 	}
-	return f.DB.Write(batch, opts)
+	if err := f.DB.Write(batch, opts); err != nil {
+		return err
+	}
+	if f.afterWrite != nil {
+		return f.afterWrite()
+	}
+	return nil
 }
 
 func (f *identityWriterFaultDB) Has(key []byte, opts *opt.ReadOptions) (bool, error) {
@@ -123,11 +130,11 @@ func TestIdentityWriterReplayAndRevisionFence(t *testing.T) {
 	beef, op := writerBEEF(t, tx)
 	require.NoError(t, w.store.InsertOutputs(t.Context(), writerIdentityTopic, tx.TxID(), []uint32{0}, nil, beef, nil))
 	rev := writerRevision(t, w)
-	require.NoError(t, w.write(op, rec, rev))
+	require.NoError(t, w.write(op, rec, rev, false))
 	before := identityWriterRows(t, w.db)
 	writes := fault.writes
 	w.clock.now = func() int64 { return 200 }
-	require.NoError(t, w.write(op, rec, rev))
+	require.NoError(t, w.write(op, rec, rev, false))
 	require.Equal(t, writes, fault.writes, "a replay must not issue a batch")
 	require.Equal(t, before, identityWriterRows(t, w.db))
 	require.EqualValues(t, 100, decodeIdentityRecord([]byte(before["lk_identity:item:"+keySuffix(op)]), keySuffix(op)).v2.AdmittedAt)
@@ -135,10 +142,10 @@ func TestIdentityWriterReplayAndRevisionFence(t *testing.T) {
 	// Rewrite the referenced transaction's BEEF after the read's revision capture.
 	require.NoError(t, w.store.UpdateTransactionBEEF(t.Context(), tx.TxID(), nil))
 	writes = fault.writes
-	require.ErrorAs(t, w.write(op, rec, rev), new(*identityRevisionConflict))
+	require.ErrorAs(t, w.write(op, rec, rev, false), new(*identityRevisionConflict))
 	rec.Fields = map[string]string{"changed": "yes"}
-	require.ErrorAs(t, w.write(op, rec, rev), new(*identityRevisionConflict))
-	require.ErrorAs(t, w.remove(op, nil, rev), new(*identityRevisionConflict))
+	require.ErrorAs(t, w.write(op, rec, rev, false), new(*identityRevisionConflict))
+	require.ErrorAs(t, w.remove(op, nil, rev, false), new(*identityRevisionConflict))
 	require.Equal(t, writes, fault.writes)
 	require.Equal(t, before, identityWriterRows(t, w.db))
 
@@ -150,7 +157,7 @@ func TestIdentityWriterReplayAndRevisionFence(t *testing.T) {
 	before = identityWriterRows(t, fresh.db)
 	other, err := fresh.store.CaptureTopicRevision(otherTopic)
 	require.NoError(t, err)
-	require.ErrorAs(t, fresh.write(live, rec, other), new(*identityRevisionConflict))
+	require.ErrorAs(t, fresh.write(live, rec, other, false), new(*identityRevisionConflict))
 	require.Equal(t, before, identityWriterRows(t, fresh.db))
 }
 
@@ -161,14 +168,14 @@ func TestIdentityWriterBatchFailure(t *testing.T) {
 	rec := identityRecordFixture()
 	before := identityWriterRows(t, w.db)
 	fault.failBatch = true
-	require.ErrorIs(t, w.write(op, rec, writerRevision(t, w)), errIdentityWriterTestIO)
+	require.ErrorIs(t, w.write(op, rec, writerRevision(t, w), false), errIdentityWriterTestIO)
 	require.Equal(t, before, identityWriterRows(t, w.db))
 	require.Zero(t, w.clock.value)
 	fault.failBatch = false
-	require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+	require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 	before = identityWriterRows(t, w.db)
 	fault.failBatch = true
-	require.ErrorIs(t, w.remove(op, nil, writerRevision(t, w)), errIdentityWriterTestIO)
+	require.ErrorIs(t, w.remove(op, nil, writerRevision(t, w), false), errIdentityWriterTestIO)
 	require.Equal(t, before, identityWriterRows(t, w.db))
 }
 
@@ -176,19 +183,28 @@ func TestIdentityWriterEvidenceGuard(t *testing.T) {
 	w := openIdentityWriter(t, t.TempDir())
 	fault := writerFaultDB(w)
 	op := admitWriterOutput(t, w, 7)
-	require.NoError(t, w.write(op, identityRecordFixture(), writerRevision(t, w)))
-	for _, family := range []string{"rid:", "rvo:", "rgone:", "rpend:"} {
-		key := []byte("lk_identity:v2:" + family + keySuffix(op))
-		require.NoError(t, w.db.Put(key, []byte("keep"), nil))
+	require.NoError(t, w.write(op, identityRecordFixture(), writerRevision(t, w), false))
+	ridKey := identityRIDPrefix + keySuffix(op)
+	id, err := w.db.Get([]byte(ridKey), nil)
+	require.NoError(t, err)
+	rgone := identityGonePrefix + string(id)
+	require.NoError(t, w.db.Put([]byte(rgone), nil, nil))
+	for _, name := range []string{ridKey, identityRVOPrefix + string(id) + ":" + keySuffix(op),
+		rgone, identityPendingPrefix + keySuffix(op)} {
+		key := []byte(name)
 		before := identityWriterRows(t, w.db)
 		writes := fault.writes
 		rev := writerRevision(t, w)
 		batch := new(leveldb.Batch)
 		batch.Put(key, nil)
 		require.ErrorIs(t, w.commit(rev, batch), errIdentityWriterEvidence)
+		require.ErrorIs(t, w.commitWithEvidenceCleanup(rev, batch, op, true), errIdentityWriterEvidence)
+		require.ErrorIs(t, w.commitWithEvidenceCleanup(rev, batch, op, false), errIdentityWriterEvidence)
 		batch.Reset()
 		batch.Delete(key)
 		require.ErrorIs(t, w.commit(rev, batch), errIdentityWriterEvidence)
+		require.ErrorIs(t, w.commitWithEvidenceCleanup(rev, batch, op, true), errIdentityWriterEvidence)
+		require.ErrorIs(t, w.commitWithEvidenceCleanup(rev, batch, op, false), errIdentityWriterEvidence)
 		require.Equal(t, writes, fault.writes)
 		require.Equal(t, before, identityWriterRows(t, w.db))
 	}
@@ -228,7 +244,7 @@ func TestIdentityWriterHandleMembership(t *testing.T) {
 			}
 			before := identityWriterRows(t, w.db)
 			fault.failHas = tc.fail
-			err := w.write(op, rec, writerRevision(t, w))
+			err := w.write(op, rec, writerRevision(t, w), false)
 			if tc.fail {
 				require.ErrorIs(t, err, errIdentityWriterTestIO)
 				require.Equal(t, before, identityWriterRows(t, w.db))
@@ -304,10 +320,10 @@ func TestIdentityWriterConcurrentPairs(t *testing.T) {
 	for i := range pairs {
 		item := items[i%len(items)]
 		run(func() error {
-			if err := mutate(func(rev storage.TopicRevision) error { return w.write(item.op, item.rec, rev) }, &writes); err != nil {
+			if err := mutate(func(rev storage.TopicRevision) error { return w.write(item.op, item.rec, rev, false) }, &writes); err != nil {
 				return err
 			}
-			return mutate(func(rev storage.TopicRevision) error { return w.remove(item.op, nil, rev) }, &removes)
+			return mutate(func(rev storage.TopicRevision) error { return w.remove(item.op, nil, rev, false) }, &removes)
 		})
 	}
 

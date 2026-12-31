@@ -41,14 +41,9 @@ func newSurfaceOverlayFixture(t *testing.T, headerStore *headers.Store) surfaceO
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = storageDB.Close() })
-	lookupDB, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "lookup"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lookupDB.Close() })
 	engine, err := v3engine.New(&v3engine.Config{
 		Storage: anvilstorage.New(storageDB), HeadersStore: headerStore,
-		LookupDB: lookupDB, HostingURL: "https://node.invalid",
+		LookupDB: storageDB, HostingURL: "https://node.invalid",
 	})
 	if err != nil {
 		t.Fatal(err)

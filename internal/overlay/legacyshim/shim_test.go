@@ -46,12 +46,6 @@ func newWiredShimWith(t *testing.T, mutate func(*v3engine.Config)) *legacyshim.S
 	}
 	t.Cleanup(func() { _ = storageDB.Close() })
 
-	lookupDB, err := leveldb.OpenFile(filepath.Join(root, "lookup"), nil)
-	if err != nil {
-		t.Fatalf("lookup db: %v", err)
-	}
-	t.Cleanup(func() { _ = lookupDB.Close() })
-
 	hdrStore, err := headers.NewTestStore(filepath.Join(root, "headers"))
 	if err != nil {
 		t.Fatalf("headers store: %v", err)
@@ -62,7 +56,7 @@ func newWiredShimWith(t *testing.T, mutate func(*v3engine.Config)) *legacyshim.S
 	cfg := &v3engine.Config{
 		Storage:      anvilstorage.New(storageDB),
 		HeadersStore: hdrStore,
-		LookupDB:     lookupDB,
+		LookupDB:     storageDB,
 		HostingURL:   "https://anvil.test",
 	}
 	if mutate != nil {

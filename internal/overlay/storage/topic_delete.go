@@ -20,6 +20,7 @@ const (
 var (
 	errDeleteTopicNoProgress = errors.New("storage: topic deletion made no progress")
 	errInvalidTopicOutputKey = errors.New("storage: invalid topic output key")
+	errDeleteAnnotatedTopic  = errors.New("storage: cannot delete a topic with registered annotations")
 )
 
 type topicOutput struct {
@@ -31,6 +32,9 @@ type topicOutput struct {
 // deletion primitive used by the engine. Records of other topics sharing a
 // transaction remain intact.
 func (s *Storage) DeleteTopic(ctx context.Context, topic string) error {
+	if batchAnnotators.lookup(topic).fn != nil || spendAnnotators.lookup(topic).fn != nil {
+		return errDeleteAnnotatedTopic
+	}
 	return s.deleteTopic(ctx, topic, func(batch *leveldb.Batch) error {
 		return s.db.Write(batch, nil)
 	})

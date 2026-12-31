@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -65,6 +66,16 @@ func (db *transientReadDB) NewIterator(r *util.Range, opts *opt.ReadOptions) ite
 	return db.DB.NewIterator(r, opts)
 }
 
+type transientIdentityAdmission struct {
+	engine.LookupService
+	hits *int
+}
+
+func (s transientIdentityAdmission) OutputAdmittedByTopic(context.Context, *engine.OutputAdmittedByTopic) error {
+	(*s.hits)++
+	return storage.WrapReadError(leveldb.ErrClosed)
+}
+
 func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 	const (
 		construction = "declared-construction-loses-pending-admission"
@@ -106,11 +117,18 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 				t.Cleanup(func() { _ = db.Close() })
 				return db
 			}
-			db, lookupDB := open(filepath.Join(dir, "overlay")), open(lookupPath)
+			db := open(filepath.Join(dir, "overlay"))
+			lookupDB := db
+			builtins := []string{topics.UHRPTopicName, topics.UMPTopicName, topics.KVStoreTopicName, topics.MessageBoxTopicName}
+			if cell.service == identityTService {
+				builtins = []string{topics.IdentityTopicName}
+			} else {
+				lookupDB = open(lookupPath)
+			}
 			head, err := headers.NewTestStore(filepath.Join(dir, "headers"))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = head.Close() })
-			cfg := &v3engine.Config{Storage: storage.New(db), LookupDB: lookupDB, HeadersStore: head, HostingURL: "https://node.invalid"}
+			cfg := &v3engine.Config{Storage: storage.New(db), LookupDB: lookupDB, HeadersStore: head, HostingURL: "https://node.invalid", BuiltinTopics: builtins}
 			if cell.service == submitTService {
 				cfg.DeclaredDir = filepath.Join(dir, "topics")
 				submitTDeclaration(t, dir, false)
@@ -156,7 +174,19 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 			require.NoError(t, err)
 
 			fault := &transientReadDB{DB: db}
-			cfg.Storage = storage.NewForBoot(fault)
+			var identityFaultHits int
+			if cell.service == identityTService {
+				// Inject the transient at the lookup callback boundary. Closing
+				// the shared database would also break owed-record reads.
+				// TestIdentityAdmissionClassifiesRawReadError covers classification.
+				cfg.BeforeCompletionBoot = func(eng *engine.Engine) {
+					service, ok := eng.GetLookupService(cell.service)
+					require.True(t, ok)
+					eng.RegisterLookupService(cell.service, transientIdentityAdmission{service, &identityFaultHits})
+				}
+			} else {
+				cfg.Storage = storage.NewForBoot(fault)
+			}
 			if cell.engineKey != "" {
 				if cell.name == owedScan {
 					fault.key = []byte(cell.engineKey)
@@ -169,13 +199,16 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 				}
 			} else if cell.name == namespace {
 				require.NoError(t, lookupDB.Close())
-			} else {
+			} else if cell.service != identityTService {
 				cfg.BeforeCompletionBoot = func(*engine.Engine) { require.NoError(t, lookupDB.Close()) }
 			}
 			eng, err := v3engine.New(cfg)
 			require.NoError(t, err)
 			if cell.engineKey != "" {
 				require.Positive(t, fault.hits)
+			}
+			if cell.service == identityTService {
+				require.Positive(t, identityFaultHits)
 			}
 			if cell.name == construction || cell.name == namespace {
 				require.False(t, eng.HasLookupService(cell.service))
@@ -216,7 +249,7 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 
 			fault.left = 0
 			cfg.BeforeCompletionBoot = nil
-			if cell.engineKey == "" {
+			if cell.engineKey == "" && cell.service != identityTService {
 				cfg.LookupDB = open(lookupPath)
 			}
 			cfg.Storage = storage.NewForBoot(db)

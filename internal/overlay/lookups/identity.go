@@ -52,16 +52,21 @@ type identityRecord struct {
 
 // IdentityLookupService implements engine.LookupService for tm_identity.
 type IdentityLookupService struct {
-	db   *leveldb.DB
-	docs string
-	meta *overlay.MetaData
+	db     *leveldb.DB
+	writer *identityWriter
+	docs   string
+	meta   *overlay.MetaData
 }
 
-// NewIdentityLookupService constructs an Identity lookup against the
-// supplied LevelDB handle.
-func NewIdentityLookupService(db *leveldb.DB) *IdentityLookupService {
+// NewIdentityLookupService constructs an Identity lookup on the engine's database.
+func NewIdentityLookupService(store *storage.Storage, db *leveldb.DB) (*IdentityLookupService, error) {
+	writer, err := newIdentityWriter(store, db)
+	if err != nil {
+		return nil, err
+	}
 	return &IdentityLookupService{
-		db: db,
+		db:     db,
+		writer: writer,
 		docs: "Identity Lookup Service (BRC-52): resolve verifiable identity certificates by " +
 			"identityKey (subject pubkey hex), certifierKey (issuer pubkey hex), or outpoint. " +
 			"Attribute-based lookup (paymail handle → identity) is a planned follow-up that " +
@@ -71,7 +76,7 @@ func NewIdentityLookupService(db *leveldb.DB) *IdentityLookupService {
 			Description: "BRC-52 verifiable identity certificate resolution",
 			Version:     "1.0.0",
 		},
-	}
+	}, nil
 }
 
 // Compile-time assertion that the type satisfies engine.LookupService.

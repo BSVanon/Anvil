@@ -242,7 +242,7 @@ func TestCompleteLookupCapsNilHydrationAttempts(t *testing.T) {
 }
 
 func TestCompleteLookupIndexRefusals(t *testing.T) {
-	eng, db := newTestEngine(t)
+	eng, db := newTestEngineWithSplitLookup(t)
 	h := NewHandlers(eng)
 	op, beef := completeFixtureOutput(t, 6, 1)
 	eng.Storage = &completeFixtureStore{beefs: map[transaction.Outpoint]*transaction.Beef{op: beef}}

@@ -136,8 +136,8 @@ func (c countingLookup) GetMetaData() *overlay.MetaData { return c.inner.GetMeta
 // LookupDB is the LevelDB handle the lookup services use for their own
 // per-service indexes (built-in prefixes such as lk_uhrp:, and the declared
 // topics' fingerprint namespaces).
-// May be the same handle as the storage adapter's underlying database
-// or a separate one; the key-family prefixes guarantee non-collision.
+// Identity requires the storage adapter's underlying database handle.
+// Engine construction refuses a separate lookup handle when identity is enabled.
 //
 // HostingURL is the public URL where Anvil serves canonical routes;
 // surfaces in the engine's SHIP/SLAP advertisement responses. Empty

@@ -18,6 +18,7 @@ var (
 	errIdentityWriterEvidence = errors.New("identity writer cannot mutate storage evidence")
 	errIdentityWriterRecord   = errors.New("identity writer received an invalid record")
 	errIdentityGeneration     = errors.New("identity reverse generation exhausted")
+	errIdentityWithheld       = errors.New("identity output is withheld")
 )
 
 type identityRevisionConflict struct{}
@@ -35,12 +36,6 @@ func (e *identityOutputNotLive) Unwrap() error { return e.cause }
 // newIdentityOutputNotLive retains the private cause behind a fixed message.
 func newIdentityOutputNotLive(state storage.OutputState, cause error) *identityOutputNotLive {
 	return &identityOutputNotLive{state: state, cause: cause}
-}
-
-const identityTombstonePrefix = identityPrefix + "gone:"
-
-type identityTombstone struct {
-	At int64 `json:"at"`
 }
 
 type identityWriter struct {
@@ -76,7 +71,11 @@ func (w *identityWriter) captureRevision() (storage.TopicRevision, error) {
 	return w.store.CaptureTopicRevision(topics.IdentityTopicName)
 }
 
-func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, rev storage.TopicRevision) error {
+func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, rev storage.TopicRevision, keepTime bool) error {
+	return w.writeRecord(op, rec, rev, keepTime, false)
+}
+
+func (w *identityWriter) writeRecord(op *transaction.Outpoint, rec identityRecordV2, rev storage.TopicRevision, keepTime, clearing bool) error {
 	if op == nil {
 		return errIdentityOrderKey
 	}
@@ -84,11 +83,20 @@ func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, r
 	lookupIndexMu.Lock()
 	defer lookupIndexMu.Unlock()
 
+	suffix := string(itemKey("", &op.Txid, op.Index))
+	if !clearing {
+		_, present, err := w.readWithheld(suffix)
+		if err != nil {
+			return err
+		}
+		if present {
+			return errIdentityWithheld
+		}
+	}
 	state, err := w.store.OutputState(topics.IdentityTopicName, op)
 	if err != nil || state != storage.OutputLive {
 		return newIdentityOutputNotLive(state, err)
 	}
-	suffix := string(itemKey("", &op.Txid, op.Index))
 	raw, old, reverse, err := w.load(suffix)
 	if err != nil {
 		return err
@@ -96,10 +104,13 @@ func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, r
 	// Stage the clock together with its batch. A failed commit leaves it unchanged.
 	clock := &identityClock{value: w.clock.value, now: w.clock.now}
 	var clockValue []byte
-	if old.kind == identityRecordV2Kind {
+	switch {
+	case keepTime:
+		clockValue = clock.observe(rec.AdmittedAt)
+	case !clearing && old.kind == identityRecordV2Kind:
 		rec.AdmittedAt = old.v2.AdmittedAt
 		clockValue = clock.observe(rec.AdmittedAt)
-	} else {
+	default:
 		rec.AdmittedAt, clockValue, err = clock.next()
 		if err != nil {
 			return err
@@ -137,8 +148,13 @@ func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, r
 		return err
 	}
 	batch := new(leveldb.Batch)
+	if clearing {
+		batch.Delete([]byte(identityWithheldPrefix + suffix))
+		batch.Delete([]byte(identityNotCurrentPrefix + suffix))
+	}
 	// prior includes the reverse list. Extra keys in the union require repair.
-	if bytes.Equal(raw, body) && keys.sameKeys(reverse.Keys) && len(prior) == len(reverse.Keys) {
+	if !clearing && clock.value == w.clock.value && bytes.Equal(raw, body) &&
+		keys.sameKeys(reverse.Keys) && len(prior) == len(reverse.Keys) {
 		match, err := w.sameSideValues(omitted, suffix)
 		if err != nil {
 			return err
@@ -176,39 +192,6 @@ func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, r
 	}
 	w.clock = clock
 	return nil
-}
-
-func (w *identityWriter) remove(op *transaction.Outpoint, tombstone *identityTombstone, rev storage.TopicRevision) error {
-	if op == nil {
-		return errIdentityOrderKey
-	}
-	lookupIndexMu.Lock()
-	defer lookupIndexMu.Unlock()
-
-	suffix := string(itemKey("", &op.Txid, op.Index))
-	_, old, reverse, err := w.load(suffix)
-	if err != nil {
-		return err
-	}
-	keys, err := w.previousKeys(op, suffix, old, reverse)
-	if err != nil {
-		return err
-	}
-	keys[identityItemPrefix+suffix] = nil
-	keys[identityReversePrefix+suffix] = nil
-
-	batch := new(leveldb.Batch)
-	for key := range keys {
-		batch.Delete([]byte(key))
-	}
-	if tombstone != nil {
-		body, err := marshalIdentityJSON(tombstone)
-		if err != nil {
-			return err
-		}
-		batch.Put([]byte(identityTombstonePrefix+suffix), body)
-	}
-	return w.commit(rev, batch)
 }
 
 func (w *identityWriter) load(suffix string) ([]byte, identityRecordRead, identityReverse, error) {
@@ -290,12 +273,21 @@ func (w *identityWriter) allKeysPresent(keys identityKeySet) (bool, error) {
 }
 
 func (w *identityWriter) commit(rev storage.TopicRevision, batch *leveldb.Batch) error {
+	return w.commitWithEvidenceCleanup(rev, batch, nil, false)
+}
+
+func (w *identityWriter) commitWithEvidenceCleanup(rev storage.TopicRevision, batch *leveldb.Batch, op *transaction.Outpoint, requireRevoked bool) error {
 	var evidence identityEvidenceBatch
 	if err := batch.Replay(&evidence); err != nil {
 		return err
 	}
 	if evidence.found {
 		return errIdentityWriterEvidence
+	}
+	if op != nil {
+		if err := w.appendEvidenceDeletes(batch, op, requireRevoked); err != nil {
+			return err
+		}
 	}
 	committed, err := w.store.CommitIfRevision(topics.IdentityTopicName, rev, batch)
 	if err != nil {

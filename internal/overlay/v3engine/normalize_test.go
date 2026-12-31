@@ -34,22 +34,18 @@ import (
 func normEngine(t *testing.T) (*engine.Engine, *headers.Store, string) {
 	t.Helper()
 	root := t.TempDir()
-	var dbs [2]*leveldb.DB
-	for i, name := range []string{"storage", "lookup"} {
-		db, err := leveldb.OpenFile(filepath.Join(root, name), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = db.Close() })
-		dbs[i] = db
+	db, err := leveldb.OpenFile(filepath.Join(root, "storage"), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = db.Close() })
 	hs, err := headers.NewTestStore(filepath.Join(root, "headers"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = hs.Close() })
 	overlaytest.SeedFundingBlock(t, hs)
-	eng, err := New(&Config{Storage: anvilstorage.New(dbs[0]), HeadersStore: hs, LookupDB: dbs[1], HostingURL: "https://anvil.test"})
+	eng, err := New(&Config{Storage: anvilstorage.New(db), HeadersStore: hs, LookupDB: db, HostingURL: "https://anvil.test"})
 	if err != nil {
 		t.Fatal(err)
 	}

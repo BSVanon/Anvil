@@ -98,11 +98,6 @@ func newStorageOverlayEngine(t *testing.T) *engine.Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = storageDB.Close() })
-	lookupDB, err := leveldb.OpenFile(filepath.Join(root, "lookup-ldb"), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lookupDB.Close() })
 	headersStore, err := headers.NewTestStore(filepath.Join(root, "headers"))
 	if err != nil {
 		t.Fatal(err)
@@ -111,7 +106,7 @@ func newStorageOverlayEngine(t *testing.T) *engine.Engine {
 	overlaytest.SeedFundingBlock(t, headersStore)
 	eng, err := v3engine.New(&v3engine.Config{
 		Storage: anviloverlaystorage.New(storageDB), HeadersStore: headersStore,
-		LookupDB: lookupDB, HostingURL: "https://storage.invalid",
+		LookupDB: storageDB, HostingURL: "https://storage.invalid",
 	})
 	if err != nil {
 		t.Fatal(err)

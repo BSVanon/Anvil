@@ -24,7 +24,7 @@ func TestIdentityWriterIncompleteReverse(t *testing.T) {
 			if operation == "remove-item-only" {
 				rec.Fields["big"] = strings.Repeat("x", 4096)
 			}
-			require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+			require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 			reverse := assertIdentityServingSet(t, w, op)
 			full := len(reverse.Keys)
 			reverse.Keys = slices.DeleteFunc(reverse.Keys, func(key string) bool {
@@ -52,11 +52,11 @@ func TestIdentityWriterIncompleteReverse(t *testing.T) {
 				require.NoError(t, err)
 				require.True(t, protected)
 			default:
-				require.NoError(t, w.remove(op, nil, writerRevision(t, w)))
+				require.NoError(t, w.remove(op, nil, writerRevision(t, w), false))
 				require.Empty(t, assertIdentityServingSet(t, w, op).Keys)
 				return
 			}
-			require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+			require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 			got := assertIdentityServingSet(t, w, op)
 			require.ElementsMatch(t, reverse.Keys, got.Keys)
 			require.Equal(t, reverse.Gen+1, got.Gen)
@@ -74,7 +74,7 @@ func TestIdentityWriterReplayRestoresMissingRow(t *testing.T) {
 			require.NoError(t, w.store.InsertOutputs(t.Context(), writerIdentityTopic, tx.TxID(), []uint32{0}, nil, beef, nil))
 			write := func() {
 				t.Helper()
-				require.NoError(t, w.write(op, rec, writerRevision(t, w)))
+				require.NoError(t, w.write(op, rec, writerRevision(t, w), false))
 			}
 			write()
 			reverse := assertIdentityServingSet(t, w, op)
@@ -99,18 +99,18 @@ func TestIdentityWriterTombstone(t *testing.T) {
 	fault := writerFaultDB(w)
 	op := admitWriterOutput(t, w, 21)
 	other := admitWriterOutput(t, w, 22)
-	require.NoError(t, w.write(other, identityRecordFixture(), writerRevision(t, w)))
+	require.NoError(t, w.write(other, identityRecordFixture(), writerRevision(t, w), false))
 	want := identityWriterRows(t, w.db)
-	require.NoError(t, w.write(op, identityRecordFixture(), writerRevision(t, w)))
+	require.NoError(t, w.write(op, identityRecordFixture(), writerRevision(t, w), false))
 	before := identityWriterRows(t, w.db)
 	rev := writerRevision(t, w)
 	fault.failBatch = true
-	require.ErrorIs(t, w.remove(op, &identityTombstone{At: 123}, rev), errIdentityWriterTestIO)
+	require.ErrorIs(t, w.remove(op, &identityTombstone{At: 123}, rev, false), errIdentityWriterTestIO)
 	require.Equal(t, before, identityWriterRows(t, w.db))
 
 	fault.failBatch = false
 	writes := fault.writes
-	require.NoError(t, w.remove(op, &identityTombstone{At: 123}, rev))
+	require.NoError(t, w.remove(op, &identityTombstone{At: 123}, rev, false))
 	require.Equal(t, writes+1, fault.writes)
 	want[identityClockKey] = before[identityClockKey]
 	want["lk_identity:gone:"+keySuffix(op)] = `{"at":123}`
@@ -134,7 +134,7 @@ func TestIdentityWriterRequiresLiveOutput(t *testing.T) {
 			before := identityWriterRows(t, w.db)
 			writes := fault.writes
 			var nonLive *identityOutputNotLive
-			require.ErrorAs(t, w.write(op, identityRecordFixture(), writerRevision(t, w)), &nonLive)
+			require.ErrorAs(t, w.write(op, identityRecordFixture(), writerRevision(t, w), false), &nonLive)
 			require.Equal(t, state, nonLive.state)
 			require.Equal(t, writes, fault.writes)
 			require.Zero(t, w.clock.value)
@@ -150,11 +150,11 @@ func TestIdentityWriterSharesClock(t *testing.T) {
 	first := admitWriterOutput(t, w, 24)
 	second := admitWriterOutput(t, w, 25)
 	rev := writerRevision(t, w)
-	require.NoError(t, w.write(first, identityRecordFixture(), rev))
+	require.NoError(t, w.write(first, identityRecordFixture(), rev, false))
 	before := identityWriterRows(t, w.db)[identityClockKey]
 	require.EqualValues(t, 100, binary.BigEndian.Uint64([]byte(before)))
 	other.clock.now = func() int64 { return 10 }
-	require.NoError(t, other.write(second, identityRecordFixture(), rev))
+	require.NoError(t, other.write(second, identityRecordFixture(), rev, false))
 	after := identityWriterRows(t, w.db)[identityClockKey]
 	require.EqualValues(t, 101, binary.BigEndian.Uint64([]byte(after)))
 	require.Same(t, w, other)

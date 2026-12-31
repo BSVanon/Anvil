@@ -20,7 +20,6 @@ import (
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/slap"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
-	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -31,17 +30,33 @@ var newDeclaredLookup = declaredlookup.New
 type builtinSpec struct {
 	lookup  string
 	manager func(*Config, *slog.Logger) engine.TopicManager
-	service func(*leveldb.DB) engine.LookupService
+	service func(*Config) (engine.LookupService, error)
 }
 
 var canonicalBuiltins = map[string]builtinSpec{
 	topics.UHRPTopicName: {topics.UHRPLookupServiceName, func(cfg *Config, logger *slog.Logger) engine.TopicManager {
 		return topics.UHRPCanonicalWith(logger, !cfg.UHRPLegacyRefuse)
-	}, func(db *leveldb.DB) engine.LookupService { return lookups.NewUHRPLookupService(db) }},
-	topics.UMPTopicName:        {topics.UMPLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.UMPCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewUMPLookupService(db) }},
-	topics.IdentityTopicName:   {topics.IdentityLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.IdentityCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewIdentityLookupService(db) }},
-	topics.KVStoreTopicName:    {topics.KVStoreLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.KVStoreCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewKVStoreLookupService(db) }},
-	topics.MessageBoxTopicName: {topics.MessageBoxLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager { return topics.MessageBoxCanonical(logger) }, func(db *leveldb.DB) engine.LookupService { return lookups.NewMessageBoxLookupService(db) }},
+	}, func(cfg *Config) (engine.LookupService, error) {
+		return lookups.NewUHRPLookupService(cfg.LookupDB), nil
+	}},
+	topics.UMPTopicName: {topics.UMPLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
+		return topics.UMPCanonical(logger)
+	}, func(cfg *Config) (engine.LookupService, error) { return lookups.NewUMPLookupService(cfg.LookupDB), nil }},
+	topics.IdentityTopicName: {topics.IdentityLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
+		return topics.IdentityCanonical(logger)
+	}, func(cfg *Config) (engine.LookupService, error) {
+		return lookups.NewIdentityLookupService(cfg.Storage, cfg.LookupDB)
+	}},
+	topics.KVStoreTopicName: {topics.KVStoreLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
+		return topics.KVStoreCanonical(logger)
+	}, func(cfg *Config) (engine.LookupService, error) {
+		return lookups.NewKVStoreLookupService(cfg.LookupDB), nil
+	}},
+	topics.MessageBoxTopicName: {topics.MessageBoxLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
+		return topics.MessageBoxCanonical(logger)
+	}, func(cfg *Config) (engine.LookupService, error) {
+		return lookups.NewMessageBoxLookupService(cfg.LookupDB), nil
+	}},
 }
 
 func builtinLookupName(topic string) string {
@@ -65,8 +80,11 @@ func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]e
 		if !ok {
 			return fmt.Errorf("v3engine: invalid built-in topic %q", name)
 		}
-		manager, service := constructor.manager(cfg, logger), constructor.service(cfg.LookupDB)
-		managers[name] = manager
+		service, err := constructor.service(cfg)
+		if err != nil {
+			return err
+		}
+		managers[name] = constructor.manager(cfg, logger)
 		services[constructor.lookup] = service
 	}
 	if cfg.DeclaredDir == "" {
@@ -274,6 +292,12 @@ func rebuildUnknownDeclaredCoverage(ctx context.Context, cfg *Config, logger *sl
 		logger.Info("declared topic boot rebuild complete", "duration_ms", duration.Milliseconds())
 	}
 	return true
+}
+
+// IsBuiltinTopic reports whether a topic has a compiled-in manager.
+func IsBuiltinTopic(topic string) bool {
+	_, canonical := canonicalBuiltins[topic]
+	return canonical || topic == ship.Topic || topic == slap.Topic
 }
 
 // ReservedTopicNames includes every compiled manager and lookup service, even

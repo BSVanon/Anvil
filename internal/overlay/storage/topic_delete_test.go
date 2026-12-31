@@ -9,12 +9,53 @@ import (
 	"testing"
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
+
+func TestDeleteTopicRefusesAnnotatedTopics(t *testing.T) {
+	for _, name := range []string{"batch", "spend"} {
+		t.Run(name, func(t *testing.T) {
+			store, db := newStore(t)
+			topic := "tm_annotated_" + name
+			txid := makeHash(0x33)
+			ctx := t.Context()
+			require.NoError(t, store.InsertOutputs(ctx, topic, txid, []uint32{0}, nil, nil, nil))
+			point := &transaction.Outpoint{Txid: *txid, Index: 0}
+			require.NoError(t, db.Put(consumerKey(topic, point, makeOutpoint(0x34, 0)), nil, nil))
+			prefix := "test_delete_" + name + ":"
+			require.NoError(t, db.Put([]byte(prefix+"evidence"), []byte{1}, nil))
+			t.Cleanup(func() { forgetTestAnnotators(topic) })
+			if name == "batch" {
+				RegisterBatchAnnotator(topic, prefix, func(chainhash.Hash, uint32, []byte) ([]KV, error) {
+					return nil, nil
+				})
+			} else {
+				RegisterSpendAnnotator(topic, prefix, func(Reader, *transaction.Outpoint) ([]KV, error) {
+					return nil, nil
+				})
+			}
+			snapshot := func() map[string]string {
+				it := db.NewIterator(nil, nil)
+				defer it.Release()
+				rows := make(map[string]string)
+				for it.Next() {
+					rows[string(it.Key())] = string(it.Value())
+				}
+				require.NoError(t, it.Error())
+				return rows
+			}
+			before := snapshot()
+			err := store.DeleteTopic(ctx, topic)
+			require.Equal(t, before, snapshot())
+			require.EqualError(t, err, "storage: cannot delete a topic with registered annotations")
+		})
+	}
+}
 
 func TestDeleteTopicPrunesMalformedOwedKey(t *testing.T) {
 	ctx := t.Context()

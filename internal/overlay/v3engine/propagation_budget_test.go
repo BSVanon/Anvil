@@ -3,6 +3,8 @@ package v3engine
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,20 @@ import (
 // must stay within the lookup budget plus a margin. Without the shared
 // decoding slots it does not.
 func TestEngine_PropagationStaysWithinTheLookupBudget(t *testing.T) {
+	// HeapInuse is process-wide. Run with a fresh heap so objects left by
+	// other tests cannot shift the collector's target during propagation.
+	const child = "measure-propagation-heap"
+	if os.Args[len(os.Args)-1] != child {
+		cmd := exec.CommandContext(t.Context(), os.Args[0],
+			"-test.run=^"+t.Name()+"$", "-test.v", "-test.count=1", "--", child)
+		out, err := cmd.CombinedOutput()
+		t.Logf("propagation measurement:\n%s", out)
+		if err != nil {
+			t.Fatalf("propagation measurement failed: %v", err)
+		}
+		return
+	}
+
 	canary := hostiletest.NewCanary(t)
 	good := hostiletest.Costliest(t, canary, hostiletest.CostliestHosts)
 	past := hostiletest.PastTheCaps(t, canary)

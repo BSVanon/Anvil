@@ -18,6 +18,9 @@ import (
 )
 
 func runTopicOffline(command, manager string, cfg *config.Config, topicsDir string) error {
+	if v3engine.IsBuiltinTopic(manager) {
+		return errors.New("offline topic prune and reindex are unavailable for built-in topics")
+	}
 	if declared.NameExceedsFileLimit(manager) {
 		return declared.InvalidNameError()
 	}
