@@ -23,6 +23,13 @@ type identityClock struct {
 	now   func() int64
 }
 
+// SetAdmissionClockForTest injects the wall clock used by live admissions.
+func (s *IdentityLookupService) SetAdmissionClockForTest(now func() int64) {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	s.writer.clock.now = now
+}
+
 // seedIdentityClock reads the durable clock and every identity item from
 // the same snapshot, before the writer starts admitting records.
 func seedIdentityClock(db *leveldb.DB, now func() int64) (*identityClock, error) {

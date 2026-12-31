@@ -144,10 +144,3 @@ func (s *IdentityLookupService) OutputEvicted(ctx context.Context, op *transacti
 		return w.removeLocked(op, tombstone, rev, true)
 	})
 }
-
-// removeOutpoint provides the spend callbacks' serving-row deletion.
-func (w *identityWriter) removeOutpoint(op *transaction.Outpoint) error {
-	return w.applyEvent(func(rev storage.TopicRevision) error {
-		return w.removeLocked(op, nil, rev, false)
-	})
-}

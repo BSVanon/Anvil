@@ -38,6 +38,14 @@ func (w *identityWriter) withhold(op *transaction.Outpoint, code identityWithhol
 }
 
 func (w *identityWriter) withholdLocked(op *transaction.Outpoint, code identityWithholdCode, alsoNotCurrent bool, rev storage.TopicRevision) error {
+	batch := new(leveldb.Batch)
+	if err := w.appendWithhold(batch, op, code, alsoNotCurrent); err != nil {
+		return err
+	}
+	return w.commit(rev, batch)
+}
+
+func (w *identityWriter) appendWithhold(batch *leveldb.Batch, op *transaction.Outpoint, code identityWithholdCode, alsoNotCurrent bool) error {
 	if op == nil {
 		return errIdentityOrderKey
 	}
@@ -50,7 +58,6 @@ func (w *identityWriter) withholdLocked(op *transaction.Outpoint, code identityW
 	}
 
 	suffix := identityEvidenceSuffix(op.Txid, op.Index)
-	batch := new(leveldb.Batch)
 	if err := w.deleteServingRows(batch, op, suffix); err != nil {
 		return err
 	}
@@ -58,7 +65,7 @@ func (w *identityWriter) withholdLocked(op *transaction.Outpoint, code identityW
 	if alsoNotCurrent {
 		batch.Put([]byte(identityNotCurrentPrefix+suffix), nil)
 	}
-	return w.commit(rev, batch)
+	return nil
 }
 
 func (w *identityWriter) clear(op *transaction.Outpoint, rec identityRecordV2, rev storage.TopicRevision) error {
@@ -72,6 +79,17 @@ func (w *identityWriter) remove(op *transaction.Outpoint, tombstone *identityTom
 }
 
 func (w *identityWriter) removeLocked(op *transaction.Outpoint, tombstone *identityTombstone, rev storage.TopicRevision, evict bool) error {
+	batch := new(leveldb.Batch)
+	if err := w.appendRemoval(batch, op, tombstone); err != nil {
+		return err
+	}
+	if evict {
+		return w.commitWithEvidenceCleanup(rev, batch, op, false)
+	}
+	return w.commit(rev, batch)
+}
+
+func (w *identityWriter) appendRemoval(batch *leveldb.Batch, op *transaction.Outpoint, tombstone *identityTombstone) error {
 	if op == nil {
 		return errIdentityOrderKey
 	}
@@ -80,7 +98,6 @@ func (w *identityWriter) removeLocked(op *transaction.Outpoint, tombstone *ident
 	}
 
 	suffix := identityEvidenceSuffix(op.Txid, op.Index)
-	batch := new(leveldb.Batch)
 	if err := w.deleteServingRows(batch, op, suffix); err != nil {
 		return err
 	}
@@ -91,10 +108,7 @@ func (w *identityWriter) removeLocked(op *transaction.Outpoint, tombstone *ident
 		}
 		batch.Put([]byte(identityTombstonePrefix+suffix), body)
 	}
-	if evict {
-		return w.commitWithEvidenceCleanup(rev, batch, op, false)
-	}
-	return w.commit(rev, batch)
+	return nil
 }
 
 func (w *identityWriter) deleteServingRows(batch *leveldb.Batch, op *transaction.Outpoint, suffix string) error {
@@ -168,7 +182,11 @@ func (w *identityWriter) appendEvidenceDeletes(batch *leveldb.Batch, op *transac
 			return false, errIdentityWriterEvidence
 		}
 	}
-	batch.Delete([]byte(ridKey))
-	batch.Delete([]byte(rvoKey))
+	deleteIdentityEvidence(batch, suffix, id)
 	return false, nil
+}
+
+func deleteIdentityEvidence(batch *leveldb.Batch, suffix, id string) {
+	batch.Delete([]byte(identityRIDPrefix + suffix))
+	batch.Delete([]byte(identityRVOKey(id, suffix)))
 }

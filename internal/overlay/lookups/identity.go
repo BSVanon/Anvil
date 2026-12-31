@@ -84,28 +84,6 @@ var _ engine.LookupService = (*IdentityLookupService)(nil)
 
 // --- event handlers --------------------------------------------------------
 
-// OutputSpent removes the record on cert rotation.
-func (s *IdentityLookupService) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if payload == nil || payload.Topic != topics.IdentityTopicName || payload.Outpoint == nil {
-		return nil
-	}
-	return s.writer.removeOutpoint(payload.Outpoint)
-}
-
-// OutputNoLongerRetainedInHistory is treated like OutputSpent.
-func (s *IdentityLookupService) OutputNoLongerRetainedInHistory(ctx context.Context, outpoint *transaction.Outpoint, topic string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if topic != topics.IdentityTopicName || outpoint == nil {
-		return nil
-	}
-	return s.writer.removeOutpoint(outpoint)
-}
-
 // OutputBlockHeightUpdated is a no-op.
 func (s *IdentityLookupService) OutputBlockHeightUpdated(ctx context.Context, txid *chainhash.Hash, blockHeight uint32, blockIndex uint64) error {
 	return nil

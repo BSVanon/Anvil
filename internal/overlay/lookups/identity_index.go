@@ -168,6 +168,9 @@ func isIdentityServingKey(key, suffix string) bool {
 }
 
 func parseIdentityMarkKey(key string) (prefix, suffix string, ok bool) {
+	if id, found := strings.CutPrefix(key, identityDirtyPrefix); found && isIdentityHex(id, 64) {
+		return identityDirtyPrefix, id, true
+	}
 	for _, prefix := range [...]string{identityWithheldPrefix, identityNotCurrentPrefix, identityTombstonePrefix} {
 		suffix, found := strings.CutPrefix(key, prefix)
 		if !found {

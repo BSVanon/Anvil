@@ -116,15 +116,33 @@ func (s *Storage) CompletionOutput(topic string, outpoint *transaction.Outpoint)
 
 var ErrUnreadableCompletionBEEF = errors.New("storage: unreadable completion BEEF")
 
+// CompletionTransaction reads the exact stored transaction for a notification.
+// Missing BEEF returns nil, while damaged BEEF returns ErrUnreadableCompletionBEEF.
+func (s *Storage) CompletionTransaction(txid *chainhash.Hash) (*transaction.Transaction, error) {
+	beef, err := s.completionBEEF(txid)
+	if err != nil || beef == nil {
+		return nil, err
+	}
+	return completionTransaction(beef, txid)
+}
+
+func completionTransaction(beef *transaction.Beef, txid *chainhash.Hash) (*transaction.Transaction, error) {
+	tx := beef.FindTransactionByHash(txid)
+	if tx == nil {
+		return nil, ErrUnreadableCompletionBEEF
+	}
+	return tx, nil
+}
+
 // CompletionAdmission rebuilds the admission payload and reports its output count.
 func (s *Storage) CompletionAdmission(txid *chainhash.Hash) ([]byte, int, error) {
 	beef, err := s.completionBEEF(txid)
 	if err != nil || beef == nil {
 		return nil, 0, err
 	}
-	tx := beef.FindTransactionByHash(txid)
-	if tx == nil {
-		return nil, 0, ErrUnreadableCompletionBEEF
+	tx, err := completionTransaction(beef, txid)
+	if err != nil {
+		return nil, 0, err
 	}
 	body, err := completionAtomicBytes(beef, txid)
 	return body, len(tx.Outputs), err

@@ -22,6 +22,7 @@ const (
 	identityRVOPrefix     = identityV2Prefix + "rvo:"
 	identityGonePrefix    = identityV2Prefix + "rgone:"
 	identityPendingPrefix = identityV2Prefix + "rpend:"
+	identityDirtyPrefix   = identityV2Prefix + "dirty:"
 )
 
 var identityRIDMismatch atomic.Uint64 // identity_rid_mismatch
@@ -51,6 +52,24 @@ func identityRVOKey(id, suffix string) string {
 	return identityRVOPrefix + id + ":" + suffix
 }
 
+// pairedIdentityRID is shared by the spend annotator and the spend writer.
+func pairedIdentityRID(suffix string, get func(string) ([]byte, error)) (string, error) {
+	rid, err := get(identityRIDPrefix + suffix)
+	id := string(rid)
+	if err != nil || !isIdentityHex(id, 64) {
+		return "", err
+	}
+	pair, err := get(identityRVOKey(id, suffix))
+	if err != nil {
+		return "", err
+	}
+	if pair == nil {
+		identityRIDMismatch.Add(1)
+		return "", nil
+	}
+	return id, nil
+}
+
 func identityAdmissionEvidence(txid chainhash.Hash, vout uint32, lockingScript []byte) ([]storage.KV, error) {
 	id, err := identityRevelationIDFromScript(lockingScript)
 	if err != nil {
@@ -66,22 +85,20 @@ func identityAdmissionEvidence(txid chainhash.Hash, vout uint32, lockingScript [
 func identitySpendEvidence(now func() time.Time) storage.SpendAnnotator {
 	return func(r storage.Reader, op *transaction.Outpoint) ([]storage.KV, error) {
 		suffix := identityEvidenceSuffix(op.Txid, op.Index)
-		rid, err := r.Get([]byte(identityRIDPrefix + suffix))
-		if err != nil && !errors.Is(err, leveldb.ErrNotFound) {
+		id, err := pairedIdentityRID(suffix, func(key string) ([]byte, error) {
+			body, err := r.Get([]byte(key))
+			if errors.Is(err, leveldb.ErrNotFound) {
+				return nil, nil
+			}
+			if body == nil && err == nil {
+				return []byte{}, nil
+			}
+			return body, err
+		})
+		if err != nil {
 			return nil, err
 		}
-		id := string(rid)
-		var paired bool
-		if err == nil && isIdentityHex(id, 64) {
-			paired, err = r.Has([]byte(identityRVOKey(id, suffix)))
-			if err != nil {
-				return nil, err
-			}
-			if !paired {
-				identityRIDMismatch.Add(1)
-			}
-		}
-		if !paired {
+		if id == "" {
 			return []storage.KV{{Key: []byte(identityPendingPrefix + suffix)}}, nil
 		}
 		key := []byte(identityGonePrefix + id)
@@ -89,14 +106,18 @@ func identitySpendEvidence(now func() time.Time) storage.SpendAnnotator {
 		if err != nil || exists {
 			return nil, err
 		}
-		body, err := json.Marshal(struct {
-			At   int64  `json:"at"`
-			Txid string `json:"txid"`
-			Vout uint32 `json:"vout"`
-		}{now().Unix(), op.Txid.String(), op.Index})
+		body, err := identityRevelationTombstone(op, now().Unix())
 		if err != nil {
 			return nil, err
 		}
 		return []storage.KV{{Key: key, Value: body}}, nil
 	}
+}
+
+func identityRevelationTombstone(op *transaction.Outpoint, at int64) ([]byte, error) {
+	return json.Marshal(struct {
+		At   int64  `json:"at"`
+		Txid string `json:"txid"`
+		Vout uint32 `json:"vout"`
+	}{at, op.Txid.String(), op.Index})
 }

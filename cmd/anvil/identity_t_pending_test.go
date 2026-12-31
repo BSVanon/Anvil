@@ -229,6 +229,7 @@ func TestIdentityT(t *testing.T) {
 	s.run("RT-5", subject, []string{"RR3", "RR5"}, identityTProcessStops)
 	s.run("RT-6", subject, []string{"RR5"}, identityTFullDisk)
 	s.run("RT-7", subject, []string{"RR5"}, identityTTransientRead)
+	s.run("RT-8", subject, []string{"RR7"}, identityTConcurrentClock)
 	s.run("RT-9", subject, []string{"RR7"}, identityTTies)
 	s.run("RT-10", subject, []string{"RR7"}, identityTPages)
 	s.run("RT-11", subject, []string{"RR1"}, identityTFiltered)

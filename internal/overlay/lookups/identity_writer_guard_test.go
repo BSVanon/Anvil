@@ -37,6 +37,7 @@ func TestIdentityWriterOwnsNamespace(t *testing.T) {
 		switch rel {
 		case "internal/overlay/lookups/identity_writer.go",
 			"internal/overlay/lookups/identity_writer_visibility.go",
+			"internal/overlay/lookups/identity_writer_spend.go",
 			"internal/overlay/lookups/identity_evidence.go":
 			return nil
 		}
@@ -49,30 +50,46 @@ func TestIdentityWriterOwnsNamespace(t *testing.T) {
 			return err
 		}
 		for _, decl := range file.Decls {
-			var namespace, mutation bool
-			ast.Inspect(decl, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.BasicLit:
-					namespace = namespace || strings.Contains(n.Value, "lk_identity:")
-				case *ast.Ident:
-					namespace = namespace || strings.HasPrefix(n.Name, "identity") &&
-						(strings.HasSuffix(n.Name, "Prefix") || n.Name == "identityHashKey" ||
-							n.Name == "identitySideKey" || n.Name == "identityClockKey")
-				case *ast.CallExpr:
-					if selector, ok := n.Fun.(*ast.SelectorExpr); ok {
-						switch selector.Sel.Name {
-						case "Put", "Delete", "Write":
-							mutation = true
-						}
-					}
-				}
-				return true
-			})
-			if namespace && mutation {
+			if writesIdentityKeys(decl) {
 				t.Errorf("%s writes identity keys outside the writer", fset.Position(decl.Pos()))
 			}
 		}
 		return nil
 	})
 	require.NoError(t, err)
+}
+
+func writesIdentityKeys(decl ast.Decl) bool {
+	var namespace, mutation bool
+	ast.Inspect(decl, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.BasicLit:
+			namespace = namespace || strings.Contains(n.Value, "lk_identity:")
+		case *ast.Ident:
+			namespace = namespace || strings.HasPrefix(n.Name, "identity") &&
+				(strings.HasSuffix(n.Name, "Prefix") || n.Name == "identityHashKey" ||
+					n.Name == "identitySideKey" || n.Name == "identityClockKey")
+		case *ast.CallExpr:
+			if builder, ok := n.Fun.(*ast.Ident); ok {
+				namespace = namespace || strings.HasPrefix(builder.Name, "identity") && strings.HasSuffix(builder.Name, "Key")
+			}
+			if selector, ok := n.Fun.(*ast.SelectorExpr); ok {
+				switch selector.Sel.Name {
+				case "Put", "Delete", "Write":
+					mutation = true
+				}
+			}
+		}
+		return true
+	})
+	return namespace && mutation
+}
+
+func TestIdentityWriterGuardKeyBuilders(t *testing.T) {
+	for _, name := range []string{"identityRVOKey", "identityOrderKey", "identityHashKey", "identitySideKey", "identityNewKey"} {
+		source := "package lookups; func f() { key := " + name + "(); batch.Put(key, nil) }"
+		file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", source, 0)
+		require.NoError(t, err)
+		require.True(t, writesIdentityKeys(file.Decls[0]), name)
+	}
 }

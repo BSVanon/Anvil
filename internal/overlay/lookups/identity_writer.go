@@ -297,12 +297,8 @@ func (w *identityWriter) commit(rev storage.TopicRevision, batch *leveldb.Batch)
 }
 
 func (w *identityWriter) commitWithEvidenceCleanup(rev storage.TopicRevision, batch *leveldb.Batch, op *transaction.Outpoint, requireRevoked bool) error {
-	var evidence identityEvidenceBatch
-	if err := batch.Replay(&evidence); err != nil {
+	if err := guardIdentityEvidence(batch); err != nil {
 		return err
-	}
-	if evidence.found {
-		return errIdentityWriterEvidence
 	}
 	var corruptRID bool
 	if op != nil {
@@ -312,6 +308,16 @@ func (w *identityWriter) commitWithEvidenceCleanup(rev storage.TopicRevision, ba
 			return err
 		}
 	}
+	if err := w.commitRevision(rev, batch); err != nil {
+		return err
+	}
+	if corruptRID {
+		identityRIDMismatch.Add(1)
+	}
+	return nil
+}
+
+func (w *identityWriter) commitRevision(rev storage.TopicRevision, batch *leveldb.Batch) error {
 	committed, err := w.store.CommitIfRevision(topics.IdentityTopicName, rev, batch)
 	if err != nil {
 		return err
@@ -319,8 +325,16 @@ func (w *identityWriter) commitWithEvidenceCleanup(rev storage.TopicRevision, ba
 	if !committed {
 		return &identityRevisionConflict{}
 	}
-	if corruptRID {
-		identityRIDMismatch.Add(1)
+	return nil
+}
+
+func guardIdentityEvidence(batch *leveldb.Batch) error {
+	var evidence identityEvidenceBatch
+	if err := batch.Replay(&evidence); err != nil {
+		return err
+	}
+	if evidence.found {
+		return errIdentityWriterEvidence
 	}
 	return nil
 }
