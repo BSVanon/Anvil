@@ -45,6 +45,7 @@ func TestLogLeakGT12PublicSidecarUpgrade(t *testing.T) {
 				}
 			})
 			registry, _ := runSidecarRegistry(t, worker.URL, func(entry *sidecar.Entry) {
+				entry.Name = s.Form
 				entry.Auth = "none"
 				configureSidecarStream(t, entry, `"websocket":true`)
 			})
@@ -56,8 +57,11 @@ func TestLogLeakGT12PublicSidecarUpgrade(t *testing.T) {
 			node.Start()
 			defer node.Close()
 			dialer := websocket.Dialer{HandshakeTimeout: 3 * time.Second}
-			target := "ws" + strings.TrimPrefix(node.URL, "http") + "/svc/x/" + s.Path + "?probe=" + s.Query
-			conn, response, err := dialer.DialContext(t.Context(), target, http.Header{"Referer": {"https://client.example/" + s.Referer}})
+			target := "ws" + strings.TrimPrefix(node.URL, "http") + "/svc/" + s.Form + "/" + s.Path + "?probe=" + s.Query
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+			req.Header.Set("Referer", "https://client.example/"+s.Referer)
+			auditLogLeakRequest(t, req, &s)
+			conn, response, err := dialer.DialContext(req.Context(), target, req.Header)
 			var body string
 			require.NotNil(t, response)
 			if response.Body != nil {
@@ -82,7 +86,7 @@ func TestLogLeakGT12PublicSidecarUpgrade(t *testing.T) {
 			} else {
 				require.ErrorIs(t, err, websocket.ErrBadHandshake)
 				failure := sidecar.Unavailable(http.StatusBadGateway)
-				logLeakCodedError(failure.Status, failure.Code, failure.Description).check(t, response.StatusCode, response.Header, body, s)
+				logLeakCodedError(failure.Status, failure.Code, failure.Description).withHeaders(logLeakCORSHeaders("GET, POST, OPTIONS", corsAllowedHeaders, corsExposedHeaders), "Content-Length", "Date").check(t, response.StatusCode, response.Header, body, s)
 			}
 			require.EqualValues(t, 1, calls.Load())
 			node.Close()

@@ -19,13 +19,15 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
+	"github.com/libsv/go-p2p/wire"
 	"github.com/stretchr/testify/require"
 )
 
 func logLeakOverlayLookupPath(legacy bool) logLeakPathFixture {
 	return func(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
 		source := &logLeakLookup{wanted: s.TxID, freeform: true}
-		eng := engine.NewEngine(&engine.Config{LookupServices: map[string]engine.LookupService{"ls_fixture": source}})
+		eng := engine.NewEngine(&engine.Config{LookupServices: map[string]engine.LookupService{s.Form: source}})
 		route := "/lookup"
 		if legacy {
 			(&legacyshim.Shim{Engine: eng}).Register(srv.Mux(), srv.CorsWrap)
@@ -33,7 +35,7 @@ func logLeakOverlayLookupPath(legacy bool) logLeakPathFixture {
 		} else {
 			v3engine.NewHandlers(eng).Register(srv.Mux(), srv.CorsWrap)
 		}
-		tc := logLeakPathCase{target: route, body: fmt.Sprintf(`{"service":"ls_fixture","query":%q}`, s.TxID),
+		tc := logLeakPathCase{target: route, body: fmt.Sprintf(`{"service":%q,"query":%q}`, s.Form, s.TxID),
 			status: 200, calls: 1, wantJSON: `{"type":"freeform","result":{"found":true}}`}
 		if variant == "helper error" {
 			source.err = errors.New(s.Upstream)
@@ -46,6 +48,34 @@ func logLeakOverlayLookupPath(legacy bool) logLeakPathFixture {
 	}
 }
 
+const (
+	logLeakGASPSince   = 1798654321098
+	logLeakGASPIndex   = 197
+	logLeakBlockHeight = 211
+)
+
+func logLeakGASPNodeTx() *transaction.Transaction {
+	tx := overlaytest.FundingTx()
+	for range logLeakGASPIndex {
+		tx.AddOutput(tx.Outputs[0])
+	}
+	tx.MerklePath.Path[0][0].Hash = tx.TxID()
+	return tx
+}
+
+func logLeakARCIngestTx(t *testing.T, srv *Server) *transaction.Transaction {
+	t.Helper()
+	addServerTestChain(t, srv, logLeakBlockHeight-1)
+	tx := overlaytest.FundingTx()
+	tx.MerklePath.BlockHeight = logLeakBlockHeight
+	prev, err := srv.headerStore.HashAtHeight(logLeakBlockHeight - 1)
+	require.NoError(t, err)
+	root := p2pchainhash.Hash(*tx.TxID())
+	header := wire.NewBlockHeader(1, prev, &root, 0x1d00ffff, 0)
+	require.NoError(t, srv.headerStore.AddHeaders(logLeakBlockHeight, []*wire.BlockHeader{header}))
+	return tx
+}
+
 type logLeakOverlayStorage struct {
 	engine.Storage
 	t         *testing.T
@@ -53,12 +83,13 @@ type logLeakOverlayStorage struct {
 	tx        *transaction.Transaction
 	err       error
 	calls     int
+	index     uint32
 }
 
 func (f *logLeakOverlayStorage) FindUTXOsForTopic(_ context.Context, topic string, since float64, limit uint32, _ bool) ([]*engine.Output, error) {
 	f.calls++
 	require.Equal(f.t, f.wantTopic, topic)
-	require.EqualValues(f.t, 17, since)
+	require.EqualValues(f.t, logLeakGASPSince, since)
 	require.EqualValues(f.t, 1, limit)
 	return []*engine.Output{{Outpoint: transaction.Outpoint{Txid: *f.tx.TxID()}}}, f.err
 }
@@ -66,7 +97,7 @@ func (f *logLeakOverlayStorage) FindUTXOsForTopic(_ context.Context, topic strin
 func (f *logLeakOverlayStorage) FindOutput(_ context.Context, outpoint *transaction.Outpoint, topic *string, _ *bool, _ bool) (*engine.Output, error) {
 	f.calls++
 	require.Equal(f.t, f.wantTopic, *topic)
-	require.Equal(f.t, transaction.Outpoint{Txid: *f.tx.TxID()}, *outpoint)
+	require.Equal(f.t, transaction.Outpoint{Txid: *f.tx.TxID(), Index: f.index}, *outpoint)
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -87,38 +118,48 @@ func (f *logLeakOverlayStorage) FindOutputsForTransaction(_ context.Context, txi
 
 func logLeakOverlayChainPath(route string) logLeakPathFixture {
 	return func(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
-		tracker := srv.headerStore.(*headers.Store)
-		overlaytest.SeedFundingBlock(t, tracker)
 		tx := overlaytest.FundingTx()
-		s.TxID = tx.TxID().String()
-		f := &logLeakOverlayStorage{t: t, tx: tx, wantTopic: s.Query}
-		eng := engine.NewEngine(&engine.Config{Storage: f, ChainTracker: tracker})
+		f := &logLeakOverlayStorage{t: t, wantTopic: s.Query}
+		switch route {
+		case "/arc-ingest":
+			tx = logLeakARCIngestTx(t, srv)
+		case "/requestForeignGASPNode":
+			tx, f.index = logLeakGASPNodeTx(), logLeakGASPIndex
+		}
+		s.TxID, f.tx = tx.TxID().String(), tx
+		eng := engine.NewEngine(&engine.Config{Storage: f, ChainTracker: srv.headerStore.(*headers.Store)})
 		v3engine.NewHandlers(eng).Register(srv.Mux(), srv.CorsWrap)
 		tc := logLeakPathCase{target: route, status: 200, calls: 1, headers: http.Header{"X-Bsv-Topic": {s.Query}}}
 		var errorStatus int
 		var errorMessage string
 		switch route {
 		case "/arc-ingest":
+			s.RegisterExact("merkle path", tx.MerklePath.Hex())
+			s.RegisterExact("funding block height", fmt.Sprint(tx.MerklePath.BlockHeight))
 			tc.body = fmt.Sprintf(`{"txid":%q,"merklePath":%q,"blockHeight":%d}`, s.TxID, tx.MerklePath.Hex(), tx.MerklePath.BlockHeight)
 			tc.wantJSON = `{"status":"success"}`
 			errorStatus, errorMessage = 400, "arc-ingest failed"
 		case "/requestSyncResponse":
-			tc.body = `{"since":17,"limit":1}`
-			tc.wantJSON = fmt.Sprintf(`{"UTXOList":[{"txid":%q,"outputIndex":0,"score":0}],"since":17}`, s.TxID)
+			const since = logLeakGASPSince
+			s.RegisterExact("GASP since", fmt.Sprint(since))
+			tc.body = fmt.Sprintf(`{"since":%d,"limit":1,"probe":%q}`, since, s.Body)
+			tc.wantJSON = fmt.Sprintf(`{"UTXOList":[{"txid":%q,"outputIndex":0,"score":0}],"since":%d}`, s.TxID, since)
+			tc.successValues = map[string]string{"UTXOList.*.txid": s.TxID, "since": fmt.Sprint(since)}
 			errorStatus, errorMessage = 500, "sync response failed"
 		case "/requestForeignGASPNode":
-			tc.body = fmt.Sprintf(`{"graphID":%q,"txid":%q,"outputIndex":0}`, s.TxID+".0", s.TxID)
-			tc.check = func(t *testing.T, w *httptest.ResponseRecorder) {
-				require.Equal(t, "application/json", w.Header().Get("Content-Type"))
-				require.Contains(t, w.Body.String(), tx.Hex())
-			}
+			index := fmt.Sprint(f.index)
+			outpoint := s.TxID + "." + index
+			s.RegisterExact("GASP output index", index)
+			tc.body = fmt.Sprintf(`{"graphID":%q,"txid":%q,"outputIndex":%d}`, outpoint, s.TxID, f.index)
+			tc.wantJSON = fmt.Sprintf(`{"graphID":%q,"rawTx":%q,"outputIndex":%d,"proof":%q}`, outpoint, tx.Hex(), f.index, tx.MerklePath.Hex())
+			tc.successValues = map[string]string{"graphID": outpoint, "outputIndex": index}
 			errorStatus, errorMessage = 500, "node lookup failed"
 		default:
 			t.Fatalf("unexpected overlay route %q", route)
 		}
 		if variant == "helper error" {
 			f.err = errors.New(s.Upstream)
-			tc.status, tc.check = errorStatus, nil
+			tc.status, tc.check, tc.successValues = errorStatus, nil, nil
 			tc.engineFailure = true
 			tc.wantJSON = fmt.Sprintf(`{"status":"error","message":%q}`, errorMessage)
 		}
@@ -126,18 +167,18 @@ func logLeakOverlayChainPath(route string) logLeakPathFixture {
 	}
 }
 
-func logLeakLegacySubmit(t *testing.T, record func(int)) {
-	logLeakCountedSubmit(t, "/overlay/submit", true, record, "success", "helper error")
+func logLeakLegacySubmit(t *testing.T, checks *logLeakProbeChecks) {
+	logLeakCountedSubmit(t, "/overlay/submit", true, checks, "success", "helper error")
 }
 
-func logLeakPinnedSubmitCoverage(t *testing.T, record func(int)) {
-	t.Run("engine branches", logLeakPinnedSubmitBranches)
-	logLeakCountedSubmit(t, "/submit", false, record, "success")
+func logLeakPinnedSubmitCoverage(t *testing.T, checks *logLeakProbeChecks) {
+	checks.run(t, "engine branches", func(t *testing.T) { logLeakPinnedSubmitBranches(t, checks) })
+	logLeakCountedSubmit(t, "/submit", false, checks, "success")
 }
 
-func logLeakCountedSubmit(t *testing.T, path string, legacy bool, record func(int), variants ...string) {
+func logLeakCountedSubmit(t *testing.T, path string, legacy bool, checks *logLeakProbeChecks, variants ...string) {
 	for _, variant := range variants {
-		t.Run(variant, func(t *testing.T) {
+		checks.runStep(t, variant, variant != "success", func(t *testing.T) {
 			id := "GT-7/POST " + path + "/" + variant
 			s := testlog.For(id)
 			capture := testlog.Start(t)
@@ -164,6 +205,7 @@ func logLeakCountedSubmit(t *testing.T, path string, legacy bool, record func(in
 			}
 			topics, err := json.Marshal([]string{s.Query})
 			require.NoError(t, err)
+			registerLogLeakBinaryRequest(&s, beef)
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, bytes.NewReader(beef))
 			setLogLeakHeaders(r, s)
 			r.Header.Set("Content-Type", "application/octet-stream")
@@ -173,12 +215,13 @@ func logLeakCountedSubmit(t *testing.T, path string, legacy bool, record func(in
 				r.Header.Set("X-Topics", s.Query)
 			}
 			w := httptest.NewRecorder()
+			auditLogLeakRequest(t, r, &s)
 			srv.Handler().ServeHTTP(w, r)
 			require.Equal(t, "application/json", w.Header().Get("Content-Type"))
 			if variant == "helper error" {
 				require.Equal(t, []string{"duplicate check", "input lookup", "admission"}, f.calls)
-				require.Equal(t, http.StatusInternalServerError, w.Code)
-				requireLogLeakJSONEq(t, logLeakErrorJSON("submit failed"), w.Body.String())
+				logLeakPublicError(http.StatusInternalServerError, "submit failed").withHeaders(corsHeaders.header(false)).
+					check(t, w.Code, w.Result().Header, w.Body.String(), s)
 				checkLogLeak(t, id, logLeakEngineFindings(t, s, capture, w, ""))
 				return
 			}
@@ -190,7 +233,7 @@ func logLeakCountedSubmit(t *testing.T, path string, legacy bool, record func(in
 				want = `{%q:{"outputsToAdmit":[0],"coinsToRetain":[0],"coinsRemoved":[],"ancillaryTxIDs":[]}}`
 			}
 			requireLogLeakJSONEq(t, fmt.Sprintf(want, s.Query), w.Body.String())
-			record(len(f.calls))
+			checks.success(t, w.Result().Header, len(f.calls))
 			checkLogLeak(t, id, append(s.InOutput(capture.Finish()), s.InHeaders(w.Result().Header)...))
 		})
 	}

@@ -58,8 +58,8 @@ func TestLogLeakResponseCounterexamples(t *testing.T) {
 		{"nested duplicate", `duplicate JSON member "n"`},
 		{"recorder", "response declares application/json but contains invalid JSON"},
 		{"engine", "response declares application/json but contains invalid JSON"},
-		{"plain 401 header", "header X-Extra exposes query (new finding)"},
-		{"plain 402 header", "header X-Extra exposes query (new finding)"},
+		{"plain 401 header", "exact refusal header set"},
+		{"plain 402 header", "exact refusal header set"},
 	} {
 		t.Run(row.mutation, func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestLogLeakResponseCounterexamples$")

@@ -39,11 +39,14 @@ func TestLogLeakGT6HeadersRangeExceedsTip(t *testing.T) {
 			defer srv.Close()
 			store := &logLeakTipRangeStore{headerStore: srv.headerStore}
 			srv.headerStore = store
-			const from, count = 1234567, 17
+			const from, count = 1234567, 47
+			s.RegisterExact("range from", fmt.Sprint(from))
+			s.RegisterExact("range count", fmt.Sprint(count))
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 				fmt.Sprintf("/headers/range?from=%d&count=%d&probe=%s", from, count, s.Query), nil)
 			setLogLeakHeaders(req, s)
 			w := httptest.NewRecorder()
+			auditLogLeakRequest(t, req, &s)
 			if mode == "inner" {
 				logLeakOHTTP(t, srv, srv.Handler(), req, w)
 			} else {
@@ -51,8 +54,9 @@ func TestLogLeakGT6HeadersRangeExceedsTip(t *testing.T) {
 			}
 			require.Equal(t, 1, store.calls)
 			body, echoes := logLeakRangeEchoes(t, w.Body.Bytes(), from, count)
-			found := append(logLeakAnswerFindings(t, s, capture, w, nil), echoes...)
-			logLeakPublicError(400, "range exceeds local tip").check(t, w.Code, w.Result().Header, string(body), s)
+			found := append(s.InOutput(capture.Finish()), s.InHeaders(w.Result().Header)...)
+			found = append(append(found, s.Find("body", string(body))...), echoes...)
+			logLeakPublicError(400, "range exceeds local tip").withHeaders(privateCORSHeaders.header(mode == "inner")).check(t, w.Code, w.Result().Header, string(body), s)
 			checkLogLeak(t, id, found)
 		})
 	}
@@ -113,8 +117,10 @@ func TestLogLeakMempoolWatchAddresses(t *testing.T) {
 			path, body := logLeakRoutes[pattern].request(http.MethodPost, pattern, s)
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(body))
 			setLogLeakHeaders(req, s)
-			req.Header.Set("Authorization", "Bearer test-token")
+			srv.authToken = s.Form
+			req.Header.Set("Authorization", "Bearer "+s.Form)
 			w := httptest.NewRecorder()
+			auditLogLeakRequest(t, req, &s)
 			if mode == "inner" {
 				logLeakOHTTP(t, srv, srv.Handler(), req, w)
 			} else {

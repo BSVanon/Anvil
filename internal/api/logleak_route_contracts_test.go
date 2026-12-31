@@ -11,6 +11,8 @@ import (
 
 type logLeakResponseContract struct {
 	status                             int
+	headers                            http.Header
+	dynamicHeaders                     []string
 	contentType, body, allow, location string
 }
 
@@ -44,18 +46,26 @@ func (c logLeakResponseContract) check(t *testing.T, status int, header http.Hea
 	if logLeakIs2xx(status) {
 		return
 	}
-	for name, expected := range map[string]string{"Content-Type": c.contentType, "Allow": c.allow, "Location": c.location} {
-		if expected == "" {
-			require.Empty(t, header.Values(name), name)
-		} else {
-			require.Equal(t, []string{expected}, header.Values(name), name)
-		}
-	}
+	c.checkHeaders(t, header, body)
 	if c.contentType == "application/json" {
 		requireLogLeakJSONEq(t, c.body, body)
 	} else {
 		require.Equal(t, c.body, body)
 	}
+}
+
+func (c logLeakResponseContract) checkHeaders(t *testing.T, header http.Header, body string) {
+	t.Helper()
+	want := make(http.Header)
+	for name, values := range c.headers {
+		want[name] = values
+	}
+	for name, value := range map[string]string{"Content-Type": c.contentType, "Allow": c.allow, "Location": c.location} {
+		if value != "" {
+			want.Set(name, value)
+		}
+	}
+	logLeakRequireRefusalHeaders(t, want, header, c.dynamicHeaders, body)
 }
 
 type logLeakAdmissionContract struct {

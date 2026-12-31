@@ -149,6 +149,7 @@ func (p *pipe) finish() string {
 }
 
 type Sentinels struct {
+	exact                                                            map[string]string
 	TxID, Path, Query, Form, Referer, Body, Address, Upstream, Panic string
 }
 

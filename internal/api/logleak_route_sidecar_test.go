@@ -12,22 +12,23 @@ import (
 	"github.com/BSVanon/Anvil/internal/ohttpgateway"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/testlog"
+	"github.com/bsv-blockchain/go-sdk/auth/brc104"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	ohttp "github.com/chris-wood/ohttp-go"
 	"github.com/stretchr/testify/require"
 )
 
 func logLeakSidecarPath(method string) logLeakCountedProbe {
-	return func(t *testing.T, record func(int)) {
+	return func(t *testing.T, checks *logLeakProbeChecks) {
 		for _, variant := range []string{"success", "helper error"} {
-			t.Run(variant, func(t *testing.T) {
-				logLeakSidecarCall(t, method, variant, method == http.MethodPost, record)
+			checks.runStep(t, variant, variant != "success", func(t *testing.T) {
+				logLeakSidecarCall(t, method, variant, method == http.MethodPost, checks)
 			})
 		}
 	}
 }
 
-func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, record func(int)) {
+func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, checks *logLeakProbeChecks) {
 	t.Helper()
 	id := "GT-7/" + method + " /svc//" + variant
 	s := testlog.For(id)
@@ -42,6 +43,7 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, record
 		_, _ = io.WriteString(w, `{"served":true}`)
 	})
 	registry, _ := runSidecarRegistry(t, stub.server.URL, func(entry *sidecar.Entry) {
+		entry.Name = s.Form
 		entry.Auth = "brc31"
 		entry.Methods = []string{method}
 	})
@@ -61,11 +63,12 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, record
 	client := outer.Client()
 	if inner {
 		srv.publicURL = outer.URL
+		config := logLeakOHTTPPublicConfig(t, outer.Client(), outer.URL, &s)
 		client = &http.Client{
 			Timeout: 5 * time.Second,
 			Transport: ohttpTestTransport{
 				gatewayURL: outer.URL,
-				client:     ohttp.NewDefaultClient(ohttpPublicConfig(t, outer.URL)),
+				client:     ohttp.NewDefaultClient(config),
 				outer:      outer.Client(),
 			},
 		}
@@ -77,13 +80,15 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, record
 	if method != http.MethodGet {
 		payload = []byte(fmt.Sprintf(`{"value":%q}`, s.Body))
 	}
-	headers := &logLeakSignedHeaders{path: "/svc/x" + path}
+	headers := &logLeakSignedHeaders{path: "/svc/" + s.Form + path, t: t, sentinels: &s}
 	wrappedClient := *client
 	wrappedClient.Transport = headers.wrap(client.Transport)
+	target := outer.URL + headers.path + "?" + query
+	requestHeaders := map[string]string{"content-type": "application/json"}
 	response, err := authhttp.New(caller, authhttp.WithHttpClient(&wrappedClient), authhttp.WithoutLogging()).Fetch(t.Context(),
-		outer.URL+"/svc/x"+path+"?"+query, &authhttp.SimplifiedFetchRequestOptions{
+		target, &authhttp.SimplifiedFetchRequestOptions{
 			Method: method, Body: payload,
-			Headers: map[string]string{"content-type": "application/json"},
+			Headers: requestHeaders,
 		})
 	require.NoError(t, err)
 	body := logLeakResponse(t, response)
@@ -95,9 +100,12 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, record
 	require.Equal(t, string(payload), string(recorded[0].body))
 	if variant == "helper error" {
 		failure := sidecar.Unavailable(http.StatusBadGateway)
-		require.Equal(t, failure.Status, response.StatusCode)
-		requireLogLeakJSONEq(t, fmt.Sprintf(`{"status":"error","code":%q,"description":%q,"error":%q}`,
-			failure.Code, failure.Description, failure.Description), body)
+		dynamic := logLeakAuthResponseHeaders
+		if !inner {
+			dynamic = append(append([]string(nil), dynamic...), "Content-Length", "Date")
+		}
+		logLeakCodedError(failure.Status, failure.Code, failure.Description).
+			withHeaders(brc31Headers.header(inner), dynamic...).check(t, response.StatusCode, headers.wire, body, s)
 	} else {
 		require.Equal(t, http.StatusOK, response.StatusCode)
 		requireLogLeakJSONEq(t, `{"served":true}`, body)
@@ -106,16 +114,18 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, record
 	found := append(headers.findings(t, s, response.Header, identity), s.Find("body", body)...)
 	checkLogLeak(t, id, append(found, s.InOutput(capture.Finish())...))
 	if variant == "success" {
-		record(len(recorded))
+		checks.success(t, headers.wire, len(recorded))
 	}
 }
 
 // AuthFetch exposes a synthetic response after signature verification.
 // Capture the transport headers before the SDK reduces them to identity.
 type logLeakSignedHeaders struct {
-	path string
-	mu   sync.Mutex
-	wire http.Header
+	t         *testing.T
+	sentinels *testlog.Sentinels
+	path      string
+	mu        sync.Mutex
+	wire      http.Header
 }
 
 func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
@@ -123,6 +133,22 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 		base = http.DefaultTransport
 	}
 	return testlog.TransportFunc(func(r *http.Request) (*http.Response, error) {
+		r = r.WithContext(logLeakOuterResponseContext(r.Context(), h.t, h.sentinels))
+		if r.URL.Path == h.path {
+			r.Header = r.Header.Clone()
+			r.Header.Set("Referer", "https://client.example/"+h.sentinels.Referer)
+			app := r.Clone(r.Context())
+			// The SDK adds these seven headers to general messages
+			// (auth/transports/simplified_http_transport.go).
+			for _, name := range logLeakAuthRequestHeaders {
+				app.Header.Del(name)
+			}
+			// AuthFetch dispatches transport calls on its own goroutine.
+			if err := validateLogLeakRequest(app, *h.sentinels); err != nil {
+				return nil, err
+			}
+			r.Body = app.Body
+		}
 		res, err := base.RoundTrip(r)
 		if err == nil && r.URL.Path == h.path {
 			h.mu.Lock()
@@ -131,6 +157,11 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 		}
 		return res, err
 	})
+}
+
+var logLeakAuthRequestHeaders = []string{
+	brc104.HeaderVersion, brc104.HeaderIdentityKey, brc104.HeaderMessageType,
+	brc104.HeaderNonce, brc104.HeaderYourNonce, brc104.HeaderSignature, brc104.HeaderRequestID,
 }
 
 func (h *logLeakSignedHeaders) findings(t *testing.T, s testlog.Sentinels, verified http.Header, identity string) []testlog.Finding {

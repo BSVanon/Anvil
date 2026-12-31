@@ -35,9 +35,54 @@ func rawForms(value []byte) []string {
 	return forms
 }
 
+// RegisterExact adds a fixture value whose format prevents using a sentinel.
+func (s *Sentinels) RegisterExact(kind, token string) {
+	if s.exact == nil {
+		s.exact = make(map[string]string)
+	}
+	if token != "" {
+		s.exact[token] = kind
+	}
+}
+
+func (s Sentinels) ContainsSentinel(value string) bool {
+	s.exact = nil
+	return len(s.findText("", value)) != 0
+}
+
+func (s Sentinels) HasExact(value string) bool {
+	_, ok := s.exact[value]
+	return ok
+}
+
+func exactTokenCount(value, token string) int {
+	isWord := func(c byte) bool {
+		return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-'
+	}
+	count := 0
+	for offset := 0; offset < len(value); {
+		index := strings.Index(value[offset:], token)
+		if index < 0 {
+			break
+		}
+		start := offset + index
+		offset = start + len(token)
+		if (start == 0 || !isWord(token[0]) || !isWord(value[start-1])) &&
+			(offset == len(value) || !isWord(token[len(token)-1]) || !isWord(value[offset])) {
+			count++
+		}
+	}
+	return count
+}
+
 func (s Sentinels) findText(surface, value string) []Finding {
 	value = unescapeASCII(value)
 	var found []Finding
+	for _, token := range slices.Sorted(maps.Keys(s.exact)) {
+		for range exactTokenCount(value, token) {
+			found = append(found, Finding{surface, s.exact[token]})
+		}
+	}
 	consume := func(kind, form string) {
 		for n := strings.Count(value, form); n > 0; n-- {
 			found = append(found, Finding{surface, kind})

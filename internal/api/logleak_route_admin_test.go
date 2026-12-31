@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,10 +32,11 @@ func (r *logLeakScopeReporter) ScopeReport(_ context.Context, entry sitesfile.En
 }
 
 func logLeakSiteScopePath(t *testing.T, server *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
+	server.authToken = s.Form
 	reporter := &logLeakScopeReporter{t: t, domain: s.Path + ".example.org"}
 	server.SetGatewayScopeReporter(reporter)
-	tc := logLeakPathCase{target: "/admin/sites/" + reporter.domain + "/scope?limit=1",
-		headers: http.Header{"Authorization": {"Bearer test-token"}}, status: 200, calls: 1}
+	tc := logLeakPathCase{target: "/admin/sites/" + reporter.domain + "/scope?limit=1&probe=" + s.Query,
+		headers: http.Header{"Authorization": {"Bearer " + s.Form}}, status: 200, calls: 1}
 	if variant == "helper error" {
 		reporter.err = errors.New(s.Upstream)
 		tc.status = 502
@@ -52,28 +54,34 @@ func logLeakSiteScopePath(t *testing.T, server *Server, s *testlog.Sentinels, va
 	return tc, &reporter.calls
 }
 
-func logLeakAdminAlerts(t *testing.T, record func(int)) {
+func logLeakAdminAlerts(t *testing.T, checks *logLeakProbeChecks) {
 	for _, variant := range []string{"success", "helper error"} {
-		t.Run(variant, func(t *testing.T) {
+		checks.runStep(t, variant, variant != "success", func(t *testing.T) {
 			id := "GT-7/POST /admin/alerts/test/" + variant
 			s := testlog.For(id)
 			capture := testlog.Start(t)
-			fixture := newAlertProbeRig(t, "webhook")
+			// The default branch would also dispatch to ping.
+			fixture := newAlertProbeRig(t, "webhook", "ping")
 			want := `{"results":[{"target":"webhook","sent":true}]}`
 			if variant == "helper error" {
 				fixture.results["webhook"] = "timeout"
 				want = `{"results":[{"target":"webhook","sent":false,"error":"timeout"}]}`
 			}
-			spec := `{"targets":["webhook"]}`
-			response := tokenAdminRequest(fixture.srv, http.MethodPost, "/admin/alerts/test?probe="+s.Query, "token", spec)
+			fixture.srv.authToken = s.Form
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/admin/alerts/test?probe="+s.Query, strings.NewReader(`{"targets":["webhook"]}`))
+			setLogLeakHeaders(req, s)
+			req.Header.Set("Authorization", "Bearer "+s.Form)
+			auditLogLeakRequest(t, req, &s)
+			response := httptest.NewRecorder()
+			fixture.srv.Handler().ServeHTTP(response, req)
 			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
 			require.Equal(t, "webhook", fixture.called())
-			if variant == "success" {
-				record(1)
-			}
 			require.Equal(t, "application/json", response.Header().Get("Content-Type"))
 			requireLogLeakJSONEq(t, want, response.Body.String())
 			checkLogLeak(t, id, logLeakAnswerFindings(t, s, capture, response, nil))
+			if variant == "success" {
+				checks.success(t, response.Result().Header, 1)
+			}
 		})
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -86,11 +87,11 @@ func logLeakEngineLookup(t *testing.T) {
 	capture := testlog.Start(t)
 	source := &logLeakLookup{wanted: s.TxID}
 	store := &logLeakEngineStorage{}
-	eng := engine.NewEngine(&engine.Config{Storage: store, LookupServices: map[string]engine.LookupService{"ls_fixture": source}})
+	eng := engine.NewEngine(&engine.Config{Storage: store, LookupServices: map[string]engine.LookupService{s.Form: source}})
 	mux := http.NewServeMux()
 	server := testServer(t)
 	v3engine.NewHandlers(eng).Register(mux, server.CorsWrap)
-	body := `{"service":"ls_fixture","query":"` + s.TxID + `"}`
+	body := fmt.Sprintf(`{"service":%q,"query":%q}`, s.Form, s.TxID)
 	w := logLeakDirect(t, mux, http.MethodPost, "/lookup", body, s)
 	require.GreaterOrEqual(t, w.Code, 400)
 	require.Equal(t, 1, source.calls)
@@ -114,10 +115,12 @@ func logLeakEngineSubmit(t *testing.T) {
 		Managers: map[string]engine.TopicManager{s.Query: logLeakTopic{}}})
 	mux := http.NewServeMux()
 	v3engine.NewHandlers(eng).Register(mux, server.CorsWrap)
+	registerLogLeakBinaryRequest(&s, beef)
 	r := httptest.NewRequest(http.MethodPost, "/submit", bytes.NewReader(beef))
 	r.Header.Set("Content-Type", "application/octet-stream")
 	r.Header.Set("X-Topics", s.Query)
 	w := httptest.NewRecorder()
+	auditLogLeakRequest(t, r, &s)
 	mux.ServeHTTP(w, r)
 	testlog.RequireResponseJSON(t, w.Code, w.Result().Header, w.Body.Bytes())
 	require.GreaterOrEqual(t, w.Code, 400)

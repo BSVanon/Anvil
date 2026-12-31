@@ -9,7 +9,7 @@ import (
 
 func TestRatchetOccurrences(t *testing.T) {
 	finding := Finding{"log", "txid"}
-	known := Known{Finding: finding, Detail: "fixture", Owner: "owner"}
+	known := Known{Finding: finding, Detail: "fixture", Owner: "1.1"}
 	if scenario := os.Getenv("TESTLOG_RATCHET_SCENARIO"); scenario != "" {
 		switch scenario {
 		case "extra":
@@ -38,7 +38,7 @@ func TestRatchetOccurrences(t *testing.T) {
 			output, err := cmd.CombinedOutput()
 			got := string(output)
 			if strings.Count(got, "new finding") != row.new || strings.Count(got, "stale baseline") != row.stale ||
-				strings.Count(got, "owner owns fixture") != row.hits || (err != nil) != (row.new+row.stale+row.hits > 0) {
+				strings.Count(got, "1.1 owns fixture") != row.hits || (err != nil) != (row.new+row.stale+row.hits > 0) {
 				t.Fatalf("unexpected ratchet result (%v):\n%s", err, output)
 			}
 		})

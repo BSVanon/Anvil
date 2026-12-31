@@ -102,12 +102,12 @@ func TestLogLeakGT10PinnedLookupBranches(t *testing.T) {
 			}
 			source := &logLeakLookup{wanted: s.TxID}
 			store := &logLeakHistoryFault{fail: row.name, private: errors.New(s.Upstream), parent: parent}
-			eng := engine.NewEngine(&engine.Config{Storage: store, LookupServices: map[string]engine.LookupService{"ls_fixture": source}})
+			eng := engine.NewEngine(&engine.Config{Storage: store, LookupServices: map[string]engine.LookupService{s.Form: source}})
 			mux := http.NewServeMux()
 			server := testServer(t)
 			defer server.Close()
 			v3engine.NewHandlers(eng).Register(mux, server.CorsWrap)
-			w := logLeakDirect(t, mux, http.MethodPost, "/lookup", fmt.Sprintf(`{"service":"ls_fixture","query":%q}`, s.TxID), s)
+			w := logLeakDirect(t, mux, http.MethodPost, "/lookup", fmt.Sprintf(`{"service":%q,"query":%q}`, s.Form, s.TxID), s)
 			require.Equal(t, http.StatusBadRequest, w.Code)
 			requireLogLeakJSONEq(t, `{"status":"error","message":"lookup failed"}`, w.Body.String())
 			require.Equal(t, 1, source.calls)
@@ -191,9 +191,9 @@ func (f *logLeakSubmitFault) InsertAppliedTransaction(context.Context, *overlay.
 // v1.7.10 spv.Verify. The shared verify implementation in spv/verify.go
 // returns false with an error from fees, proveMined or verifyUnmined;
 // its only nil-error exit returns true. The verdict branch is unreachable.
-func logLeakPinnedSubmitBranches(t *testing.T) {
+func logLeakPinnedSubmitBranches(t *testing.T, checks *logLeakProbeChecks) {
 	for _, fail := range []string{"verify", "admission", "delete", "notify admission", "update consumed by", "success"} {
-		t.Run(fail, func(t *testing.T) {
+		checks.runStep(t, fail, fail != "success", func(t *testing.T) {
 			id := "GT-10/submit " + fail
 			s := testlog.For(id)
 			capture := testlog.Start(t)
@@ -224,11 +224,13 @@ func logLeakPinnedSubmitBranches(t *testing.T) {
 			})
 			mux := http.NewServeMux()
 			v3engine.NewHandlers(eng).Register(mux, server.CorsWrap)
+			registerLogLeakBinaryRequest(&s, beef)
 			req := httptest.NewRequest(http.MethodPost, "/submit", bytes.NewReader(beef))
 			setLogLeakHeaders(req, s)
 			req.Header.Set("Content-Type", "application/octet-stream")
 			req.Header.Set("X-Topics", s.Query)
 			w := httptest.NewRecorder()
+			auditLogLeakRequest(t, req, &s)
 			mux.ServeHTTP(w, req)
 			if fail == "success" {
 				require.Equal(t, http.StatusOK, w.Code, w.Body.String())
@@ -238,6 +240,7 @@ func logLeakPinnedSubmitBranches(t *testing.T) {
 				// rejects additions outside that top-level member.
 				found := append(s.InHeaders(w.Result().Header), s.InOutput(capture.Finish())...)
 				checkLogLeak(t, id, found)
+				checks.success(t, w.Result().Header, len(backend.calls))
 				return
 			}
 			if fail == "verify" {
@@ -247,8 +250,8 @@ func logLeakPinnedSubmitBranches(t *testing.T) {
 				require.NotEmpty(t, backend.calls)
 				require.Equal(t, fail, backend.calls[len(backend.calls)-1], w.Body.String())
 			}
-			require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
-			requireLogLeakJSONEq(t, `{"status":"error","message":"submit failed"}`, w.Body.String())
+			logLeakJSONContract(http.StatusBadRequest, `{"status":"error","message":"submit failed"}`).
+				withHeaders(corsHeaders.header(false)).check(t, w.Code, w.Result().Header, w.Body.String(), s)
 			checkLogLeak(t, id, logLeakEngineFindings(t, s, capture, w, ""))
 		})
 	}
@@ -275,12 +278,12 @@ func TestLogLeakGT7PinnedLookupSuccess(t *testing.T) {
 	s := testlog.For(id)
 	capture := testlog.Start(t)
 	source := &logLeakLookup{wanted: s.TxID, freeform: true}
-	eng := engine.NewEngine(&engine.Config{LookupServices: map[string]engine.LookupService{"ls_fixture": source}})
+	eng := engine.NewEngine(&engine.Config{LookupServices: map[string]engine.LookupService{s.Form: source}})
 	server := testServer(t)
 	defer server.Close()
 	mux := http.NewServeMux()
 	v3engine.NewHandlers(eng).Register(mux, server.CorsWrap)
-	w := logLeakDirect(t, mux, http.MethodPost, "/lookup", fmt.Sprintf("{\"service\":\"ls_fixture\",\"query\":%q}", s.TxID), s)
+	w := logLeakDirect(t, mux, http.MethodPost, "/lookup", fmt.Sprintf(`{"service":%q,"query":%q}`, s.Form, s.TxID), s)
 	require.Equal(t, 1, source.calls)
 	require.Equal(t, http.StatusOK, w.Code)
 	requireLogLeakJSONEq(t, "{\"type\":\"freeform\",\"result\":{\"found\":true}}", w.Body.String())

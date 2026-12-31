@@ -191,17 +191,6 @@ func newBRC121Payer() *brc121Payer {
 	return &brc121Payer{identity: identity, funding: funding, source: source}
 }
 
-// brc121Pay says how to build one payment; the zero value is the reference
-// client's payment.
-type brc121Pay struct {
-	payTo     *ec.PublicKey // pay this key instead of the derived one
-	inputs    int           // inputs to spend, 1 when 0
-	wrongSig  bool          // sign with a key the spent outputs do not name
-	plain     bool          // send a V2 BEEF, not an Atomic BEEF
-	unrelated bool          // add a transaction outside the payment's ancestry
-	extra     []paidOut     // additional outputs, such as an owner toll
-}
-
 // pay returns the five headers of a payment of sats to server at now.
 func (p *brc121Payer) pay(t *testing.T, server *ec.PublicKey, sats uint64, now time.Time, o brc121Pay) map[string]string {
 	t.Helper()
@@ -230,6 +219,9 @@ func (p *brc121Payer) pay(t *testing.T, server *ec.PublicKey, sats uint64, now t
 		tx.AddInput(&transaction.TransactionInput{SourceTXID: p.source.TxID(), SourceTxOutIndex: uint32(p.next),
 			SequenceNumber: 0xffffffff, SourceTransaction: p.source})
 		p.next++
+	}
+	for range o.paymentVout {
+		tx.AddOutput(&transaction.TransactionOutput{Satoshis: 1, LockingScript: lock})
 	}
 	tx.AddOutput(&transaction.TransactionOutput{Satoshis: sats, LockingScript: lock})
 	for _, output := range o.extra {
@@ -283,7 +275,7 @@ func (p *brc121Payer) pay(t *testing.T, server *ec.PublicKey, sats uint64, now t
 		headerBRC121Sender: p.identity.PubKey().ToDERHex(),
 		headerBRC121Nonce:  nonce,
 		headerBRC121Time:   ts,
-		headerBRC121Vout:   "0",
+		headerBRC121Vout:   strconv.Itoa(o.paymentVout),
 	}
 }
 

@@ -16,16 +16,16 @@ import (
 )
 
 func logLeakEnvelopePath(route string) logLeakCountedProbe {
-	return func(t *testing.T, record func(int)) {
+	return func(t *testing.T, checks *logLeakProbeChecks) {
 		for _, variant := range []string{"success", "helper error"} {
-			t.Run(variant, func(t *testing.T) {
-				logLeakEnvelopeCall(t, route, variant, record)
+			checks.runStep(t, variant, variant != "success", func(t *testing.T) {
+				logLeakEnvelopeCall(t, route, variant, checks)
 			})
 		}
 	}
 }
 
-func logLeakEnvelopeCall(t *testing.T, route, variant string, record func(int)) {
+func logLeakEnvelopeCall(t *testing.T, route, variant string, checks *logLeakProbeChecks) {
 	t.Helper()
 	id := "GT-7/POST " + route + "/" + variant
 	s := testlog.For(id)
@@ -48,15 +48,21 @@ func logLeakEnvelopeCall(t *testing.T, route, variant string, record func(int)) 
 	server.SetSidecars(registry)
 	key, _, _ := newKeyWallet(t)
 	server.signingKey = key
-	env := &envelope.Envelope{Type: "data", Topic: s.Query, Payload: fmt.Sprintf(`{"value":%q}`, s.Body), TTL: 60, Timestamp: time.Now().Unix()}
+	env := &envelope.Envelope{Type: "data", Topic: s.Query, Payload: fmt.Sprintf(`{"value":%q}`, s.Body), TTL: 3457, Timestamp: time.Now().Unix()}
 	env.Sign(key)
+	s.RegisterExact("envelope TTL", fmt.Sprint(env.TTL))
+	s.RegisterExact("envelope timestamp", fmt.Sprint(env.Timestamp))
+	s.RegisterExact("envelope signer", env.Pubkey)
+	s.RegisterExact("envelope signature", env.Signature)
 
 	body, err := env.Marshal()
 	require.NoError(t, err)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, route, bytes.NewReader(body))
 	setLogLeakHeaders(req, s)
-	req.Header.Set("Authorization", "Bearer test-token")
+	server.authToken = s.Form
+	req.Header.Set("Authorization", "Bearer "+s.Form)
 	w := httptest.NewRecorder()
+	auditLogLeakRequest(t, req, &s)
 	server.Handler().ServeHTTP(w, req)
 	recorded := stub.recorded()
 	require.Len(t, recorded, 1, "real envelope filter visits")
@@ -66,10 +72,13 @@ func logLeakEnvelopeCall(t *testing.T, route, variant string, record func(int)) 
 	require.Contains(t, string(recorded[0].body), s.Body)
 	require.Equal(t, "application/json", w.Header().Get("Content-Type"))
 	if variant == "helper error" {
-		require.Equal(t, http.StatusServiceUnavailable, w.Code)
-		require.Equal(t, "3", w.Header().Get("Retry-After"))
-		requireLogLeakJSONEq(t, fmt.Sprintf(`{"status":"error","code":%q,"description":%q,"error":%q}`,
-			sidecar.FilterUnavailableCode, sidecar.FilterUnavailableMessage, sidecar.FilterUnavailableMessage), w.Body.String())
+		headers := originExposeHeaders.header(false)
+		if route == "/node/publish" {
+			headers.Del("Access-Control-Expose-Headers")
+		}
+		headers.Set("Retry-After", "3")
+		logLeakCodedError(http.StatusServiceUnavailable, sidecar.FilterUnavailableCode, sidecar.FilterUnavailableMessage).
+			withHeaders(headers).check(t, w.Code, w.Result().Header, w.Body.String(), s)
 	} else {
 		require.Equal(t, http.StatusOK, w.Code)
 		signed := ""
@@ -80,7 +89,7 @@ func logLeakEnvelopeCall(t *testing.T, route, variant string, record func(int)) 
 			env.Topic, env.Key(), signed), w.Body.String())
 		// The exact success object above allows the topic and envelope key.
 		checkLogLeak(t, id, append(s.InOutput(capture.Finish()), s.InHeaders(w.Result().Header)...))
-		record(len(recorded))
+		checks.success(t, w.Result().Header, len(recorded))
 		return
 	}
 	checkLogLeak(t, id, logLeakAnswerFindings(t, s, capture, w, nil))

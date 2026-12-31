@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -106,9 +107,8 @@ func TestLogLeakGT6GR3FixedErrorShapes(t *testing.T) {
 			server.proofFetcher = f
 			target := strings.NewReplacer("{txid}", s.TxID, "{path}", s.Path).Replace(tc.path)
 			w := logLeakDirect(t, server.Handler(), "GET", target+"?probe="+s.Query, "", s)
-			require.Equal(t, tc.status, w.Code)
-			require.Equal(t, "application/json", w.Result().Header.Get("Content-Type"))
-			requireLogLeakJSONEq(t, `{"error":"`+tc.message+`"}`, w.Body.String())
+			logLeakPublicError(tc.status, tc.message).withHeaders(corsHeaders.header(false)).
+				check(t, w.Code, w.Result().Header, w.Body.String(), s)
 			require.Equal(t, tc.calls, f.statusCalls)
 			found := append(s.InOutput(capture.Finish()), s.InHeaders(w.Result().Header)...)
 			checkLogLeak(t, "GT-6/"+tc.name, append(found, s.Find("body", w.Body.String())...))
@@ -162,7 +162,7 @@ func logLeakOHTTPRefusals(t *testing.T, wrapPlain func(http.Handler) http.Handle
 	ts.Config.ErrorLog = capture.ErrorLog()
 	ts.Start()
 	defer ts.Close()
-	client := ohttp.NewDefaultClient(ohttpPublicConfig(t, ts.URL))
+	client := ohttp.NewDefaultClient(logLeakOHTTPPublicConfig(t, ts.Client(), ts.URL, &s))
 	plainHandler := server.Handler()
 	if wrapPlain != nil {
 		plainHandler = wrapPlain(plainHandler)
@@ -178,9 +178,10 @@ func logLeakOHTTPRefusals(t *testing.T, wrapPlain func(http.Handler) http.Handle
 		req := httptest.NewRequest(http.MethodGet, "https://node.invalid"+row.path, nil)
 		setLogLeakHeaders(req, s)
 		plain := logLeakDirect(t, plainHandler, http.MethodGet, row.path, "", s)
+		auditLogLeakRequest(t, req, &s)
 		prepared, err := prepareOHTTP(req, client)
 		require.NoError(t, err)
-		res, err := prepared.post(t.Context(), ts.URL, ts.Client())
+		res, err := prepared.post(req.Context(), ts.URL, ts.Client())
 		require.NoError(t, err)
 		require.Equal(t, row.code, res.StatusCode)
 		require.Equal(t, row.code, plain.Code)
@@ -191,13 +192,19 @@ func logLeakOHTTPRefusals(t *testing.T, wrapPlain func(http.Handler) http.Handle
 				`{"amount_sats":10,"payee_locking_script_hex":%q,"accepts":["X-Bsv-Payment"],"code":"ERR_PAYMENT_REQUIRED"}`,
 				testPayeeScript(t)))
 		}
-		contract.check(t, plain.Code, plain.Result().Header, plain.Body.String(), s)
-		contract.check(t, res.StatusCode, res.Header, body, s)
+		profile := brc31Headers
+		if row.code == http.StatusPaymentRequired {
+			profile = privateCORSHeaders
+		}
+		contract.withHeaders(profile.header(false)).check(t, plain.Code, plain.Result().Header, plain.Body.String(), s)
+		contract.withHeaders(profile.header(true)).check(t, res.StatusCode, res.Header, body, s)
 		found = append(found, s.InHeaders(plain.Result().Header)...)
 		found = append(found, s.Find("inner body", body)...)
 		found = append(found, s.InHeaders(res.Header)...)
 	}
-	limited, err := prepareOHTTP(httptest.NewRequest(http.MethodGet, "https://node.invalid/stats?probe="+s.Query, nil), client)
+	limitedReq := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://node.invalid/stats?probe="+s.Query, nil)
+	auditLogLeakRequest(t, limitedReq, &s)
+	limited, err := prepareOHTTP(limitedReq, client)
 	require.NoError(t, err)
 	for _, row := range []struct {
 		payload           []byte
@@ -208,7 +215,12 @@ func logLeakOHTTPRefusals(t *testing.T, wrapPlain func(http.Handler) http.Handle
 		{limited.body, 429, "ERR_OHTTP_RATE_LIMITED", "Too many OHTTP requests. Please retry later."},
 	} {
 		answer := postOuterOHTTP(t, ts.URL, ohttpRequestType, row.payload)
-		logLeakCodedError(row.code, row.want, row.description).check(t, answer.status, answer.header, string(answer.body), s)
+		headers := corsHeaders.header(false)
+		if row.code == http.StatusTooManyRequests {
+			headers.Set("Retry-After", "60")
+		}
+		logLeakCodedError(row.code, row.want, row.description).withHeaders(headers, "Content-Length", "Date").
+			check(t, answer.status, answer.header, string(answer.body), s)
 		if row.code == http.StatusTooManyRequests {
 			require.Equal(t, "60", answer.header.Get("Retry-After"))
 		}
@@ -239,7 +251,7 @@ func logLeakLegacyPanic(t *testing.T) {
 	mux := http.NewServeMux()
 	shim.Register(mux, server.CorsWrap)
 	w := logLeakDirect(t, mux, http.MethodPost, "/overlay/submit?probe="+s.Query,
-		`{"beef":"AQID","topics":["tm_fixture"]}`, s)
+		fmt.Sprintf(`{"beef":%q,"topics":[%q]}`, base64.StdEncoding.EncodeToString([]byte(s.Body)), s.Query), s)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	require.Len(t, backend.calls, 1)
 	requireLogLeakJSONEq(t, `{"error":"internal error while submitting"}`, w.Body.String())
@@ -311,11 +323,12 @@ func logLeakOHTTPPanic(t *testing.T) {
 	ts.Config.ErrorLog = capture.ErrorLog()
 	ts.Start()
 	defer ts.Close()
-	client := ohttp.NewDefaultClient(ohttpPublicConfig(t, ts.URL))
-	req := httptest.NewRequest(http.MethodGet, "https://node.invalid/panic-probe?probe="+s.Query, nil)
+	client := ohttp.NewDefaultClient(logLeakOHTTPPublicConfig(t, ts.Client(), ts.URL, &s))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://node.invalid/panic-probe?probe="+s.Query, nil)
+	auditLogLeakRequest(t, req, &s)
 	prepared, err := prepareOHTTP(req, client)
 	require.NoError(t, err)
-	res, err := prepared.post(t.Context(), ts.URL, ts.Client())
+	res, err := prepared.post(req.Context(), ts.URL, ts.Client())
 	require.NoError(t, err)
 	require.Equal(t, http.StatusInternalServerError, res.StatusCode)
 	body := logLeakResponse(t, res)

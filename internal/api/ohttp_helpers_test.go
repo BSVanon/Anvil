@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/ohttpgateway"
+	"github.com/BSVanon/Anvil/internal/testlog"
 	ohttp "github.com/chris-wood/ohttp-go"
 )
 
@@ -61,17 +62,23 @@ func newOHTTPTestRelay(t *testing.T, gatewayURL string) *httptest.Server {
 
 func ohttpPublicConfig(t *testing.T, base string) ohttp.PublicConfig {
 	t.Helper()
-	return ohttpPublicConfigWithClient(t, http.DefaultClient, base)
+	return ohttpPublicConfigWithClient(t, t.Context(), http.DefaultClient, base)
 }
 
-func ohttpPublicConfigWithClient(t *testing.T, client *http.Client, base string) ohttp.PublicConfig {
+func logLeakOHTTPPublicConfig(t *testing.T, client *http.Client, base string, s *testlog.Sentinels) ohttp.PublicConfig {
 	t.Helper()
-	request, _ := http.NewRequest(http.MethodGet, base+ohttpGatewayPath, nil)
+	return ohttpPublicConfigWithClient(t, logLeakOuterResponseContext(t.Context(), t, s), client, base)
+}
+
+func ohttpPublicConfigWithClient(t *testing.T, ctx context.Context, client *http.Client, base string) ohttp.PublicConfig {
+	t.Helper()
+	request, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+ohttpGatewayPath, nil)
 	response, err := client.Do(request)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	observeLogLeakOuterResponse(ctx, response.Header)
 	raw, _ := io.ReadAll(response.Body)
 	if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != ohttpKeysType || len(raw) < 2 {
 		t.Fatalf("key config = %d %s %x", response.StatusCode, response.Header.Get("Content-Type"), raw)
@@ -85,6 +92,26 @@ func ohttpPublicConfigWithClient(t *testing.T, client *http.Client, base string)
 		t.Fatal(err)
 	}
 	return config
+}
+
+type logLeakOuterResponseKey struct{}
+
+func watchLogLeakOuterResponse(t *testing.T, req *http.Request, s *testlog.Sentinels) {
+	*req = *req.WithContext(logLeakOuterResponseContext(req.Context(), t, s))
+}
+
+func logLeakOuterResponseContext(ctx context.Context, t *testing.T, s *testlog.Sentinels) context.Context {
+	observe := func(header http.Header) {
+		t.Helper()
+		testlog.Check(t, s.InHeaders(header))
+	}
+	return context.WithValue(ctx, logLeakOuterResponseKey{}, observe)
+}
+
+func observeLogLeakOuterResponse(ctx context.Context, header http.Header) {
+	if observe, ok := ctx.Value(logLeakOuterResponseKey{}).(func(http.Header)); ok {
+		observe(header)
+	}
 }
 
 type preparedOHTTP struct {
@@ -121,6 +148,7 @@ func (p preparedOHTTP) post(ctx context.Context, gatewayURL string, outer *http.
 		return nil, err
 	}
 	defer response.Body.Close()
+	observeLogLeakOuterResponse(ctx, response.Header)
 	raw, err := io.ReadAll(response.Body)
 	if err != nil {
 		return nil, err

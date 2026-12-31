@@ -80,12 +80,15 @@ func logLeakRealDecoder(t *testing.T, site string, s testlog.Sentinels) {
 		_, err := decodeBRC31Handshake([]byte("null"))
 		require.ErrorContains(t, err, "decode handshake message:")
 	case "OHTTP decode":
-		wire := ohttp.BinaryRequest(*httptest.NewRequest(http.MethodGet, "https://node.invalid/"+s.Path, nil))
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://node.invalid/"+s.Path, nil)
+		req.Pattern = "/{value}"
+		auditLogLeakRequest(t, req, &s)
+		wire := ohttp.BinaryRequest(*req)
 		raw, err := wire.Marshal()
 		require.NoError(t, err)
-		req, err := decodeOHTTPInnerRequest(raw)
+		decoded, err := decodeOHTTPInnerRequest(raw)
 		require.NoError(t, err)
-		require.Equal(t, "/"+s.Path, req.URL.Path)
+		require.Equal(t, "/"+s.Path, decoded.URL.Path)
 		_, err = decodeOHTTPInnerRequest(raw[:1])
 		require.Error(t, err)
 	default:

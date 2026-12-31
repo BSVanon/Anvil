@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -49,20 +50,30 @@ func (s *logLeakHeaderStore) RangeHeadersTruncated(height, count uint32) ([][]by
 	return s.headerStore.RangeHeadersTruncated(height, count)
 }
 
+const (
+	logLeakHeaderHeight = 137
+	// Height and count keep the range within 100 blocks of the seeded tip, so the
+	// v2 range routes take the no-cache branch (setCacheControlV2).
+	logLeakHeaderCount = 97
+)
+
 func logLeakHeaderByHeightPath(route string) logLeakPathFixture {
 	return func(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
+		addServerTestChain(t, srv, logLeakHeaderHeight)
 		h := &logLeakHeaderStore{headerStore: srv.headerStore}
 		srv.headerStore = h
 		legacy := strings.Contains(route, "Hex")
 		target := func(height string) string {
 			if legacy {
-				return route + "?height=" + height
+				return route + "?height=" + height + "&probe=" + s.Query
 			}
 			return route + "/" + height
 		}
-		tc := logLeakPathCase{target: target("0"), status: 200, calls: 1}
+		height := fmt.Sprint(logLeakHeaderHeight)
+		s.RegisterExact("header height", height)
+		tc := logLeakPathCase{target: target(height), status: 200, calls: 1}
 		tc.check = func(t *testing.T, w *httptest.ResponseRecorder) {
-			hash, err := h.HashAtHeight(0)
+			hash, err := h.HashAtHeight(logLeakHeaderHeight)
 			require.NoError(t, err)
 			require.Contains(t, w.Body.String(), hash.String())
 		}
@@ -152,13 +163,19 @@ func logLeakHeaderByHashPath(route string) logLeakPathFixture {
 
 func logLeakHeaderRangePath(route string) logLeakPathFixture {
 	return func(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
+		addServerTestChain(t, srv, logLeakHeaderHeight+logLeakHeaderCount-1)
 		h := &logLeakHeaderStore{headerStore: srv.headerStore}
 		srv.headerStore = h
 		legacy := route == "/getHeaders"
-		tc := logLeakPathCase{target: route + "?height=0&count=1", status: 200, calls: 1,
+		height, count := fmt.Sprint(logLeakHeaderHeight), fmt.Sprint(logLeakHeaderCount)
+		s.RegisterExact("header height", height)
+		s.RegisterExact("header count", count)
+		tc := logLeakPathCase{target: route + "?height=" + height + "&count=" + count + "&probe=" + s.Query, status: 200, calls: 1,
 			check: func(t *testing.T, w *httptest.ResponseRecorder) {
-				raw, err := h.headerStore.HeaderAtHeight(0)
+				headers, _, err := h.headerStore.RangeHeadersTruncated(logLeakHeaderHeight, logLeakHeaderCount)
 				require.NoError(t, err)
+				require.Len(t, headers, logLeakHeaderCount)
+				raw := bytes.Join(headers, nil)
 				if legacy {
 					want := fmt.Sprintf(`{"status":"success","value":"%x"}`, raw)
 					require.True(t, json.Valid(w.Body.Bytes()))
@@ -166,8 +183,12 @@ func logLeakHeaderRangePath(route string) logLeakPathFixture {
 				} else {
 					require.True(t, bytes.Equal(raw, w.Body.Bytes()))
 					require.Equal(t, "application/octet-stream", w.Result().Header.Get("Content-Type"))
+					require.Equal(t, []string{"no-cache"}, w.Result().Header.Values("Cache-Control"))
 				}
 			}}
+		if route == "/chaintracks/v2/headers.bin" && variant == "success" {
+			tc.successHeader = http.Header{"X-Start-Height": {height}, "X-Header-Count": {count}}
+		}
 		switch variant {
 		case "helper error":
 			h.readErr = errors.New(s.Upstream)
@@ -179,11 +200,14 @@ func logLeakHeaderRangePath(route string) logLeakPathFixture {
 			query, message := "", "missing parameter: height or count"
 			switch variant {
 			case "bad height":
-				query, message = "?height="+s.Query+"&count=1", "invalid parameter: height"
+				query, message = "?height="+s.Query+"&count="+count, "invalid parameter: height"
 			case "bad count":
-				query, message = "?height=0&count="+s.Query, "invalid parameter: count"
+				query, message = "?height="+height+"&count="+s.Query, "invalid parameter: count"
 			case "zero count":
-				query, message = "?height=0&count=0", "count must be >= 1"
+				query, message = "?height="+height+"&count=0", "count must be >= 1"
+			}
+			if query != "" {
+				query += "&probe=" + s.Referer
 			}
 			tc.target, tc.status, tc.calls = route+query, 400, 0
 			tc.wantJSON = logLeakErrorJSON(message)

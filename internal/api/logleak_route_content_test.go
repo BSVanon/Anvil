@@ -30,10 +30,10 @@ func (f *logLeakBlockSource) FetchTxFromBlock(_ string, hash string) (string, er
 
 func logLeakBootstrapPath(t *testing.T, _ *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
 	source := &logLeakBlockSource{t: t, hash: s.TxID, err: errors.New("not found in block")}
-	srv := NewServer(ServerConfig{AuthToken: "test-token", P2PBlockSource: source})
+	srv := NewServer(ServerConfig{AuthToken: s.Form, P2PBlockSource: source})
 	t.Cleanup(srv.Close)
 	tc := logLeakPathCase{handler: srv.Handler(), target: "/bootstrap/block/" + s.TxID,
-		status: 200, calls: 1, headers: http.Header{"Authorization": {"Bearer test-token"}},
+		status: 200, calls: 1, headers: http.Header{"Authorization": {"Bearer " + s.Form}},
 		wantJSON: fmt.Sprintf(`{"status":"ok","block":%q,"cached":true,"message":"block cached, inscriptions now serveable"}`, s.TxID)}
 	if variant == "helper error" {
 		source.err = errors.New(s.Upstream)
@@ -84,9 +84,9 @@ func logLeakContentPath(directory bool) logLeakPathFixture {
 		suffix, calls := "", 1
 		if directory {
 			origin = logLeakInscriptionTx(t, "ord-fs/json",
-				fmt.Sprintf(`{"file.txt":%q}`, member.TxID().String()+"_0"))
+				fmt.Sprintf(`{%q:%q}`, s.Path+".txt", member.TxID().String()+"_0"))
 			source.raws[origin.TxID().String()] = origin.Hex()
-			suffix, calls = "/file.txt", 2
+			suffix, calls = "/"+s.Path+".txt", 2
 		}
 		s.TxID = origin.TxID().String()
 		srv := NewServer(ServerConfig{P2PTxSource: source})

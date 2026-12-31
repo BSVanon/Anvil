@@ -73,11 +73,15 @@ func logLeakTxBEEFPath(t *testing.T, srv *Server, s *testlog.Sentinels, variant 
 	return tc, &f.beefCalls
 }
 
+const logLeakSpentIndex = 193
+
 func logLeakTxSpentPath(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
+	index := fmt.Sprint(logLeakSpentIndex)
+	s.RegisterExact("spent output index", index)
 	calls := 0
 	srv.spentChecker = spentCheckerFunc(func(_ context.Context, outpoint string) (spendwatch.DetailedResult, error) {
 		calls++
-		require.Equal(t, s.TxID+"_0", outpoint)
+		require.Equal(t, s.TxID+"_"+index, outpoint)
 		switch variant {
 		case "missing":
 			return spendwatch.DetailedResult{}, spendwatch.ErrNoSuchOutput
@@ -91,18 +95,18 @@ func logLeakTxSpentPath(t *testing.T, srv *Server, s *testlog.Sentinels, variant
 	if variant == "helper error" {
 		expected, reason = spendwatch.StatusUnknown, spendwatch.ReasonSourceNotFound
 	}
-	tc := logLeakPathCase{target: "/tx/" + s.TxID + "/0/spent", status: 200, calls: 1,
+	tc := logLeakPathCase{target: "/tx/" + s.TxID + "/" + index + "/spent", status: 200, calls: 1,
 		check: func(t *testing.T, w *httptest.ResponseRecorder) {
 			var result spentResponse
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 			require.Equal(t, s.TxID, result.TxID)
-			require.Equal(t, uint32(0), result.Vout)
+			require.Equal(t, uint32(logLeakSpentIndex), result.Vout)
 			require.Equal(t, expected, result.Status)
 			require.Equal(t, reason, result.Reason)
 		}}
 	switch variant {
 	case "bad txid":
-		tc.target, tc.status, tc.calls, tc.check = "/tx/"+s.Path+"/0/spent", 400, 0, nil
+		tc.target, tc.status, tc.calls, tc.check = "/tx/"+s.Path+"/"+index+"/spent", 400, 0, nil
 		tc.wantJSON = logLeakErrorJSON("txid must be 64 hex characters")
 	case "bad vout":
 		tc.target, tc.status, tc.calls, tc.check = "/tx/"+s.TxID+"/"+s.Path+"/spent", 400, 0, nil

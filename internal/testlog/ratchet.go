@@ -40,7 +40,34 @@ var supplementalKnown = make(map[string][]Known)
 // AddKnownOccurrences registers additional occurrences at package init for a
 // test whose existing baseline is declared at its Check call.
 func AddKnownOccurrences(testName string, entries ...Known) {
+	for _, entry := range entries {
+		if problem := knownOwnerProblem(entry.Owner); problem != "" {
+			panic(testName + ": " + problem)
+		}
+	}
 	supplementalKnown[testName] = append(supplementalKnown[testName], entries...)
+}
+
+// RequireKnownOwners pins the G2-T baseline to its remaining owner, 1.1.
+// PLAN.md's v3.12.0 release row lists its child slices 1.1a and 1.1b.
+func RequireKnownOwners(t *testing.T, known map[string][]Known) {
+	t.Helper()
+	for _, list := range []map[string][]Known{known, supplementalKnown} {
+		for probe, entries := range list {
+			for _, entry := range entries {
+				if problem := knownOwnerProblem(entry.Owner); problem != "" {
+					t.Errorf("%s: %s", probe, problem)
+				}
+			}
+		}
+	}
+}
+
+func knownOwnerProblem(owner string) string {
+	if owner == "1.1" {
+		return ""
+	}
+	return fmt.Sprintf("known hit owner %q is outside the accepted v3.12.0 owner set {1.1}", owner)
 }
 
 // Check requires exact agreement with the baseline in routine runs. Strict
@@ -57,7 +84,10 @@ func ratchetProblems(found []Finding, known []Known, strict bool) []string {
 	expected := make(map[Finding][]Known, len(known))
 	var problems []string
 	for _, entry := range known {
-		if entry.Owner == "" || entry.Detail == "" {
+		if problem := knownOwnerProblem(entry.Owner); problem != "" {
+			problems = append(problems, problem)
+		}
+		if entry.Detail == "" {
 			problems = append(problems, fmt.Sprintf("invalid known finding: %+v", entry))
 		}
 		expected[entry.Finding] = append(expected[entry.Finding], entry)

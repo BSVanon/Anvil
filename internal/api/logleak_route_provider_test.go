@@ -40,11 +40,11 @@ func logLeakSiteDNSPath(t *testing.T, _ *Server, s *testlog.Sentinels, variant s
 			return nil, nil
 		},
 	}
-	server := NewServer(ServerConfig{AuthToken: "operator", Admin: AdminConfig{OperatorSitesFile: sites, SiteDNSLookup: dns}})
+	server := NewServer(ServerConfig{AuthToken: s.Form, Admin: AdminConfig{OperatorSitesFile: sites, SiteDNSLookup: dns}})
 	t.Cleanup(server.Close)
 	server.admin.siteDNS.interfaceAddrs = func() ([]net.Addr, error) { return nil, nil }
-	tc := logLeakPathCase{target: "/admin/sites/" + domain + "/dns?fresh=1", status: 200, calls: 2,
-		handler: server.Handler(), headers: http.Header{"Authorization": {"Bearer operator"}}}
+	tc := logLeakPathCase{target: "/admin/sites/" + domain + "/dns?fresh=1&probe=" + s.Query, status: 200, calls: 2,
+		handler: server.Handler(), headers: http.Header{"Authorization": {"Bearer " + s.Form}}}
 	tc.check = func(t *testing.T, w *httptest.ResponseRecorder) {
 		require.Equal(t, "application/json", w.Header().Get("Content-Type"))
 		var report siteDNSReport
@@ -76,9 +76,11 @@ func logLeakBroadcastPath(t *testing.T, server *Server, s *testlog.Sentinels, va
 		}
 		return recoveryHTTPResponse(200, fmt.Sprintf(`{"txid":%q,"txStatus":"SEEN_ON_NETWORK"}`, s.TxID)), nil
 	}))
+	server.authToken = s.Form
 	server.broadcaster = txrelay.NewBroadcaster(txrelay.NewMempool(), txrelay.NewARCClient("https://broadcast.example.org", ""), slog.Default())
-	tc := logLeakPathCase{target: "/broadcast?arc=true", body: string(beef), status: 200, calls: 1,
-		headers: http.Header{"Authorization": {"Bearer test-token"}, "Content-Type": {"application/octet-stream"}}}
+	registerLogLeakBinaryRequest(s, beef)
+	tc := logLeakPathCase{target: "/broadcast?arc=true&probe=" + s.Query, body: string(beef), status: 200, calls: 1,
+		headers: http.Header{"Authorization": {"Bearer " + s.Form}, "Content-Type": {"application/octet-stream"}}}
 	tc.check = func(t *testing.T, w *httptest.ResponseRecorder) {
 		require.Equal(t, "application/json", w.Header().Get("Content-Type"))
 		var result BroadcastResponse

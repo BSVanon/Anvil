@@ -39,6 +39,7 @@ func (dns *logLeakSiteTXT) LookupTXT(_ context.Context, host string) ([]string, 
 }
 
 func logLeakAdminSiteReload(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
+	srv.authToken = s.Form
 	path := filepath.Join(t.TempDir(), "sites.conf")
 	srv.admin.cfg.OperatorSitesFile = path
 	domain := s.Path + ".example.org"
@@ -59,7 +60,7 @@ func logLeakAdminSiteReload(t *testing.T, srv *Server, s *testlog.Sentinels, var
 		body:   fmt.Sprintf(`{"kind":"domain","value":%q}`, domain),
 		status: http.StatusCreated, calls: 1,
 		successValues: map[string]string{"value": domain},
-		headers:       http.Header{"Authorization": {"Bearer test-token"}},
+		headers:       http.Header{"Authorization": {"Bearer " + s.Form}},
 		wantJSON:      fmt.Sprintf(`{"kind":"domain","value":%q,"source":"overlay","pin":"","resolution_status":"","resolved_outpoint":""}`, domain),
 		check: func(t *testing.T, _ *httptest.ResponseRecorder) {
 			require.Equal(t, dns.host, dns.asked)
@@ -73,6 +74,7 @@ func logLeakAdminSiteReload(t *testing.T, srv *Server, s *testlog.Sentinels, var
 }
 
 func logLeakAdminSitePin(t *testing.T, srv *Server, s *testlog.Sentinels, variant string) (logLeakPathCase, *int) {
+	srv.authToken = s.Form
 	path := filepath.Join(t.TempDir(), "sites.conf")
 	srv.admin.cfg.OperatorSitesFile = path
 	domain := s.Path + ".example.org"
@@ -93,16 +95,19 @@ func logLeakAdminSitePin(t *testing.T, srv *Server, s *testlog.Sentinels, varian
 		origins, pins, _ = policy.PinnedTrackedOriginsFor(t.Context(), allow.Snapshot(), 1)
 	})
 	require.Zero(t, dns.calls)
+	const sequence = 17315648
+	pin := fmt.Sprintf("pin-seq %d", sequence)
+	s.RegisterExact("pin sequence", fmt.Sprint(sequence))
 	return logLeakPathCase{
 		target: "/admin/sites/" + domain + "/pin?probe=" + s.Query,
-		body:   `{"seq":3}`,
+		body:   fmt.Sprintf(`{"seq":%d}`, sequence),
 		status: http.StatusOK, calls: 1,
-		successValues: map[string]string{"value": domain},
-		headers:       http.Header{"Authorization": {"Bearer test-token"}},
-		wantJSON:      fmt.Sprintf(`{"kind":"domain","value":%q,"source":"overlay","pin":"pin-seq 3","resolution_status":"unresolved","resolved_outpoint":""}`, domain),
+		successValues: map[string]string{"value": domain, "pin": pin},
+		headers:       http.Header{"Authorization": {"Bearer " + s.Form}},
+		wantJSON:      fmt.Sprintf(`{"kind":"domain","value":%q,"source":"overlay","pin":%q,"resolution_status":"unresolved","resolved_outpoint":""}`, domain, pin),
 		check: func(t *testing.T, _ *httptest.ResponseRecorder) {
 			require.Equal(t, dns.host, dns.asked)
-			require.Equal(t, "pin-seq 3", allow.Snapshot().DomainPin(domain).String())
+			require.Equal(t, pin, allow.Snapshot().DomainPin(domain).String())
 			if variant == "success" {
 				require.Equal(t, []string{dns.origin}, origins)
 				require.Equal(t, allow.Snapshot().DomainPin(domain), pins[dns.origin])
@@ -116,14 +121,14 @@ func logLeakAdminSitePin(t *testing.T, srv *Server, s *testlog.Sentinels, varian
 var logLeakSidecarWriteFields = []string{"name"}
 
 func logLeakAdminSidecarHealth(method string) logLeakCountedProbe {
-	return func(t *testing.T, record func(int)) {
+	return func(t *testing.T, checks *logLeakProbeChecks) {
 		for _, variant := range []string{"success", "helper error"} {
-			t.Run(variant, func(t *testing.T) { logLeakAdminSidecarHealthCase(t, method, variant, record) })
+			checks.runStep(t, variant, variant != "success", func(t *testing.T) { logLeakAdminSidecarHealthCase(t, method, variant, checks) })
 		}
 	}
 }
 
-func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, record func(int)) {
+func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, checks *logLeakProbeChecks) {
 	t.Helper()
 	pattern, target := method+" /admin/sidecars", "/admin/sidecars"
 	if method == http.MethodPut {
@@ -158,6 +163,20 @@ func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, record 
 	s.Upstream = worker.URL
 	entry := sidecar.DefaultEntry(name, worker.URL)
 	entry.HealthPath = healthPath
+	entry.BasePath = "/" + s.Referer
+	entry.Description = s.Body
+	entry.PriceSats = 613817
+	entry.TimeoutSecs = 73
+	entry.MaxBodyBytes = 1371907
+	entry.MaxResponseBytes = 4197931
+	entry.MaxConcurrent = 263
+	for field, value := range map[string]int64{
+		"price_sats": entry.PriceSats, "timeout_secs": int64(entry.TimeoutSecs),
+		"max_body_bytes": entry.MaxBodyBytes, "max_response_bytes": entry.MaxResponseBytes,
+		"max_concurrent": int64(entry.MaxConcurrent),
+	} {
+		s.RegisterExact(field, fmt.Sprint(value))
+	}
 	payload, err := json.Marshal(entry)
 	require.NoError(t, err)
 	srv := testServer(t)
@@ -165,11 +184,18 @@ func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, record 
 	srv.SetSidecars(registry)
 	req := httptest.NewRequestWithContext(t.Context(), method, target+"?probe="+s.Query, bytes.NewReader(payload))
 	setLogLeakHeaders(req, s)
-	req.Header.Set("Authorization", "Bearer test-token")
+	srv.authToken = s.Form
+	req.Header.Set("Authorization", "Bearer "+s.Form)
 	w := httptest.NewRecorder()
+	auditLogLeakRequest(t, req, &s)
 	srv.Handler().ServeHTTP(w, req)
 	require.Equal(t, http.StatusOK, w.Code)
-	requireLogLeakJSONEq(t, fmt.Sprintf(`{"name":%q}`, name), w.Body.String())
+	requireLogLeakRecorderJSON(t, w, fmt.Sprintf(`{"name":%q}`, name))
+	saved, ok := registry.Get(name)
+	require.True(t, ok)
+	savedJSON, err := json.Marshal(saved)
+	require.NoError(t, err)
+	require.JSONEq(t, string(payload), string(savedJSON))
 	require.Eventually(t, func() bool {
 		status, ok := registry.Status(name)
 		return ok && !status.LastChecked.IsZero() && visits.Load() > 0
@@ -178,6 +204,6 @@ func logLeakAdminSidecarHealthCase(t *testing.T, method, variant string, record 
 	require.Equal(t, variant == "success", registry.Healthy(name))
 	checkLogLeak(t, id, logLeakAnswerFindings(t, s, capture, w, logLeakSidecarWriteFields))
 	if variant == "success" {
-		record(int(visits.Load()))
+		checks.success(t, w.Result().Header, int(visits.Load()))
 	}
 }

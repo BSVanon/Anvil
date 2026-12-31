@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"maps"
 	"net/http"
@@ -39,6 +40,7 @@ func runLogLeakRouteMatrix(t *testing.T) {
 		cfg.MessageboxRateBurst = 10_000
 	})
 	stores := testServer(t)
+	addServerTestChain(t, stores, logLeakHeaderHeight)
 	t.Cleanup(stores.Close)
 	full.headerStore, full.proofStore, full.envelopeStore = stores.headerStore, stores.proofStore, stores.envelopeStore
 	legacy := NewServer(ServerConfig{})
@@ -93,6 +95,12 @@ func runLogLeakProbe(t *testing.T, handler http.Handler, row logLeakRoute, patte
 	t.Helper()
 	s := testlog.For(id)
 	path, body := row.request(method, pattern, s)
+	if strings.Contains(pattern, "{height}") {
+		s.RegisterExact("header height", fmt.Sprint(logLeakHeaderHeight))
+	}
+	if strings.Contains(pattern, "{vout}") {
+		s.RegisterExact("spent output index", fmt.Sprint(logLeakSpentIndex))
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	r := httptest.NewRequestWithContext(ctx, method, "https://node.invalid"+path, strings.NewReader(body))
@@ -100,6 +108,7 @@ func runLogLeakProbe(t *testing.T, handler http.Handler, row logLeakRoute, patte
 	if inner != nil && (strings.HasSuffix(r.URL.Path, "/stream") || strings.HasSuffix(r.URL.Path, "/subscribe")) && method == http.MethodGet {
 		r.Header.Set("Accept", "text/event-stream")
 	}
+	auditLogLeakRequest(t, r, &s)
 	var response *http.Response
 	if inner == nil {
 		w := httptest.NewRecorder()
@@ -112,7 +121,12 @@ func runLogLeakProbe(t *testing.T, handler http.Handler, row logLeakRoute, patte
 	}
 	result := logLeakResponse(t, response)
 	contract := row.admission.response(method, legacy, inner != nil)
-	contract.check(t, response.StatusCode, response.Header, result, s)
+	_, routePath, qualified := strings.Cut(pattern, " ")
+	if !qualified {
+		routePath = pattern
+	}
+	contract.withHeaders(logLeakAdmissionHeaders(routePath, method, legacy, inner != nil).header(inner != nil)).
+		check(t, response.StatusCode, response.Header, result, s)
 	found := s.InHeaders(response.Header)
 	if logLeakIs2xx(response.StatusCode) {
 		fields := row.successFields

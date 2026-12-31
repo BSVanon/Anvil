@@ -42,7 +42,10 @@ func TestLogLeakGT1GR1InheritedAttributes(t *testing.T) {
 			mux := http.NewServeMux()
 			mux.Handle("GET /{value}", handler)
 			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+s.Path, nil))
+			r := httptest.NewRequest(http.MethodGet, "/"+s.Path, nil)
+			r.Pattern = "/{value}"
+			auditLogLeakRequest(t, r, &s)
+			mux.ServeHTTP(w, r)
 			require.Equal(t, http.StatusNoContent, w.Code)
 			out := capture.Finish()
 			checkLogLeak(t, "GT-1/"+name, s.InOutput(out))
@@ -54,6 +57,7 @@ func TestLogLeakGT2GR1PlainDependencyTokens(t *testing.T) {
 	s := testlog.For("GT-2")
 	capture := testlog.Start(t)
 	r := httptest.NewRequest(http.MethodGet, "/lookup?topic="+s.Query, nil)
+	auditLogLeakRequest(t, r, &s)
 	testlog.DependencyRecord(slog.Default(), slog.String("service", r.URL.Query().Get("topic")))
 	checkLogLeak(t, "GT-2", s.InOutput(capture.Finish()))
 }
@@ -93,7 +97,11 @@ func logLeakHTTPPanic(t *testing.T) {
 	up.Config.ErrorLog = capture.ErrorLog()
 	up.Start()
 	defer up.Close()
-	res, err := up.Client().Get(up.URL)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, up.URL, nil)
+	auditLogLeakRequest(t, req, &s)
+	clientReq, err := http.NewRequestWithContext(req.Context(), req.Method, req.URL.String(), nil)
+	require.NoError(t, err)
+	res, err := up.Client().Do(clientReq)
 	if res != nil {
 		res.Body.Close()
 	}
@@ -124,6 +132,10 @@ func successLeaks(s testlog.Sentinels, body []byte, allowed []string) []testlog.
 			want = s.Path + ".example.org"
 		case "graphID":
 			want = s.TxID + ".0"
+		case "height":
+			want = fmt.Sprint(logLeakHeaderHeight)
+		case "vout":
+			want = fmt.Sprint(logLeakSpentIndex)
 		default:
 			continue
 		}
@@ -137,7 +149,7 @@ func maskLogLeakField(masked, raw []byte, path []string, want string) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	token, _ := decoder.Token()
 	if path[0] == "*" {
-		if token != json.Delim('[') || len(path) < 2 {
+		if token != json.Delim('[') {
 			return
 		}
 		for decoder.More() {
@@ -146,7 +158,12 @@ func maskLogLeakField(masked, raw []byte, path []string, want string) {
 				return
 			}
 			end := int(decoder.InputOffset())
-			maskLogLeakField(masked[end-len(member):end], member, path[1:], want)
+			span := masked[end-len(member) : end]
+			if len(path) == 1 {
+				maskLogLeakString(span, member, want)
+			} else {
+				maskLogLeakField(span, member, path[1:], want)
+			}
 		}
 		return
 	}
@@ -175,12 +192,16 @@ func maskLogLeakField(masked, raw []byte, path []string, want string) {
 		maskLogLeakField(masked[start:end], field, path[1:], want)
 		return
 	}
+	maskLogLeakString(masked[start:end], field, want)
+}
+
+func maskLogLeakString(masked, raw []byte, want string) {
 	var value string
-	if json.Unmarshal(field, &value) == nil && value == want {
-		for i := start; i < end; i++ {
+	if (json.Unmarshal(raw, &value) == nil && value == want) || (json.Valid(raw) && string(raw) == want) {
+		for i := range masked {
 			masked[i] = ' '
 		}
-		copy(masked[start:end], `""`)
+		copy(masked, `""`)
 	}
 }
 
@@ -218,9 +239,11 @@ func TestLogLeakGT15GR2GR3OptedInPublicDetail(t *testing.T) {
 		}
 		writeError(w, http.StatusBadGateway, detail)
 	})
-	for _, opt := range []string{"", "?public_extra_info=1"} {
+	for _, opt := range []string{"", "?public_extra_info=" + s.Query} {
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/"+opt, nil))
+		r := httptest.NewRequest(http.MethodGet, "/"+opt, nil)
+		auditLogLeakRequest(t, r, &s)
+		handler.ServeHTTP(w, r)
 		require.Equal(t, http.StatusBadGateway, w.Code)
 		testlog.RequireResponseJSON(t, w.Code, w.Result().Header, w.Body.Bytes())
 		if opt == "" {
@@ -246,6 +269,7 @@ func logLeakDirect(t *testing.T, handler http.Handler, method, path, body string
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	setLogLeakHeaders(r, s)
+	auditLogLeakRequest(t, r, &s)
 	handler.ServeHTTP(w, r)
 	testlog.RequireResponseJSON(t, w.Code, w.Result().Header, w.Body.Bytes())
 	return w
@@ -268,5 +292,18 @@ func logLeakResponse(t *testing.T, w *http.Response) string {
 func requireLogLeakJSONEq(t *testing.T, want, body string) {
 	t.Helper()
 	require.NoError(t, testlog.ValidateJSON([]byte(body)))
-	require.JSONEq(t, want, body)
+	decode := func(value string) any {
+		decoder := json.NewDecoder(strings.NewReader(value))
+		decoder.UseNumber()
+		var decoded any
+		require.NoError(t, decoder.Decode(&decoded))
+		return decoded
+	}
+	require.Equal(t, decode(want), decode(body))
+}
+
+func requireLogLeakRecorderJSON(t *testing.T, w *httptest.ResponseRecorder, want string) {
+	t.Helper()
+	require.Equal(t, []string{"application/json"}, w.Result().Header.Values("Content-Type"))
+	requireLogLeakJSONEq(t, want, w.Body.String())
 }
