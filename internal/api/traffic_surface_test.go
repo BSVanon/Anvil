@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -131,13 +132,18 @@ func TestEarningsAreOperatorOnly(t *testing.T) {
 			if code != http.StatusOK {
 				t.Fatalf("route %s (operator=%v) = %d %s", path, operator, code, body)
 			}
-			if strings.Contains(body, "earnings") || strings.Contains(body, "777") {
+			if strings.Contains(body, "earnings") || earnedTotalToken.MatchString(body) {
 				t.Fatalf("route %s (operator=%v) exposed earnings: %s", path, operator, body)
 			}
 			assertNoEarningsField(t, fmt.Sprintf("%s (operator=%v)", path, operator), body)
 		}
 	}
 }
+
+// earnedTotalToken finds the fixture's 777 sats as a whole number anywhere in a
+// body, string values included, but not as digits inside a longer number
+// such as a clock-derived sync lag (567678777).
+var earnedTotalToken = regexp.MustCompile(`(^|[^0-9])777([^0-9]|$)`)
 
 // assertNoEarningsField parses body as JSON and walks every object and array
 // in it: no key names earnings at any depth, and no number is the 777 sats
