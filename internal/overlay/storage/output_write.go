@@ -10,7 +10,6 @@ import (
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -30,6 +29,11 @@ func (s *Storage) InsertOutputs(
 	}
 	if txid == nil {
 		return errors.New("storage: nil txid")
+	}
+
+	annotations, err := s.annotateOutputs(topic, txid, outputs, beef)
+	if err != nil {
+		return err
 	}
 
 	ingress, ok := provenance.IngressFrom(ctx)
@@ -63,7 +67,7 @@ func (s *Storage) InsertOutputs(
 			newVouts = append(newVouts, vout)
 		}
 	}
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	var beefBytes uint64
 	if beef != nil {
 		bb, err := StorableBEEFBytes(beef, txid)
@@ -71,7 +75,7 @@ func (s *Storage) InsertOutputs(
 			return fmt.Errorf("storage: serialise beef: %w", err)
 		}
 		batch.Put(beefKey(txid), bb)
-		putGASPNodeSizes(batch, beef)
+		putGASPNodeSizes(&batch.Batch, beef)
 		beefBytes = uint64(len(bb))
 	} else if len(newVouts) > 0 {
 		var err error
@@ -119,6 +123,7 @@ func (s *Storage) InsertOutputs(
 		}
 		batch.Put(outputKey(topic, op), body)
 		batch.Put(txidIndexKey(txid, topic, vout), nil)
+		putAnnotations(&batch.Batch, annotations[vout])
 		batch.Put(topicIndexKey(topic, score, op), nil)
 		batch.Put(merkleIndexKey(topic, uint8(engine.MerkleStateUnmined), op), nil)
 		switch {
@@ -128,8 +133,17 @@ func (s *Storage) InsertOutputs(
 			batch.Put(publicScoreKey(topic, score, op), nil)
 		}
 	}
-	if err := s.addTopicSize(batch, topic, int64(len(newVouts)), int64(charge)*int64(len(newVouts)), int64(OutputOverheadBytes(topic))*int64(len(newVouts))); err != nil {
+	if err := s.addTopicSize(&batch.Batch, topic, int64(len(newVouts)), int64(charge)*int64(len(newVouts)), int64(OutputOverheadBytes(topic))*int64(len(newVouts))); err != nil {
 		return err
+	}
+	var addedTopics []string
+	if len(newVouts) != 0 {
+		addedTopics = []string{topic}
+	}
+	if len(addedTopics) != 0 || beef != nil || len(outpointsConsumed) != 0 || len(ancillaryTxids) != 0 {
+		if err := s.bumpTxidSequences(batch, txid, addedTopics...); err != nil {
+			return err
+		}
 	}
 	owed, err := encodeOwedRecord(ctx, outputs, outpointsConsumed)
 	if err != nil {
@@ -141,7 +155,7 @@ func (s *Storage) InsertOutputs(
 	if s.beforeInsertWriteHook != nil {
 		s.beforeInsertWriteHook()
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := s.writeSequenceBatch(batch); err != nil {
 		s.changeOwed(topic, -1)
 		return fmt.Errorf("storage: write batch: %w", err)
 	}
@@ -176,7 +190,7 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 		}
 		return err
 	}
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	batch.Delete(outputKey(topic, outpoint))
 	deletedIndex := txidIndexKey(&outpoint.Txid, topic, outpoint.Index)
 	batch.Delete(deletedIndex)
@@ -215,15 +229,21 @@ func (s *Storage) DeleteOutput(ctx context.Context, outpoint *transaction.Outpoi
 		if err != nil {
 			return err
 		}
-		if err := s.addTopicSize(batch, topic, -1, -int64(charge), -int64(rec.overhead())); err != nil {
+		if err := s.addTopicSize(&batch.Batch, topic, -1, -int64(charge), -int64(rec.overhead())); err != nil {
 			return err
 		}
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := s.clearConsumers(&batch.Batch, topic, outpoint); err != nil {
+		return err
+	}
+	if err := s.bumpTxidSequences(batch, &outpoint.Txid, topic); err != nil {
+		return err
+	}
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return fmt.Errorf("storage: delete batch: %w", err)
 	}
 	s.notifyTopicSize(topic)
-	return s.clearConsumers(topic, outpoint)
+	return nil
 }
 
 // MarkUTXOsAsSpent atomically updates each record and removes both unspent
@@ -267,11 +287,17 @@ func (s *Storage) markSpent(op *transaction.Outpoint, topic string, spendTxid *c
 	if err != nil {
 		return fmt.Errorf("storage: encode record: %w", err)
 	}
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	batch.Put(outputKey(topic, op), body)
 	batch.Delete(topicIndexKey(topic, rec.Score, op))
 	batch.Delete(publicScoreKey(topic, rec.Score, op))
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := s.annotateSpend(&batch.Batch, topic, op); err != nil {
+		return err
+	}
+	if err := s.bumpTxidSequences(batch, &op.Txid, topic); err != nil {
+		return err
+	}
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return fmt.Errorf("storage: mark spent: %w", err)
 	}
 	return nil

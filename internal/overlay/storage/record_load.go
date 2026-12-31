@@ -175,22 +175,15 @@ func (s *Storage) collectConsumers(topic string, op *transaction.Outpoint) ([]*t
 	return out, nil
 }
 
-func (s *Storage) clearConsumers(topic string, op *transaction.Outpoint) error {
+func (s *Storage) clearConsumers(batch *leveldb.Batch, topic string, op *transaction.Outpoint) error {
 	prefix := consumerPrefix(topic, op)
 	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
 	defer iter.Release()
-	batch := new(leveldb.Batch)
 	for iter.Next() {
-		batch.Delete(append([]byte(nil), iter.Key()...))
+		batch.Delete(iter.Key())
 	}
 	if err := iter.Error(); err != nil {
 		return fmt.Errorf("storage: scan cons for delete: %w", err)
-	}
-	if batch.Len() == 0 {
-		return nil
-	}
-	if err := s.db.Write(batch, nil); err != nil {
-		return fmt.Errorf("storage: delete cons: %w", err)
 	}
 	return nil
 }

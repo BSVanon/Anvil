@@ -52,7 +52,7 @@ func (s *Storage) UpdateTransactionBEEF(ctx context.Context, txid *chainhash.Has
 		return nil
 	}
 
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	topics, referenced, unreadable, err := s.rechargeTransactionRecords(ctx, batch, txid, uint64(len(body)), uint64(len(oldBody)))
 	if err != nil {
 		return err
@@ -65,9 +65,9 @@ func (s *Storage) UpdateTransactionBEEF(ctx context.Context, txid *chainhash.Has
 		batch.Delete(gaspNodeSizeKey(txid))
 	} else {
 		batch.Put(beefKey(txid), body)
-		putGASPNodeSizes(batch, beef)
+		putGASPNodeSizes(&batch.Batch, beef)
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return fmt.Errorf("storage: write beef and node size: %w", err)
 	}
 	if unreadable > 0 {
@@ -97,7 +97,7 @@ type chargedRecord struct {
 
 // rechargeTransactionRecords updates every output's persisted share so the
 // records in each topic sum to the BEEF bytes stored for the transaction.
-func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb.Batch, txid *chainhash.Hash, beefBytes, oldBeefBytes uint64) ([]string, bool, int, error) {
+func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *sequenceBatch, txid *chainhash.Hash, beefBytes, oldBeefBytes uint64) ([]string, bool, int, error) {
 	byTopic := make(map[string][]*transaction.Outpoint)
 	prefix := txidIndexPrefix(txid)
 	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
@@ -119,6 +119,9 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 	topics := make([]string, 0, len(byTopic))
 	unreadable := 0
 	for topic, outpoints := range byTopic {
+		if err := s.bumpTopicSequence(batch, topic); err != nil {
+			return nil, referenced, unreadable, err
+		}
 		if _, counted, err := s.TopicStoredSize(topic); err != nil {
 			return nil, referenced, unreadable, err
 		} else if !counted {
@@ -154,7 +157,7 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 				if err != nil {
 					return nil, referenced, unreadable, err
 				}
-				putTopicSize(batch, topic, size)
+				putTopicSize(&batch.Batch, topic, size)
 				topics = append(topics, topic)
 			}
 			continue
@@ -195,7 +198,7 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 			if err != nil {
 				return nil, referenced, unreadable, err
 			}
-			putTopicSize(batch, topic, size)
+			putTopicSize(&batch.Batch, topic, size)
 			topics = append(topics, topic)
 			continue
 		}
@@ -203,7 +206,7 @@ func (s *Storage) rechargeTransactionRecords(ctx context.Context, batch *leveldb
 		if err != nil {
 			return nil, referenced, unreadable, err
 		}
-		if err := s.addTopicSize(batch, topic, 0, delta, 0); err != nil {
+		if err := s.addTopicSize(&batch.Batch, topic, 0, delta, 0); err != nil {
 			return nil, referenced, unreadable, err
 		}
 		if delta != 0 {

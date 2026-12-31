@@ -208,7 +208,11 @@ func parseVerifiableIdentity(field []byte) (*certificates.VerifiableCertificate,
 			if err := json.Unmarshal(raw, &entries); err != nil {
 				return nil, nil
 			}
-			// RawMessage values have already been checked for JSON syntax.
+			for _, entry := range entries {
+				if len(entry) == 0 || entry[0] != '"' {
+					return nil, nil
+				}
+			}
 			members[name], _ = json.Marshal(entries)
 		default:
 			// The wire constructor takes only the certificate and verifier

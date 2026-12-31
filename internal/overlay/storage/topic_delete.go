@@ -78,7 +78,7 @@ func (s *Storage) deleteTopic(ctx context.Context, topic string, write func(*lev
 			return fmt.Errorf("storage: sweep topic family: %w", err)
 		}
 	}
-	return s.ResetTopicSize(topic)
+	return s.resetTopicSize(topic, true)
 }
 
 func (s *Storage) deleteTopicCompletion(ctx context.Context, topic string, write func(*leveldb.Batch) error) error {

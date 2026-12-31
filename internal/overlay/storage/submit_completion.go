@@ -186,7 +186,7 @@ func (s *Storage) UnionConsumedBy(ctx context.Context, parent *transaction.Outpo
 	if err != nil || !exists {
 		return err
 	}
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	owedByTx := make(map[chainhash.Hash]map[uint32]struct{})
 	for _, child := range add {
 		if child == nil {
@@ -214,7 +214,10 @@ func (s *Storage) UnionConsumedBy(ctx context.Context, parent *transaction.Outpo
 	if batch.Len() == 0 {
 		return nil
 	}
-	return s.db.Write(batch, nil)
+	if err := s.bumpTxidSequences(batch, &parent.Txid, topic); err != nil {
+		return err
+	}
+	return s.writeSequenceBatch(batch)
 }
 
 func (s *Storage) readOwedVouts(topic string, txid *chainhash.Hash) (map[uint32]struct{}, error) {

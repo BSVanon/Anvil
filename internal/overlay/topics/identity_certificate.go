@@ -79,15 +79,9 @@ func identityCertificatePreimage(cert *certificates.Certificate, names []string)
 		return nil
 	}
 	w := util.NewWriter()
-	// BRC-52 §Primitive Types requires a 32-byte type and serial number.
-	// Decode as go-sdk v1.7.10 and ts-sdk 9e3ede6b (primitives/utils.ts:116-178)
-	// both accept standard Base64: line breaks and unused padding bits are
-	// ignored. Then require exactly 32 bytes. URL-safe or unpadded spellings
-	// stay refused (D-3.0-5).
-	const identifierSize = 32
 	for _, id := range []wallet.StringBase64{cert.Type, cert.SerialNumber} {
-		decoded, err := base64.StdEncoding.DecodeString(string(id))
-		if err != nil || len(decoded) != identifierSize {
+		decoded := decodeIdentityIdentifier(id)
+		if decoded == nil {
 			return nil
 		}
 		w.WriteBytes(decoded) // Certificate.ts:92-98
@@ -106,6 +100,19 @@ func identityCertificatePreimage(cert *certificates.Certificate, names []string)
 		w.WriteString(string(value)) // Certificate.ts:126-129, the original Base64 text.
 	}
 	return w.Buf
+}
+
+// BRC-52 §Primitive Types requires a 32-byte type and serial number.
+// Decode as go-sdk v1.7.10 and ts-sdk 9e3ede6b (primitives/utils.ts:116-178)
+// both accept standard Base64: line breaks and unused padding bits are
+// ignored. Then require exactly 32 bytes. URL-safe or unpadded spellings
+// stay refused (D-3.0-5).
+func decodeIdentityIdentifier(id wallet.StringBase64) []byte {
+	decoded, err := base64.StdEncoding.DecodeString(string(id))
+	if err != nil || len(decoded) != 32 {
+		return nil
+	}
+	return decoded
 }
 
 const identityUTF8BOM = "\uFEFF"

@@ -3,22 +3,22 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
-	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
+	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/auth/certificates"
-	"github.com/bsv-blockchain/go-sdk/overlay"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/script/interpreter/scriptflag"
@@ -153,39 +153,71 @@ func identityTLegacyDB(t *testing.T, dir string, f identityTFixture, rows ...ide
 	require.NoError(t, err)
 	defer func() { require.NoError(t, db.Close()) }()
 	store := anvilstorage.New(db)
+	publicIndex := false
 	for _, row := range rows {
-		score := row.score
-		if score == 0 {
-			score = 1_700_000_000
-		}
-		store.SetClock(func() time.Time { return time.Unix(score, 0) })
-		if row.protected {
+		if row.protected && !publicIndex {
 			require.NoError(t, store.InitializeProvenance(t.Context(), true))
+			publicIndex = true
 		}
-		identityTLegacyInsert(t, store, db, f, row)
+		identityTLegacyInsert(t, db, f, row, publicIndex)
 	}
 }
 
 // This fixture writer pins the v3.10.3 layout from storage/keys.go and
 // lookups/identity.go at tag v3.10.3. Assertions use the daemon and engine interfaces.
-func identityTLegacyInsert(t *testing.T, store *anvilstorage.Storage, db *leveldb.DB, f identityTFixture, row identityTLegacyRow) {
+func identityTLegacyInsert(t *testing.T, db *leveldb.DB, f identityTFixture, row identityTLegacyRow, publicIndex bool) {
 	t.Helper()
-	ctx := t.Context()
-	if row.protected {
-		ctx = provenance.WithIngress(ctx, provenance.IngressMember)
-	}
 	beef, err := transaction.NewBeefFromTransaction(row.tx)
+	require.NoError(t, err)
+	txid := row.tx.TxID()
+	body, err := anvilstorage.StorableBEEFBytes(beef, txid)
 	require.NoError(t, err)
 	indexes := row.indexes
 	if len(indexes) == 0 {
 		indexes = []uint32{0}
 	}
-	require.NoError(t, store.InsertOutputs(ctx, identityTTopic, row.tx.TxID(), indexes, nil, beef, nil))
-	if row.callbackFailed {
-		overlaytest.RemoveLegacyFailedPairCompletion(t, db, identityTTopic, row.tx.TxID())
-	} else {
-		require.NoError(t, store.InsertAppliedTransaction(ctx, &overlay.AppliedTransaction{Topic: identityTTopic, Txid: row.tx.TxID()}))
+	if row.score == 0 {
+		row.score = 1_700_000_000
 	}
+	batch := new(leveldb.Batch)
+	batch.Put([]byte("beef3:"+txid.String()), body)
+	charge := (len(body) + len(indexes) - 1) / len(indexes)
+	state := uint8(engine.MerkleStateUnmined)
+	for hash, node := range beef.Transactions {
+		if node.Transaction == nil {
+			continue
+		}
+		proofBytes := 0
+		if node.Transaction.MerklePath != nil {
+			proofBytes = len(node.Transaction.MerklePath.Bytes())
+		}
+		size := binary.BigEndian.AppendUint64(nil, uint64(len(node.Transaction.Bytes())))
+		size = binary.BigEndian.AppendUint64(size, uint64(proofBytes))
+		batch.Put([]byte("gnsz3:"+hash.String()), size)
+	}
+	for _, index := range indexes {
+		suffix := txid.String() + ":" + strconv.FormatUint(uint64(index), 10)
+		primary, err := json.Marshal(map[string]any{
+			"txid": txid.String(), "index": index, "topic": identityTTopic,
+			"score": row.score, "merkleState": state, "bytes": charge, "ovh": true,
+		})
+		require.NoError(t, err)
+		batch.Put([]byte("ovl3:"+identityTTopic+":"+suffix), primary)
+		batch.Put(fmt.Appendf(nil, "txi3:%s:%s:%d", txid, identityTTopic, index), nil)
+		batch.Put(fmt.Appendf(nil, "mst3:%s:%d:%s", identityTTopic, state, suffix), nil)
+		scoreSuffix := fmt.Sprintf("%s:%016x:%s", identityTTopic, math.Float64bits(float64(row.score)), suffix)
+		batch.Put([]byte("topi3:"+scoreSuffix), nil)
+		switch {
+		case row.protected:
+			batch.Put([]byte("prot3:"+identityTTopic+":"+suffix), nil)
+		case publicIndex:
+			batch.Put([]byte("pub3:"+scoreSuffix), nil)
+		}
+	}
+	if !row.callbackFailed {
+		batch.Put([]byte("appl3:"+identityTTopic+":"+txid.String()), nil)
+	}
+	require.NoError(t, db.Write(batch, nil))
 	subject := hex.EncodeToString(f.subjectKey.Compressed())
 	certifier := hex.EncodeToString(f.certifierKey.Compressed())
 	for _, index := range indexes {

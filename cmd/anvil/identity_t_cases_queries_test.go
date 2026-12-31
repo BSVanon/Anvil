@@ -220,19 +220,29 @@ func identityTDuplicates(t *testing.T, subject string) error {
 				want = []string{point.String()}
 			}
 			dir := t.TempDir()
-			if subject == "conversion" {
-				// An old database can contain the transaction regardless
-				// of what the current manager admits.
-				identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: tx})
+			if subject == "conversion" || (subject == "index" && !variant.want) {
+				// Seed a pre-upgrade primary for the invalid index event.
+				// The live storage hook requires parseable revelation evidence.
+				identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: tx, noItem: subject == "index"})
 			}
 			n := newFaultNode(t, dir, nil, true)
 			identityTAwaitPass(n)
 			switch subject {
 			case "index":
-				manager, ok := n.rt.v3Eng.GetTopicManager(identityTTopic)
-				require.True(t, ok)
-				n.rt.v3Eng.RegisterTopicManager(identityTTopic, identityTEventManager{manager})
-				identityTAdmit(t, n, tx)
+				if variant.want {
+					manager, ok := n.rt.v3Eng.GetTopicManager(identityTTopic)
+					require.True(t, ok)
+					n.rt.v3Eng.RegisterTopicManager(identityTTopic, identityTEventManager{manager})
+					identityTAdmit(t, n, tx)
+				} else {
+					service, ok := n.rt.v3Eng.GetLookupService(identityTService)
+					require.True(t, ok)
+					body, err := tx.AtomicBEEF(false)
+					require.NoError(t, err)
+					require.NoError(t, service.OutputAdmittedByTopic(t.Context(), &engine.OutputAdmittedByTopic{
+						Topic: identityTTopic, AtomicBEEF: body, OutputIndex: point.Index,
+					}))
+				}
 				stored := n.stored(identityTTopic, point)
 				require.True(t, stored.Found && !stored.Spent, "index event requires a live engine record")
 			case "admission":

@@ -46,7 +46,7 @@ func (s *Storage) UpdateConsumedBy(
 
 	prefix := consumerPrefix(topic, outpoint)
 	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	for iter.Next() {
 		k := append([]byte(nil), iter.Key()...)
 		batch.Delete(k)
@@ -63,10 +63,16 @@ func (s *Storage) UpdateConsumedBy(
 		}
 		batch.Put(consumerKey(topic, outpoint, c), nil)
 	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	if err := s.bumpTxidSequences(batch, &outpoint.Txid, topic); err != nil {
+		return err
+	}
 	if s.beforeAuxWriteHook != nil {
 		s.beforeAuxWriteHook()
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return fmt.Errorf("storage: update cons: %w", err)
 	}
 	return nil
@@ -103,10 +109,15 @@ func (s *Storage) UpdateOutputBlockHeight(
 	if err != nil {
 		return fmt.Errorf("storage: encode record: %w", err)
 	}
+	batch := new(sequenceBatch)
+	batch.Put(outputKey(topic, outpoint), body)
+	if err := s.bumpTxidSequences(batch, &outpoint.Txid, topic); err != nil {
+		return err
+	}
 	if s.beforeAuxWriteHook != nil {
 		s.beforeAuxWriteHook()
 	}
-	if err := s.db.Put(outputKey(topic, outpoint), body, nil); err != nil {
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return fmt.Errorf("storage: put record: %w", err)
 	}
 	return nil
@@ -250,14 +261,18 @@ func (s *Storage) ReconcileMerkleRoot(
 				s.insertMu.Unlock()
 				return fmt.Errorf("storage: encode record: %w", err)
 			}
-			batch := new(leveldb.Batch)
+			batch := new(sequenceBatch)
 			batch.Put(outputKey(topic, op), body)
 			batch.Delete(merkleIndexKey(topic, uint8(oldState), op))
 			batch.Put(merkleIndexKey(topic, uint8(newState), op), nil)
+			if err := s.bumpTxidSequences(batch, &op.Txid, topic); err != nil {
+				s.insertMu.Unlock()
+				return err
+			}
 			if s.beforeAuxWriteHook != nil {
 				s.beforeAuxWriteHook()
 			}
-			err = s.db.Write(batch, nil)
+			err = s.writeSequenceBatch(batch)
 			s.insertMu.Unlock()
 			if err != nil {
 				return fmt.Errorf("storage: reconcile write: %w", err)

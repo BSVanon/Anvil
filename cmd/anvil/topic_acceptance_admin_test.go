@@ -63,6 +63,8 @@ func TestTopicAcceptancePrunePreservesOtherTopicBytes(t *testing.T) {
 		}
 	}
 	want := preservedTopicBytes(t, directory.DB())
+	otherSeq, err := store.TopicSequence("tm_other")
+	require.NoError(t, err)
 	if err := directory.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +91,11 @@ func TestTopicAcceptancePrunePreservesOtherTopicBytes(t *testing.T) {
 	if got := preservedTopicBytes(t, directory.DB()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("unrelated bytes changed\n got=%x\nwant=%x", got, want)
 	}
+	// Any write to a txid advances the revision of every topic holding an
+	// output of it, so pruning tm_neutral's output moves tm_other's revision.
+	gotSeq, err := store.TopicSequence("tm_other")
+	require.NoError(t, err)
+	require.Greater(t, gotSeq, otherSeq, "tm_other revision did not advance")
 	require.Zero(t, store.OwedCount(target), "pruned debt survived reopen")
 	require.Equal(t, 1, store.OwedCount(), "unrelated topic debt changed")
 	topicsDir := filepath.Join(dataDir, "topics")
@@ -266,6 +273,9 @@ func preservedTopicBytes(t *testing.T, db *leveldb.DB) map[string][]byte {
 	defer iter.Release()
 	for iter.Next() {
 		key := append([]byte(nil), iter.Key()...)
+		if bytes.HasPrefix(key, []byte("seq:")) {
+			continue // revision rows are checked by the caller
+		}
 		if bytes.Contains(key, []byte("tm_other")) || bytes.HasPrefix(key, []byte("lk_uhrp:")) || bytes.HasPrefix(key, []byte("beef3:")) {
 			result[string(key)] = append([]byte(nil), iter.Value()...)
 		}

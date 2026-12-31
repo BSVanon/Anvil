@@ -173,17 +173,31 @@ func (s *Storage) recordCharge(rec *record) (uint64, error) {
 // a topic wipe, so the counter cannot carry drift into the next life of the
 // topic.
 func (s *Storage) ResetTopicSize(topic string) error {
+	return s.resetTopicSize(topic, false)
+}
+
+func (s *Storage) resetTopicSize(topic string, deleted bool) error {
 	s.insertMu.Lock()
 	defer s.insertMu.Unlock()
-	if _, ok, err := s.TopicStoredSize(topic); err != nil || !ok {
+	_, counted, err := s.TopicStoredSize(topic)
+	if err != nil || (!counted && !deleted) {
 		return err
 	}
-	batch := new(leveldb.Batch)
-	putTopicSize(batch, topic, TopicSize{})
-	if err := s.db.Write(batch, nil); err != nil {
+	batch := new(sequenceBatch)
+	if counted {
+		putTopicSize(&batch.Batch, topic, TopicSize{})
+	}
+	if deleted {
+		if err := s.bumpTopicSequence(batch, topic); err != nil {
+			return err
+		}
+	}
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return err
 	}
-	s.notifyTopicSize(topic)
+	if counted {
+		s.notifyTopicSize(topic)
+	}
 	return nil
 }
 

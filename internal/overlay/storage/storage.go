@@ -2,7 +2,9 @@
 package storage
 
 import (
+	"crypto/rand"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -25,6 +27,8 @@ type Storage struct {
 	clock func() time.Time
 
 	insertMu                    sync.Mutex
+	sequenceRepairs             atomic.Uint64
+	topicSequenceRandom         io.Reader
 	completion                  completionCounters
 	topicSizeObserverMu         sync.RWMutex
 	topicSizeObservers          map[string]func(TopicSize)
@@ -43,6 +47,8 @@ type Storage struct {
 	// beforeInsertWriteHook is test-only and runs with insertMu held after
 	// first-seen checks and before the resulting batch is written.
 	beforeInsertWriteHook func()
+	// batchAnnotatorHook injects an admission annotation failure before insertMu.
+	batchAnnotatorHook func() error
 	// beforeAuxWriteHook is test-only and runs after an auxiliary rewrite has
 	// read its record and immediately before that rewrite is persisted.
 	beforeAuxWriteHook func()
@@ -72,11 +78,12 @@ func newStorage(db database) *Storage {
 
 func makeStorage(db database) *Storage {
 	s := &Storage{
-		db:                 completionReadDB{db},
-		topicSizeObservers: make(map[string]func(TopicSize)),
-		rebuiltTopicSizes:  make(map[string]bool),
-		inboundDefault:     provenance.IngressPublic,
-		protectedTopic:     make(map[string]struct{}),
+		db:                  completionReadDB{db},
+		topicSequenceRandom: rand.Reader,
+		topicSizeObservers:  make(map[string]func(TopicSize)),
+		rebuiltTopicSizes:   make(map[string]bool),
+		inboundDefault:      provenance.IngressPublic,
+		protectedTopic:      make(map[string]struct{}),
 	}
 	// A failed migration leaves the counters unavailable. A later writer retries.
 	if err := s.initializeAbandonmentCounts(); err != nil {

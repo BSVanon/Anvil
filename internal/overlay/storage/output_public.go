@@ -7,7 +7,6 @@ import (
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"github.com/syndtr/goleveldb/leveldb"
 )
 
 // MakeOutputsPublic removes first-seen protection from the given outputs. On
@@ -57,14 +56,17 @@ func (s *Storage) makeOutputPublic(topic string, outpoint *transaction.Outpoint)
 		return nil
 	}
 
-	batch := new(leveldb.Batch)
+	batch := new(sequenceBatch)
 	if protected {
 		batch.Delete(protectedKey(topic, outpoint))
+		if err := s.bumpTxidSequences(batch, &outpoint.Txid, topic); err != nil {
+			return err
+		}
 	}
 	if active && !rec.Spent && !indexed {
 		batch.Put(publicScoreKey(topic, rec.Score, outpoint), nil)
 	}
-	if err := s.db.Write(batch, nil); err != nil {
+	if err := s.writeSequenceBatch(batch); err != nil {
 		return fmt.Errorf("storage: make output public: %w", err)
 	}
 	return nil
