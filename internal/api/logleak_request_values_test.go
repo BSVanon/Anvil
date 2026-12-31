@@ -1,9 +1,13 @@
 package api
 
+import "github.com/bsv-blockchain/go-sdk/auth"
+
 var logLeakAlertTargetValue = logLeakRequestValue{"body", "targets.*", "webhook"}
 
 // Each fixed value names its field and the route behavior it selects.
 var logLeakFixedRequestValues = map[logLeakRequestValue]string{
+	{"body", "outputs.*.protocol", "wallet payment"}:       "credits the wallet payment output",
+	{"body", "options.acceptDelayedBroadcast", "false"}:    "selects synchronous broadcasting",
 	{"header", "content-type", "application/json"}:         "selects JSON parsing",
 	{"header", "content-type", "text/plain"}:               "selects an opaque queue body",
 	{"header", "content-type", "application/octet-stream"}: "selects binary transaction input",
@@ -24,4 +28,7 @@ var logLeakFixedRequestValues = map[logLeakRequestValue]string{
 	{"body", "limit", "1"}:                                 "selects a one-item GASP page",
 	{"body", "kind", "domain"}:                             "selects domain registration",
 	{"body", "type", "data"}:                               "selects the signed data envelope format",
+
+	{"body", "version", auth.AUTH_VERSION}:                          "selects the BRC-104 handshake version (§6.5)",
+	{"body", "messageType", string(auth.MessageTypeInitialRequest)}: "starts the BRC-104 handshake (§6.5)",
 }

@@ -104,8 +104,8 @@ func (s *Scanner) walletSpent(ctx context.Context, utxo wocUTXO) (bool, error) {
 }
 
 // spentCheckFailed is the scan outcome of a coin whose spent check failed.
-func spentCheckFailed(detail ScanDetail, err error) ScanDetail {
-	detail.Status, detail.Error = "error", fmt.Sprintf("check the wallet's record of the coin: %v", err)
+func spentCheckFailed(detail ScanDetail) ScanDetail {
+	detail.Status, detail.Error = "error", "could not check the wallet's record of the coin"
 	return detail
 }
 

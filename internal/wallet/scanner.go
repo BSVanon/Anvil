@@ -165,7 +165,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 		}
 		if known, err := s.walletSpent(ctx, utxo); err != nil || known {
 			if err != nil {
-				failed[key] = spentCheckFailed(ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value}, err)
+				failed[key] = spentCheckFailed(ScanDetail{TxID: utxo.TxHash, Vout: utxo.TxPos, Satoshis: utxo.Value})
 			}
 			spent[key] = known
 			continue
@@ -199,7 +199,7 @@ func (s *Scanner) scanAddress(ctx context.Context, address string, target scanTa
 			// since the first look.
 			var err error
 			if known, err = s.walletSpent(ctx, utxo); err != nil {
-				failed[key] = spentCheckFailed(detail, err)
+				failed[key] = spentCheckFailed(detail)
 			}
 		}
 		switch {

@@ -3,6 +3,7 @@ package testlog
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"regexp"
 	"slices"
@@ -52,6 +53,23 @@ func (s Sentinels) ContainsSentinel(value string) bool {
 
 func (s Sentinels) HasExact(value string) bool {
 	_, ok := s.exact[value]
+	return ok
+}
+
+// RegisterByteArray tracks the JSON wire value and Go's plain slice rendering.
+func (s *Sentinels) RegisterByteArray(kind string, value []byte) {
+	rendered := fmt.Sprint(value)
+	wire := strings.ReplaceAll(rendered, " ", ",")
+	if s.byteArrays == nil {
+		s.byteArrays = make(map[string]struct{})
+	}
+	s.byteArrays[wire] = struct{}{}
+	s.RegisterExact(kind, wire)
+	s.RegisterExact(kind, rendered)
+}
+
+func (s Sentinels) HasByteArray(wire string) bool {
+	_, ok := s.byteArrays[wire]
 	return ok
 }
 

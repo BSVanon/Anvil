@@ -50,6 +50,10 @@ type channelPaidFixture struct {
 	channelID   string
 	payerWallet sdkwallet.Interface
 	nodeID      *ec.PublicKey
+	opening     channels.OpenRequest
+	fundBEEF    []byte
+	deposit     *transaction.Transaction
+	funder      *ec.PrivateKey
 	scripts     [3]*script.Script // channel, payer, node
 	served      atomic.Int64
 	chain       *channelPaidChain
@@ -72,13 +76,17 @@ func newChannelPaidFixture(t *testing.T) *channelPaidFixture {
 // node wallet handle in the earnings test).
 func newChannelPaidFixtureWith(t *testing.T, nodeWallet sdkwallet.Interface, nodeIdentity string) *channelPaidFixture {
 	t.Helper()
+	return newChannelLifecycleFixture(t, nodeWallet, nodeIdentity, strings.Repeat("43", 32), 0, channels.StateActive)
+}
+
+func newChannelLifecycleFixture(t *testing.T, nodeWallet sdkwallet.Interface, nodeIdentity, channelID string, vout uint32, state string) *channelPaidFixture {
+	t.Helper()
 	ctx := context.Background()
 	_, payerIdentity, payerWallet := newKeyWallet(t)
 	nodeID, err := ec.PublicKeyFromString(nodeIdentity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	channelID := strings.Repeat("43", 32)
 	payerKey, nodeKey, err := channels.DeriveKeys(ctx, nodeWallet, channelID, payerIdentity)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +106,14 @@ func newChannelPaidFixtureWith(t *testing.T, nodeWallet sdkwallet.Interface, nod
 	deposit := transaction.NewTransaction()
 	deposit.Version = 1
 	deposit.AddInputFromTx(funding, 0, template)
-	deposit.AddOutput(&transaction.TransactionOutput{Satoshis: 10_000, LockingScript: channelScript})
+	value, fee, tip := uint64(10_000), uint64(100), uint32(100)
+	if vout != 0 {
+		value, fee, tip = 11_513, 1_379, 71_803
+		for range vout {
+			deposit.AddOutput(&transaction.TransactionOutput{Satoshis: 83, LockingScript: fundingScript})
+		}
+	}
+	deposit.AddOutput(&transaction.TransactionOutput{Satoshis: value, LockingScript: channelScript})
 	if err := deposit.Sign(); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +130,7 @@ func newChannelPaidFixtureWith(t *testing.T, nodeWallet sdkwallet.Interface, nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	chain := &channelPaidChain{height: 100, roots: map[uint32]chainhash.Hash{50: *funding.TxID(), 90: *deposit.TxID()}}
+	chain := &channelPaidChain{height: tip, roots: map[uint32]chainhash.Hash{50: *funding.TxID(), 90: *deposit.TxID()}}
 	proofs := &channelPaidProofs{beef: proofBEEF}
 	service, err := channels.NewService(ctx, channels.Config{
 		Enabled: true, CloseMarginBlocks: 10, DefaultLockBlocks: 50, MaxLockBlocks: 100, MinFeeSatoshis: 10,
@@ -123,18 +138,25 @@ func newChannelPaidFixtureWith(t *testing.T, nodeWallet sdkwallet.Interface, nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Open(ctx, channels.OpenRequest{
+	opening := channels.OpenRequest{
 		ChannelID: channelID, PayerIdentityKey: payerIdentity, DepositTxID: deposit.TxID().String(),
-		DepositValue: 10_000, RefundLockTime: 150, Fee: 100,
-	}); err != nil {
-		t.Fatal(err)
+		DepositVout: vout, DepositValue: value, RefundLockTime: tip + 50, Fee: fee,
 	}
-	if _, err := service.Fund(ctx, channelID, payerIdentity, fundBEEF); err != nil {
-		t.Fatal(err)
+	if state != "" {
+		if _, err := service.Open(ctx, opening); err != nil {
+			t.Fatal(err)
+		}
 	}
-	record, err := service.Credit(ctx, channelID)
-	if err != nil || record.State != channels.StateActive {
-		t.Fatalf("credit = %v, state %q", err, record.State)
+	if state == channels.StateAwaitingConfirmation || state == channels.StateActive {
+		if _, err := service.Fund(ctx, channelID, payerIdentity, fundBEEF); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if state == channels.StateActive {
+		record, err := service.Credit(ctx, channelID)
+		if err != nil || record.State != channels.StateActive {
+			t.Fatalf("credit = %v, state %q", err, record.State)
+		}
 	}
 	srv := NewServer(withEarnings(t, ServerConfig{
 		PaymentSatoshis: 5, PayeeScriptHex: testPayeeScript(t), Wallet: nodeWallet, IdentityPub: nodeIdentity, DataDir: t.TempDir(),
@@ -144,6 +166,7 @@ func newChannelPaidFixtureWith(t *testing.T, nodeWallet sdkwallet.Interface, nod
 	f := &channelPaidFixture{t: t, srv: srv, service: service, store: store, channelID: channelID, payerWallet: payerWallet, nodeID: nodeID, chain: chain, proofs: proofs}
 	payerScript, _ := channels.P2PKHScript(payerKey.Compressed())
 	nodeScript, _ := channels.P2PKHScript(nodeKey.Compressed())
+	f.opening, f.fundBEEF, f.deposit, f.funder = opening, fundBEEF, deposit, funder
 	f.scripts = [3]*script.Script{channelScript, payerScript, nodeScript}
 	srv.mux.HandleFunc("GET "+channelPaidPath, srv.openRead(func(w http.ResponseWriter, _ *http.Request) {
 		f.served.Add(1)

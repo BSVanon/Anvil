@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,20 +17,27 @@ import (
 	"github.com/BSVanon/Anvil/internal/capbox"
 	"github.com/BSVanon/Anvil/internal/counters"
 	"github.com/BSVanon/Anvil/internal/testlog"
+	"github.com/bsv-blockchain/go-sdk/auth/brc104"
 	authhttp "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/stretchr/testify/require"
 )
 
 type logLeakBoxCall struct {
-	t             *testing.T
-	id            string
-	s             testlog.Sentinels
-	capture       *testlog.Capture
-	inner         bool
-	freshWrite    logLeakFreshWrite
-	successHeader http.Header
-	requestPath   string
+	t               *testing.T
+	id              string
+	s               testlog.Sentinels
+	capture         *testlog.Capture
+	inner           bool
+	freshWrite      logLeakFreshWrite
+	successHeader   http.Header
+	requestPath     string
+	signedPeerNonce string
+	outerHeaders    []http.Header
+	trailers        []http.Header
+
+	wrapSignedTransport func(http.RoundTripper) http.RoundTripper
+	wrapHandler         func(*Server, http.Handler) http.Handler
 }
 
 // Run after handler construction, before starting the measured request.
@@ -59,7 +69,11 @@ func logLeakBoxProbe(repeatInner bool, run logLeakBoxVariant) logLeakCountedProb
 			checks.runStep(t, variant.name, !variant.success, func(t *testing.T) {
 				id := t.Name()
 				call := &logLeakBoxCall{t: t, id: id, s: testlog.For(id), capture: testlog.Start(t), inner: variant.inner}
+				call.wrapHandler = checks.wrapHandler
 				count := run(call, variant.success)
+				for _, header := range call.outerHeaders {
+					checkLogLeak(t, id+"/outer headers", call.s.InHeaders(header))
+				}
 				if variant.success {
 					require.Equal(t, 1, count, "successful helper visits")
 				} else {
@@ -77,9 +91,14 @@ type logLeakBoxJSON = map[string]any
 
 func (c *logLeakBoxCall) request(srv *Server, owner wallet.Interface, method, path, body string, headers http.Header) queueAnswer {
 	c.t.Helper()
-	c.requestPath = path
-	handler := srv.Handler()
-	target := "https://node.invalid" + path + "?probe=" + c.s.Query
+	c.signedPeerNonce = ""
+	targetURL, err := url.Parse("https://node.invalid" + path)
+	require.NoError(c.t, err)
+	c.requestPath = targetURL.Path
+	query := targetURL.Query()
+	query.Set("probe", c.s.Query)
+	targetURL.RawQuery = query.Encode()
+	target := targetURL.String()
 	send := testlog.TransportFunc(func(r *http.Request) (*http.Response, error) {
 		if owner == nil {
 			setLogLeakHeaders(r, c.s)
@@ -90,35 +109,59 @@ func (c *logLeakBoxCall) request(srv *Server, owner wallet.Interface, method, pa
 		if owner == nil {
 			auditLogLeakRequest(c.t, r, &c.s)
 		}
-		w := httptest.NewRecorder()
-		if c.inner {
-			logLeakOHTTP(c.t, srv, handler, r, w)
-		} else {
-			handler.ServeHTTP(w, r)
-		}
-		return w.Result(), nil
+		return c.serve(c.t, srv, r), nil
 	})
 	req := httptest.NewRequestWithContext(c.t.Context(), method, target, strings.NewReader(body))
 	if owner == nil {
 		res, err := send.RoundTrip(req)
 		require.NoError(c.t, err)
-		return queueAnswer{code: res.StatusCode, header: res.Header, body: []byte(logLeakResponse(c.t, res))}
+		body := logLeakResponse(c.t, res)
+		c.trailers = append(c.trailers, res.Trailer)
+		return queueAnswer{code: res.StatusCode, header: res.Header, body: []byte(body)}
 	}
 
-	wire := &logLeakSignedHeaders{path: path, t: c.t, sentinels: &c.s}
-	client := authhttp.New(owner, authhttp.WithHttpClientTransport(wire.wrap(send)), authhttp.WithoutLogging())
+	wire := &logLeakSignedHeaders{path: targetURL.Path, t: c.t, sentinels: &c.s, checkHandshake: c.handshakeResponse(srv)}
+	transport := wire.wrap(send)
+	if c.wrapSignedTransport != nil {
+		transport = c.wrapSignedTransport(transport)
+	}
+	client := authhttp.New(owner, authhttp.WithHttpClientTransport(transport), authhttp.WithoutLogging())
 	signed := map[string]string{"content-type": "application/json"}
 	for name, values := range headers {
 		require.Len(c.t, values, 1)
 		signed[strings.ToLower(name)] = values[0]
 	}
 	c.freshWrite.beforeRequest()
-	res, err := client.Fetch(c.t.Context(), target, &authhttp.SimplifiedFetchRequestOptions{
+	ctx, cancel := context.WithTimeout(c.t.Context(), 30*time.Second)
+	defer cancel()
+	res, err := client.Fetch(ctx, target, &authhttp.SimplifiedFetchRequestOptions{
 		Method: method, Body: []byte(body), Headers: signed,
 	})
 	require.NoError(c.t, err)
+	c.signedPeerNonce = wire.peerNonce
+	c.trailers = append(c.trailers, wire.trailers...)
 	checkLogLeak(c.t, c.id+"/authenticated headers", wire.findings(c.t, c.s, res.Header, srv.identityPub))
 	return queueAnswer{code: res.StatusCode, header: wire.wire, body: []byte(logLeakResponse(c.t, res))}
+}
+
+func (c *logLeakBoxCall) serve(t *testing.T, srv *Server, r *http.Request) *http.Response {
+	handler := srv.Handler()
+	if c.wrapHandler != nil {
+		handler = c.wrapHandler(srv, handler)
+	}
+	w := httptest.NewRecorder()
+	if c.inner {
+		// Some sentinels are generated by the inner handler. Keep the outer
+		// headers for scanning after the probe has registered those values.
+		observe := func(header http.Header) {
+			c.outerHeaders = append(c.outerHeaders, header.Clone())
+		}
+		r = r.WithContext(context.WithValue(r.Context(), logLeakOuterResponseKey{}, observe))
+		logLeakOHTTP(t, srv, handler, r, w)
+	} else {
+		handler.ServeHTTP(w, r)
+	}
+	return w.Result()
 }
 
 func logLeakBoxMarshal(t *testing.T, value any) string {
@@ -136,8 +179,18 @@ func (c *logLeakBoxCall) ownerRequest(q *queueRig, owner wallet.Interface, path 
 func (c *logLeakBoxCall) checkPrivacy(answer queueAnswer, bodyFindings []testlog.Finding) {
 	c.t.Helper()
 	findings := c.s.InOutput(c.capture.Finish())
-	findings = append(findings, c.s.InHeaders(answer.header)...)
+	findings = append(findings, logLeakSignedResponseFindings(c.s, answer.header, c.signedPeerNonce)...)
+	findings = append(findings, logLeakTrailerFindings(c.s, c.trailers)...)
 	checkLogLeak(c.t, c.id, append(findings, bodyFindings...))
+}
+
+func logLeakSignedResponseFindings(s testlog.Sentinels, header http.Header, peerNonce string) []testlog.Finding {
+	// BRC-104 §6.2 and §6.4 carry the peer's session nonce in signed responses.
+	if peerNonce != "" && slices.Equal(header.Values(brc104.HeaderYourNonce), []string{peerNonce}) {
+		header = header.Clone()
+		header.Del(brc104.HeaderYourNonce)
+	}
+	return s.InHeaders(header)
 }
 
 func (c *logLeakBoxCall) accept(answer queueAnswer, fields logLeakBoxJSON) {

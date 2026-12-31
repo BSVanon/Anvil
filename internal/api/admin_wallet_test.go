@@ -13,12 +13,14 @@ import (
 
 type fakeEarningsWithdrawer struct {
 	called  bool
+	calls   int
 	request anvilwallet.WithdrawRequest
 	err     error
 }
 
 func (f *fakeEarningsWithdrawer) Withdraw(_ context.Context, request anvilwallet.WithdrawRequest) (*anvilwallet.WithdrawResult, error) {
 	f.called = true
+	f.calls++
 	f.request = request
 	if f.err != nil {
 		return nil, f.err

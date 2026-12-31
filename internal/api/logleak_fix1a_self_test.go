@@ -147,7 +147,9 @@ func TestLogLeakG2cSignedAuditError(t *testing.T) {
 	s := testlog.For(t.Name())
 	const path = "/member/requestSyncResponse"
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, path+"?limit=unlisted", nil)
-	headers := &logLeakSignedHeaders{path: path, t: t, sentinels: &s}
+	var failures []string
+	headers := &logLeakSignedHeaders{path: path, t: t, sentinels: &s,
+		fail: func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }}
 	transport := headers.wrap(testlog.TransportFunc(func(*http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("request reached the handler")
 	}))
@@ -159,6 +161,8 @@ func TestLogLeakG2cSignedAuditError(t *testing.T) {
 	select {
 	case err := <-done:
 		require.ErrorContains(t, err, "untracked query")
+		require.Len(t, failures, 1, "the rejected audit is recorded on the test")
+		require.Contains(t, failures[0], "untracked query")
 	case <-time.After(time.Second):
 		t.Fatal("the audit did not return an error to the signed transport")
 	}

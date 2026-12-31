@@ -89,13 +89,18 @@ func logLeakMemberGASPCall(t *testing.T, pattern, variant string, node bool, che
 		ForeignNode: countedTarget(handlers.MemberRequestForeignGASPNode),
 	}})
 	defer server.Close()
+	handler := server.Handler()
+	if checks.wrapHandler != nil {
+		handler = checks.wrapHandler(server, handler)
+	}
 	headers := &logLeakSignedHeaders{path: path, t: t, sentinels: &s}
 	client := authhttp.New(memberWallet, authhttp.WithoutLogging(),
-		authhttp.WithHttpClientTransport(headers.wrap(adminHandlerTransport{handler: server.Handler()})))
+		authhttp.WithHttpClientTransport(headers.wrap(adminHandlerTransport{handler: handler})))
 	requestHeaders := map[string]string{"Content-Type": "application/json", "X-BSV-Topic": s.Query}
 	status, body, responseHeaders := directAdminFetchResponse(t, client, method, target, payload, requestHeaders)
 	require.Equal(t, 1, storage.calls, "real member GASP helper calls")
 	found := headers.findings(t, s, responseHeaders, serverID)
+	found = append(found, logLeakTrailerFindings(s, headers.trailers)...)
 	if variant == "helper error" {
 		logLeakJSONContract(http.StatusInternalServerError, fmt.Sprintf(`{"status":"error","message":%q}`, failure)).
 			withHeaders(brc31Headers.header(false), logLeakAuthResponseHeaders...).check(t, status, headers.wire, body, s)

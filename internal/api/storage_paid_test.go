@@ -36,9 +36,19 @@ func newPaidStorageFixture(t *testing.T, rate int64) *storageUploadFixture {
 
 func newPaidStorageFixtureWithConfig(t *testing.T, rate int64, configure func(*ServerConfig)) *storageUploadFixture {
 	t.Helper()
+	return newPaidStorageFixtureConfigured(t, rate, nil, configure)
+}
+
+func newPaidStorageFixtureConfigured(t *testing.T, rate int64, mutate func(*filestorage.Options), configure func(*ServerConfig)) *storageUploadFixture {
+	t.Helper()
 	floor := int(filestorage.AdvertFeeFloor("https://storage.invalid"))
 	return newStorageUploadFixtureWithServer(t, nil,
-		func(o *filestorage.Options) { o.PricePerGBMonthSats = rate },
+		func(o *filestorage.Options) {
+			o.PricePerGBMonthSats = rate
+			if mutate != nil {
+				mutate(o)
+			}
+		},
 		func(cfg *ServerConfig) {
 			cfg.DataDir = t.TempDir()
 			cfg.PayeeScriptHex = testPayeeScript(t)
@@ -98,11 +108,16 @@ func quotedPrice(t *testing.T, f *storageUploadFixture, size, retention int64) i
 	t.Helper()
 	w := storageRequest(t, f.srv, http.MethodPost, "/quote", `{"fileSize":`+strconv.FormatInt(size, 10)+`,"retentionPeriod":`+strconv.FormatInt(retention, 10)+`}`,
 		map[string]string{"Content-Type": "application/json"})
+	return decodeStorageQuote(t, w.Code, w.Body.Bytes())
+}
+
+func decodeStorageQuote(t *testing.T, code int, body []byte) int64 {
+	t.Helper()
 	var quote struct {
 		Quote *int64 `json:"quote"`
 	}
-	if err := decodeStrict(w.Body.Bytes(), &quote); w.Code != http.StatusOK || err != nil || quote.Quote == nil {
-		t.Fatalf("quote = %d %s (%v)", w.Code, w.Body.String(), err)
+	if err := decodeStrict(body, &quote); code != http.StatusOK || err != nil || quote.Quote == nil {
+		t.Fatalf("quote = %d %s (%v)", code, body, err)
 	}
 	return *quote.Quote
 }

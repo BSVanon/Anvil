@@ -52,13 +52,18 @@ func logLeakMessageProbe(pattern string, method string, fixture logLeakMessageFi
 				})
 				success := variant == "success"
 				probe := fixture(t, srv, &s, member, owner, home, success, clock)
+				handler := srv.Handler()
+				if checks.wrapHandler != nil {
+					handler = checks.wrapHandler(srv, handler)
+				}
 				headers := &logLeakSignedHeaders{path: path, t: t, sentinels: &s}
 				client := authhttp.New(wallet, authhttp.WithoutLogging(), authhttp.WithHttpClientTransport(
-					headers.wrap(adminHandlerTransport{handler: srv.Handler()})))
+					headers.wrap(adminHandlerTransport{handler: handler})))
 				probe.freshWrite.beforeRequest()
 				status, body, verified := directAdminFetchResponse(t, client, method, path+"?probe="+s.Query, probe.payload,
 					map[string]string{"Content-Type": "application/json"})
 				found := append(headers.findings(t, s, verified, node), s.InOutput(capture.Finish())...)
+				found = append(found, logLeakTrailerFindings(s, headers.trailers)...)
 				if !success {
 					probe.failure.withHeaders(brc31Headers.header(false), logLeakAuthResponseHeaders...).check(t, status, headers.wire, body, s)
 					checkLogLeak(t, id, append(found, s.Find("body", body)...))

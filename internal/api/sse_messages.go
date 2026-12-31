@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -198,24 +197,9 @@ func (s *Server) handleMessageSubscribe(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 
-	// If reconnecting with Last-Event-ID, warn about potential gap.
-	// Sanitize the echoed value: we only need to know an ID was supplied,
-	// not its exact value. Echoing arbitrary header content into the SSE
-	// stream unmodified would allow a malicious header to inject a fake
-	// data: frame by embedding CR/LF. We emit the int if the header parses
-	// as one, otherwise just note a reconnect without echoing the value.
-	// Always flush at least once, under a fresh write deadline
-	// (sse_deadline.go) — a stalled client that never reads must not block
-	// here forever.
-	reconnectMsg := ""
-	if lastID := r.Header.Get("Last-Event-ID"); lastID != "" {
-		if n, err := strconv.ParseInt(lastID, 10, 64); err == nil {
-			reconnectMsg = fmt.Sprintf(": reconnected after id %d — use POST /listMessages to backfill\n\n", n)
-		} else {
-			reconnectMsg = ": reconnected — use POST /listMessages to backfill\n\n"
-		}
-	}
-	if err := writeSSE(w, reconnectMsg); err != nil {
+	// Always flush under a fresh write deadline, including on first connect.
+	const backfill = "use POST /listMessages to backfill"
+	if err := writeSSE(w, sseReconnectComment(r.Header.Get("Last-Event-ID"), backfill)); err != nil {
 		return
 	}
 

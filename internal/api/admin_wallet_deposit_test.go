@@ -102,13 +102,18 @@ func adminDepositWalletFixture(t *testing.T, nw *anvilwallet.NodeWallet, hs *hea
 
 func adminDepositPayment(t *testing.T, hs *headers.Store, wallet sdk.Interface) (sdk.InternalizeActionArgs, string) {
 	t.Helper()
+	return adminDepositPaymentAt(t, hs, wallet, []byte("api-prefix"), []byte("api-suffix"), 0, depositTestSats)
+}
+
+func adminDepositPaymentAt(t *testing.T, hs *headers.Store, wallet sdk.Interface, prefix, suffix []byte, vout uint32, satoshis uint64) (sdk.InternalizeActionArgs, string) {
+	t.Helper()
 	sender, senderPublic := sdk.AnyoneKey()
 	address, err := script.NewAddressFromPublicKey(senderPublic, true)
 	require.NoError(t, err)
 	parentLock, err := p2pkh.Lock(address)
 	require.NoError(t, err)
 	parent := transaction.NewTransaction()
-	parent.AddOutput(&transaction.TransactionOutput{Satoshis: depositTestSats + 5_000, LockingScript: parentLock})
+	parent.AddOutput(&transaction.TransactionOutput{Satoshis: satoshis + 5_000, LockingScript: parentLock})
 	yes := true
 	parent.MerklePath = transaction.NewMerklePath(1, [][]*transaction.PathElement{{
 		{Offset: 0, Hash: parent.TxID(), Txid: &yes}, {Offset: 1, Duplicate: &yes},
@@ -123,7 +128,6 @@ func adminDepositPayment(t *testing.T, hs *headers.Store, wallet sdk.Interface) 
 
 	recipient, err := wallet.GetPublicKey(t.Context(), sdk.GetPublicKeyArgs{IdentityKey: true}, "anvil")
 	require.NoError(t, err)
-	prefix, suffix := []byte("api-prefix"), []byte("api-suffix")
 	lock, err := brc29.LockForCounterparty(sender, brc29.KeyID{
 		DerivationPrefix: base64.StdEncoding.EncodeToString(prefix),
 		DerivationSuffix: base64.StdEncoding.EncodeToString(suffix),
@@ -133,14 +137,17 @@ func adminDepositPayment(t *testing.T, hs *headers.Store, wallet sdk.Interface) 
 	require.NoError(t, err)
 	payment := transaction.NewTransaction()
 	payment.AddInputFromTx(parent, 0, unlock)
-	payment.AddOutput(&transaction.TransactionOutput{Satoshis: depositTestSats, LockingScript: lock})
+	for i := uint32(0); i < vout; i++ {
+		payment.AddOutput(&transaction.TransactionOutput{Satoshis: 137, LockingScript: parentLock})
+	}
+	payment.AddOutput(&transaction.TransactionOutput{Satoshis: satoshis, LockingScript: lock})
 	payment.AddOutput(&transaction.TransactionOutput{Satoshis: 4_000, LockingScript: parentLock})
 	require.NoError(t, payment.Sign())
 	beef, err := payment.AtomicBEEF(false)
 	require.NoError(t, err)
 	return sdk.InternalizeActionArgs{
 		Tx: beef, Outputs: []sdk.InternalizeOutput{{
-			Protocol: sdk.InternalizeProtocolWalletPayment, PaymentRemittance: &sdk.Payment{
+			OutputIndex: vout, Protocol: sdk.InternalizeProtocolWalletPayment, PaymentRemittance: &sdk.Payment{
 				DerivationPrefix: prefix, DerivationSuffix: suffix, SenderIdentityKey: senderPublic,
 			},
 		}},

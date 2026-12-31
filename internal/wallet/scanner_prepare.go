@@ -37,13 +37,13 @@ func (s *Scanner) prepare(ctx context.Context, utxo wocUTXO) (preparedCoin, Scan
 	// Fetch raw transaction hex from WhatsOnChain
 	rawTxHex, err := s.fetchRawTx(utxo.TxHash)
 	if err != nil {
-		return failedScan(detail, "error", fmt.Sprintf("fetch raw tx: %v", err))
+		return failedScan(detail, "error", "raw transaction unavailable")
 	}
 
 	// Decode the raw transaction bytes WhatsOnChain returned.
 	txBytesRaw, txParseErr := hex.DecodeString(rawTxHex)
 	if txParseErr != nil {
-		return failedScan(detail, "error", fmt.Sprintf("decode raw tx: %v", txParseErr))
+		return failedScan(detail, "error", "raw transaction is not valid hex")
 	}
 
 	// fetchRawTx trusts WhatsOnChain for the bytes themselves; verify
@@ -61,12 +61,12 @@ func (s *Scanner) prepare(ctx context.Context, utxo wocUTXO) (preparedCoin, Scan
 	// parse, the merkle proof fetch, the BEEF, the outpoint — is keyed
 	// off these same bytes, so this one check protects all of it.
 	if !fetchedTxMatches(txBytesRaw, utxo.TxHash) {
-		return failedScan(detail, "error", fmt.Sprintf("fetched tx bytes do not hash to requested %s", utxo.TxHash))
+		return failedScan(detail, "error", "raw transaction does not match its txid")
 	}
 
 	parsedTx, txParseErr := transaction.NewTransactionFromBytes(txBytesRaw)
 	if txParseErr != nil {
-		return failedScan(detail, "error", fmt.Sprintf("parse tx: %v", txParseErr))
+		return failedScan(detail, "error", "raw transaction could not be parsed")
 	}
 
 	// Fetch merkle proof (tries ARC then WoC TSC fallback)
@@ -75,13 +75,13 @@ func (s *Scanner) prepare(ctx context.Context, utxo wocUTXO) (preparedCoin, Scan
 	}
 	merkleHex, err := s.fetchMerkleProof(ctx, utxo.TxHash, uint32(utxo.Height))
 	if err != nil {
-		return failedScan(detail, "error", fmt.Sprintf("fetch merkle proof: %v", err))
+		return failedScan(detail, "error", "proof unavailable")
 	}
 
 	// Build BEEF from parsed tx + merkle path
 	beefBytes, err := buildBEEFFromTx(parsedTx, merkleHex)
 	if err != nil {
-		return failedScan(detail, "error", fmt.Sprintf("build BEEF: %v", err))
+		return failedScan(detail, "error", "could not build BEEF")
 	}
 	return preparedCoin{utxo: utxo, tx: parsedTx, beef: beefBytes}, detail, true
 }
@@ -113,7 +113,7 @@ func (s *Scanner) insert(ctx context.Context, target scanTarget, coin preparedCo
 	}
 	if err != nil {
 		detail.Status = "error"
-		detail.Error = fmt.Sprintf("internalize: %v", err)
+		detail.Error = "could not internalize coin"
 		result.Errors++
 		return
 	}

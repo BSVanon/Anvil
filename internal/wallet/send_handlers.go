@@ -8,9 +8,12 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/addrcheck"
+	"github.com/BSVanon/Anvil/internal/publicerr"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/p2pkh"
 	sdk "github.com/bsv-blockchain/go-sdk/wallet"
 )
+
+var errWalletScan = publicerr.NewCoded("scan_failed", http.StatusInternalServerError, "wallet scan failed")
 
 // handleSend builds and signs a payment transaction.
 // POST /wallet/send
@@ -154,8 +157,9 @@ func (nw *NodeWallet) handleScan(w http.ResponseWriter, r *http.Request) {
 		result, err = nw.scanner.Scan(r.Context())
 	}
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": fmt.Sprintf("scan failed: %v", err),
+		writeJSON(w, errWalletScan.HTTPStatus(), map[string]string{
+			"code":  errWalletScan.PublicCode(),
+			"error": errWalletScan.PublicMessage(),
 		})
 		return
 	}

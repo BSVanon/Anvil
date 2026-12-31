@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,7 +57,18 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, checks
 	if inner {
 		installTestOHTTP(t, srv, ohttpgateway.Options{}, 0, 0)
 	}
-	outer := httptest.NewUnstartedServer(srv.Handler())
+	if inner && checks.wrapHandler != nil {
+		// OHTTP dispatches inner requests through the server's own mux.
+		mux := http.NewServeMux()
+		mux.Handle(logLeakAuthPath, checks.wrapHandler(srv, srv.mux))
+		mux.Handle("/", srv.mux)
+		srv.mux = mux
+	}
+	handler := srv.Handler()
+	if checks.wrapHandler != nil {
+		handler = checks.wrapHandler(srv, handler)
+	}
+	outer := httptest.NewUnstartedServer(handler)
 	outer.Config.ErrorLog = capture.ErrorLog()
 	outer.Start()
 	defer outer.Close()
@@ -112,6 +124,7 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, checks
 	}
 	outer.Close()
 	found := append(headers.findings(t, s, response.Header, identity), s.Find("body", body)...)
+	found = append(found, logLeakTrailerFindings(s, headers.trailers)...)
 	checkLogLeak(t, id, append(found, s.InOutput(capture.Finish())...))
 	if variant == "success" {
 		checks.success(t, headers.wire, len(recorded))
@@ -121,11 +134,24 @@ func logLeakSidecarCall(t *testing.T, method, variant string, inner bool, checks
 // AuthFetch exposes a synthetic response after signature verification.
 // Capture the transport headers before the SDK reduces them to identity.
 type logLeakSignedHeaders struct {
-	t         *testing.T
-	sentinels *testlog.Sentinels
-	path      string
+	t              *testing.T
+	sentinels      *testlog.Sentinels
+	path           string
+	checkHandshake func(*http.Response, string, string) error
+	// fail records a rejected request audit on the test; nil means t.Errorf.
+	fail      func(format string, args ...any)
 	mu        sync.Mutex
+	peerNonce string
 	wire      http.Header
+	trailers  []http.Header
+}
+
+func (h *logLeakSignedHeaders) recordFailure(format string, args ...any) {
+	if h.fail != nil {
+		h.fail(format, args...)
+		return
+	}
+	h.t.Errorf(format, args...)
 }
 
 func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
@@ -134,9 +160,23 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 	}
 	return testlog.TransportFunc(func(r *http.Request) (*http.Response, error) {
 		r = r.WithContext(logLeakOuterResponseContext(r.Context(), h.t, h.sentinels))
-		if r.URL.Path == h.path {
+		setup := r.Method == http.MethodPost && r.URL.Path == logLeakAuthPath
+		var nonce, identity string
+		if setup || r.URL.Path == h.path {
 			r.Header = r.Header.Clone()
 			r.Header.Set("Referer", "https://client.example/"+h.sentinels.Referer)
+		}
+		if setup {
+			var err error
+			nonce, identity, err = auditLogLeakHandshakeRequest(r, h.sentinels)
+			if err != nil {
+				// Record the failure on the test as well: AuthFetch retries a
+				// handshake whose error mentions a missing session, which
+				// would otherwise hide a rejected audit behind a clean retry.
+				h.recordFailure("setup handshake request audit: %v", err)
+				return nil, err
+			}
+		} else if r.URL.Path == h.path {
 			app := r.Clone(r.Context())
 			// The SDK adds these seven headers to general messages
 			// (auth/transports/simplified_http_transport.go).
@@ -145,17 +185,40 @@ func (h *logLeakSignedHeaders) wrap(base http.RoundTripper) http.RoundTripper {
 			}
 			// AuthFetch dispatches transport calls on its own goroutine.
 			if err := validateLogLeakRequest(app, *h.sentinels); err != nil {
+				h.recordFailure("signed request audit: %v", err)
 				return nil, err
 			}
 			r.Body = app.Body
 		}
 		res, err := base.RoundTrip(r)
-		if err == nil && r.URL.Path == h.path {
+		if err != nil || (!setup && r.URL.Path != h.path) {
+			return res, err
+		}
+		if setup && h.checkHandshake != nil {
+			if err := h.checkHandshake(res, nonce, identity); err != nil {
+				return nil, err
+			}
+		} else {
+			// net/http populates trailer values at EOF. AuthFetch exposes a
+			// synthetic response, so capture the wire trailers here.
+			body, err := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if err != nil {
+				return nil, err
+			}
+			res.Body = io.NopCloser(bytes.NewReader(body))
 			h.mu.Lock()
-			h.wire = res.Header.Clone()
+			h.trailers = append(h.trailers, res.Trailer.Clone())
 			h.mu.Unlock()
 		}
-		return res, err
+		h.mu.Lock()
+		if setup {
+			h.peerNonce = nonce
+		} else {
+			h.wire = res.Header.Clone()
+		}
+		h.mu.Unlock()
+		return res, nil
 	})
 }
 
@@ -170,5 +233,14 @@ func (h *logLeakSignedHeaders) findings(t *testing.T, s testlog.Sentinels, verif
 	defer h.mu.Unlock()
 	require.NotEmpty(t, h.wire.Get("X-Bsv-Auth-Signature"))
 	require.Equal(t, identity, verified.Get("X-Bsv-Auth-Identity-Key"))
-	return append(s.InHeaders(h.wire), s.InHeaders(verified)...)
+	found := logLeakSignedResponseFindings(s, h.wire, h.peerNonce)
+	return append(found, logLeakSignedResponseFindings(s, verified, h.peerNonce)...)
+}
+
+func logLeakTrailerFindings(s testlog.Sentinels, trailers []http.Header) []testlog.Finding {
+	var found []testlog.Finding
+	for _, trailer := range trailers {
+		found = append(found, s.InHeaders(trailer)...)
+	}
+	return found
 }

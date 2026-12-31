@@ -13,6 +13,7 @@ type logLeakProbeChecks struct {
 	pattern                               string
 	row                                   logLeakRoute
 	required, passed, successes, refusals int
+	wrapHandler                           func(*Server, http.Handler) http.Handler
 }
 
 func (c *logLeakProbeChecks) run(t *testing.T, name string, check func(*testing.T)) {

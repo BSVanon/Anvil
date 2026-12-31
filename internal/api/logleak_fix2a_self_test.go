@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +17,9 @@ import (
 func TestLogLeakG2cSignedAuditFramingHeaders(t *testing.T) {
 	s := testlog.For(t.Name())
 	const path = "/member/requestSyncResponse"
-	headers := &logLeakSignedHeaders{path: path, t: t, sentinels: &s}
+	var failures []string
+	headers := &logLeakSignedHeaders{path: path, t: t, sentinels: &s,
+		fail: func(format string, args ...any) { failures = append(failures, fmt.Sprintf(format, args...)) }}
 	reached := false
 	transport := headers.wrap(testlog.TransportFunc(func(r *http.Request) (*http.Response, error) {
 		reached = true
@@ -37,6 +40,8 @@ func TestLogLeakG2cSignedAuditFramingHeaders(t *testing.T) {
 	r.Header.Set("X-Bsv-Auth-Probe", "unregistered-fixture-header")
 	_, err := transport.RoundTrip(r)
 	require.ErrorContains(t, err, "untracked header x-bsv-auth-probe")
+	require.Len(t, failures, 1, "the rejected audit is recorded on the test")
+	require.Contains(t, failures[0], "untracked header x-bsv-auth-probe")
 	require.False(t, reached)
 
 	resp, err := transport.RoundTrip(request())
@@ -95,7 +100,9 @@ func TestLogLeakG2cOuterHandshakeAndConfigHeaders(t *testing.T) {
 				logLeakOHTTP(t, srv, handler, r, w)
 				return w.Result(), nil
 			}))
-			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/.well-known/auth", nil)
+			body := `{"initialNonce":"fixture-client-nonce","identityKey":"fixture-client-identity"}`
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, logLeakAuthPath, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
 			resp, err := transport.RoundTrip(req)
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())

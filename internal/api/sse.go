@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 
@@ -101,15 +102,10 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		write = func(data string) error { return writeScopedSSE(r.Context(), w, data) }
 	}
 
-	// If reconnecting with Last-Event-ID, warn about potential gap. Always
-	// flush at least once (reconnectMsg == "" when there's nothing to warn
-	// about) under a fresh write deadline (sse_deadline.go) — a stalled
-	// client that never reads must not block here forever.
-	reconnectMsg := ""
-	if lastID := r.Header.Get("Last-Event-ID"); lastID != "" {
-		reconnectMsg = fmt.Sprintf(": reconnected after id %s — events between disconnect and reconnect may be lost; use GET /data?since=TIMESTAMP to backfill\n\n", lastID)
-	}
-	if err := write(reconnectMsg); err != nil {
+	// Warn reconnecting clients about potential gaps. Always flush under
+	// a fresh write deadline, including on first connect.
+	const backfill = "events between disconnect and reconnect may be lost; use GET /data?since=TIMESTAMP to backfill"
+	if err := write(sseReconnectComment(r.Header.Get("Last-Event-ID"), backfill)); err != nil {
 		return
 	}
 
@@ -151,6 +147,17 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// sseReconnectComment keeps arbitrary header bytes out of the stream.
+func sseReconnectComment(lastID, backfill string) string {
+	if lastID == "" {
+		return ""
+	}
+	if id, err := strconv.ParseInt(lastID, 10, 64); err == nil {
+		return fmt.Sprintf(": reconnected after id %d — %s\n\n", id, backfill)
+	}
+	return ": reconnected — " + backfill + "\n\n"
 }
 
 func (s *Server) envelopeVisibleToSubscriber(env *envelope.Envelope, authed bool) bool {

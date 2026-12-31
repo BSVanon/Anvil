@@ -24,14 +24,17 @@ type logLeakRequestValue struct {
 }
 
 // Audit the application request before transport framing adds its own values.
-func auditLogLeakRequest(t *testing.T, r *http.Request, s *testlog.Sentinels) {
+func auditLogLeakRequest(t *testing.T, r *http.Request, s *testlog.Sentinels) []logLeakRequestValue {
 	t.Helper()
-	require.NoError(t, validateLogLeakRequest(r, *s))
+	values, err := logLeakRequestValues(r, *s)
+	require.NoError(t, err)
+	require.NoError(t, checkLogLeakRequestValues(values, *s))
 	watchLogLeakOuterResponse(t, r, s)
+	return values
 }
 
 func validateLogLeakRequest(r *http.Request, s testlog.Sentinels) error {
-	values, err := logLeakRequestValues(r)
+	values, err := logLeakRequestValues(r, s)
 	if err != nil {
 		return err
 	}
@@ -41,7 +44,9 @@ func validateLogLeakRequest(r *http.Request, s testlog.Sentinels) error {
 func checkLogLeakRequestValues(values []logLeakRequestValue, s testlog.Sentinels) error {
 	marked := make(map[string]bool)
 	for _, v := range values {
-		marked[v.surface] = marked[v.surface] || s.ContainsSentinel(v.value)
+		// SDK-generated values can carry an exact marker instead of a
+		// synthetic sentinel. Both are tracked by the response and log scans.
+		marked[v.surface] = marked[v.surface] || s.HasExact(v.value) || s.ContainsSentinel(v.value)
 	}
 	var problems []string
 	for _, v := range values {
@@ -66,7 +71,7 @@ func checkLogLeakRequestValues(values []logLeakRequestValue, s testlog.Sentinels
 	return nil
 }
 
-func logLeakRequestValues(r *http.Request) ([]logLeakRequestValue, error) {
+func logLeakRequestValues(r *http.Request, s testlog.Sentinels) ([]logLeakRequestValue, error) {
 	var values []logLeakRequestValue
 	add := func(surface string, fields map[string][]string) {
 		for name, list := range fields {
@@ -139,7 +144,7 @@ func logLeakRequestValues(r *http.Request) ([]logLeakRequestValue, error) {
 	case json.Valid(body):
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
-		logLeakJSONRequestValues(decoder, "", &values)
+		logLeakJSONRequestValues(decoder, body, "", s, &values)
 	case len(body) > 0:
 		values = append(values, logLeakRequestValue{"body", "", string(body)})
 	}
@@ -166,7 +171,7 @@ func registerLogLeakBinaryRequest(s *testlog.Sentinels, body []byte) {
 }
 
 // The decoder walks each occurrence, including duplicate member names.
-func logLeakJSONRequestValues(d *json.Decoder, field string, values *[]logLeakRequestValue) {
+func logLeakJSONRequestValues(d *json.Decoder, body []byte, field string, s testlog.Sentinels, values *[]logLeakRequestValue) {
 	token, _ := d.Token() // Called after validating the document.
 	switch token {
 	case json.Delim('{'):
@@ -176,14 +181,20 @@ func logLeakJSONRequestValues(d *json.Decoder, field string, values *[]logLeakRe
 			if field != "" {
 				name = field + "." + name
 			}
-			logLeakJSONRequestValues(d, name, values)
+			logLeakJSONRequestValues(d, body, name, s, values)
 		}
 		_, _ = d.Token()
 	case json.Delim('['):
+		start, first := d.InputOffset()-1, len(*values)
 		for d.More() {
-			logLeakJSONRequestValues(d, field+".*", values)
+			logLeakJSONRequestValues(d, body, field+".*", s, values)
 		}
 		_, _ = d.Token()
+		// An explicitly registered byte array is one wire value. Ordinary
+		// arrays and any byte array with changed bytes still audit each leaf.
+		if wire := string(body[start:d.InputOffset()]); s.HasByteArray(wire) {
+			*values = append((*values)[:first], logLeakRequestValue{"body", field, wire})
+		}
 	default:
 		*values = append(*values, logLeakRequestValue{"body", field, fmt.Sprint(token)})
 	}
