@@ -9,7 +9,6 @@ import (
 	"errors"
 	"math"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -286,7 +285,7 @@ func TestIdentityEvidenceSequenceRepair(t *testing.T) {
 }
 
 func TestIdentityEvidencePendingSpend(t *testing.T) {
-	for _, name := range []string{"missing", "corrupt", "read-rid", "read-gone"} {
+	for _, name := range []string{"missing", "corrupt", "read-rid", "read-rvo", "read-gone"} {
 		t.Run(name, func(t *testing.T) {
 			db, err := leveldb.OpenFile(filepath.Join(t.TempDir(), "db"), nil)
 			require.NoError(t, err)
@@ -296,7 +295,7 @@ func TestIdentityEvidencePendingSpend(t *testing.T) {
 			ctx := t.Context()
 			beef, op := evidenceBEEF(t, evidenceCertificate(t, 3))
 			require.NoError(t, store.InsertOutputs(ctx, identityTopic, &op.Txid, []uint32{0}, nil, beef, nil))
-			id := strings.Repeat("a", 64)
+			id := evidenceRID(t, db, op)
 			rid := []byte(identityPrefix + "rid:" + op.Txid.String() + ":0")
 			switch name {
 			case "missing":
@@ -305,8 +304,9 @@ func TestIdentityEvidencePendingSpend(t *testing.T) {
 				require.NoError(t, db.Put(rid, []byte("corrupt"), nil))
 			case "read-rid":
 				faults.failedRead = rid
+			case "read-rvo":
+				faults.failedRead = []byte(identityPrefix + "rvo:" + id + ":" + op.Txid.String() + ":0")
 			case "read-gone":
-				require.NoError(t, db.Put(rid, []byte(id), nil))
 				faults.failedRead = []byte(identityPrefix + "rgone:" + id)
 			}
 			before := readEvidenceRows(t, db)

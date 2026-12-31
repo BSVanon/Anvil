@@ -12,14 +12,9 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
-	"github.com/bsv-blockchain/go-sdk/auth/certificates"
-	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
-	"github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
 )
@@ -43,7 +38,7 @@ func TestIdentityAdmissionClassifiesRawReadError(t *testing.T) {
 	s := newIdentityLookup(t)
 	subject, _ := ec.PrivateKeyFromBytes([]byte{3})
 	certifier, _ := ec.PrivateKeyFromBytes([]byte{4})
-	payload := buildIdentityAdmitPayload(t, subject, certifier, 1, 2)
+	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 1, 2)
 	_, txid, err := loadFocusTx(payload.AtomicBEEF)
 	require.NoError(t, err)
 	primary := itemKey(identityItemPrefix, txid, payload.OutputIndex)
@@ -75,68 +70,14 @@ func identityPlaceholder32(seed byte) string {
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
-// buildIdentityAdmitPayload constructs an OutputAdmittedByTopic with a
-// real atomic BEEF wrapping a tx whose output #0 is a PushDrop output
-// embedding a signed identity Certificate (subject + certifier). The
-// Identity admit path will cert.Verify() this and admit if valid.
-func buildIdentityAdmitPayload(t *testing.T, subject, certifier *ec.PrivateKey, typeSeed, serialSeed byte) *engine.OutputAdmittedByTopic {
+// buildIdentityAdmitPayload stores the live primary before delivering its callback.
+func buildIdentityAdmitPayload(t *testing.T, s *IdentityLookupService, subject, certifier *ec.PrivateKey, typeSeed, serialSeed byte) *engine.OutputAdmittedByTopic {
 	t.Helper()
-	certifierWallet, err := wallet.NewCompletedProtoWallet(certifier)
-	if err != nil {
-		t.Fatalf("certifier wallet: %v", err)
-	}
-	revHash, _ := chainhash.NewHashFromHex("0000000000000000000000000000000000000000000000000000000000000000")
-	cert := &certificates.Certificate{
-		Type:               wallet.StringBase64(identityPlaceholder32(typeSeed)),
-		SerialNumber:       wallet.StringBase64(identityPlaceholder32(serialSeed)),
-		Subject:            *subject.PubKey(),
-		Certifier:          *certifier.PubKey(),
-		RevocationOutpoint: &transaction.Outpoint{Txid: *revHash, Index: 0},
-		Fields:             map[wallet.CertificateFieldNameUnder50Bytes]wallet.StringBase64{},
-	}
-	if err := cert.Sign(context.Background(), certifierWallet); err != nil {
-		t.Fatalf("cert.Sign: %v", err)
-	}
-	certJSON, err := json.Marshal(cert)
-	if err != nil {
-		t.Fatalf("marshal cert: %v", err)
-	}
-
-	// Build a PushDrop script wrapping the JSON cert at field[0].
-	lockPriv, _ := ec.NewPrivateKey()
-	lockWallet, _ := wallet.NewCompletedProtoWallet(lockPriv)
-	pd := &pushdrop.PushDrop{Wallet: lockWallet}
-	s, err := pd.Lock(
-		context.Background(),
-		[][]byte{certJSON, {0x00}},
-		wallet.Protocol{SecurityLevel: wallet.SecurityLevelEveryAppAndCounterparty, Protocol: "identity"},
-		"1",
-		wallet.Counterparty{Type: wallet.CounterpartyTypeSelf},
-		false, false, pushdrop.LockBefore,
-	)
-	if err != nil {
-		t.Fatalf("PushDrop Lock: %v", err)
-	}
-
-	tx := transaction.NewTransaction()
-	sb := s.Bytes()
-	out := script.Script(sb)
-	tx.AddOutput(&transaction.TransactionOutput{LockingScript: &out, Satoshis: 1})
-
-	beef, err := transaction.NewBeefFromTransaction(tx)
-	if err != nil {
-		t.Fatalf("NewBeefFromTransaction: %v", err)
-	}
-	txid := tx.TxID()
-	atomicBytes, err := beef.AtomicBytes(txid)
-	if err != nil {
-		t.Fatalf("AtomicBytes: %v", err)
-	}
-	return &engine.OutputAdmittedByTopic{
-		Topic:       topics.IdentityTopicName,
-		OutputIndex: 0,
-		AtomicBEEF:  atomicBytes,
-	}
+	tx, _ := signedIdentityFixture(t, subject, certifier, identityPlaceholder32(typeSeed), serialSeed)
+	beef, op := writerBEEF(t, tx)
+	require.NoError(t, s.writer.store.InsertOutputs(t.Context(), topics.IdentityTopicName, &op.Txid, []uint32{0}, nil, beef, nil))
+	event, _ := identityEventPayload(t, tx)
+	return event
 }
 
 func outpointFromIdentityPayload(t *testing.T, p *engine.OutputAdmittedByTopic) *transaction.Outpoint {
@@ -156,7 +97,7 @@ func TestIdentity_AdmitAndLookupByIdentityKey(t *testing.T) {
 	s := newIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
-	payload := buildIdentityAdmitPayload(t, subject, certifier, 0x10, 0x20)
+	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x10, 0x20)
 
 	if err := s.OutputAdmittedByTopic(ctx, payload); err != nil {
 		t.Fatalf("admit: %v", err)
@@ -192,7 +133,7 @@ func TestIdentity_LookupByCertifierKey(t *testing.T) {
 	s := newIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
-	payload := buildIdentityAdmitPayload(t, subject, certifier, 0x11, 0x21)
+	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x11, 0x21)
 	if err := s.OutputAdmittedByTopic(ctx, payload); err != nil {
 		t.Fatalf("admit: %v", err)
 	}
@@ -221,10 +162,10 @@ func TestIdentity_LookupByIdentityAndCertifierFilters(t *testing.T) {
 	cert1, _ := ec.NewPrivateKey()
 	cert2, _ := ec.NewPrivateKey()
 
-	if err := s.OutputAdmittedByTopic(ctx, buildIdentityAdmitPayload(t, subject, cert1, 0x12, 0x22)); err != nil {
+	if err := s.OutputAdmittedByTopic(ctx, buildIdentityAdmitPayload(t, s, subject, cert1, 0x12, 0x22)); err != nil {
 		t.Fatalf("admit cert1: %v", err)
 	}
-	if err := s.OutputAdmittedByTopic(ctx, buildIdentityAdmitPayload(t, subject, cert2, 0x13, 0x23)); err != nil {
+	if err := s.OutputAdmittedByTopic(ctx, buildIdentityAdmitPayload(t, s, subject, cert2, 0x13, 0x23)); err != nil {
 		t.Fatalf("admit cert2: %v", err)
 	}
 
@@ -295,7 +236,7 @@ func TestIdentity_OutputSpent_RemovesEntry(t *testing.T) {
 	s := newIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
-	payload := buildIdentityAdmitPayload(t, subject, certifier, 0x14, 0x24)
+	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x14, 0x24)
 	if err := s.OutputAdmittedByTopic(ctx, payload); err != nil {
 		t.Fatalf("admit: %v", err)
 	}
@@ -343,7 +284,7 @@ func TestIdentity_NonIdentityTopicIgnored(t *testing.T) {
 	s := newIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
-	payload := buildIdentityAdmitPayload(t, subject, certifier, 0x15, 0x25)
+	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x15, 0x25)
 	payload.Topic = "tm_uhrp"
 	if err := s.OutputAdmittedByTopic(ctx, payload); err != nil {
 		t.Fatalf("admit non-Identity: %v", err)

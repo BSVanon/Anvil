@@ -31,10 +31,14 @@ import (
 const writerIdentityTopic = topics.IdentityTopicName
 
 func writerCertificate(t *testing.T, typ string, seed byte) (*transaction.Transaction, identityRecordV2) {
-	t.Helper()
-	ctx := t.Context()
 	subject, _ := ec.PrivateKeyFromBytes([]byte{3})
 	certifier, _ := ec.PrivateKeyFromBytes([]byte{4})
+	return signedIdentityFixture(t, subject, certifier, typ, seed)
+}
+
+func signedIdentityFixture(t *testing.T, subject, certifier *ec.PrivateKey, typ string, seed byte) (*transaction.Transaction, identityRecordV2) {
+	t.Helper()
+	ctx := t.Context()
 	sw, err := wallet.NewCompletedProtoWallet(subject)
 	require.NoError(t, err)
 	cw, err := wallet.NewCompletedProtoWallet(certifier)

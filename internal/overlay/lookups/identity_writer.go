@@ -71,6 +71,26 @@ func (w *identityWriter) captureRevision() (storage.TopicRevision, error) {
 	return w.store.CaptureTopicRevision(topics.IdentityTopicName)
 }
 
+// applyEvent keeps the storage read and index decision in one writer section.
+// Engine storage can still change independently, so retry a stale batch once.
+func (w *identityWriter) applyEvent(change func(storage.TopicRevision) error) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+
+	var err error
+	for range 2 {
+		rev, captureErr := w.captureRevision()
+		if captureErr != nil {
+			return captureErr
+		}
+		err = change(rev)
+		if !errors.As(err, new(*identityRevisionConflict)) {
+			return err
+		}
+	}
+	return err
+}
+
 func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, rev storage.TopicRevision, keepTime bool) error {
 	return w.writeRecord(op, rec, rev, keepTime, false)
 }
@@ -79,24 +99,24 @@ func (w *identityWriter) writeRecord(op *transaction.Outpoint, rec identityRecor
 	if op == nil {
 		return errIdentityOrderKey
 	}
-	// Share the mutex with the legacy identity path until callbacks use this writer.
 	lookupIndexMu.Lock()
 	defer lookupIndexMu.Unlock()
 
 	suffix := string(itemKey("", &op.Txid, op.Index))
 	if !clearing {
-		_, present, err := w.readWithheld(suffix)
-		if err != nil {
+		if err := w.requireUnwithheld(suffix); err != nil {
 			return err
-		}
-		if present {
-			return errIdentityWithheld
 		}
 	}
 	state, err := w.store.OutputState(topics.IdentityTopicName, op)
 	if err != nil || state != storage.OutputLive {
 		return newIdentityOutputNotLive(state, err)
 	}
+	return w.writeLiveRecord(op, suffix, rec, rev, keepTime, clearing)
+}
+
+// writeLiveRecord takes a live output already checked under lookupIndexMu.
+func (w *identityWriter) writeLiveRecord(op *transaction.Outpoint, suffix string, rec identityRecordV2, rev storage.TopicRevision, keepTime, clearing bool) error {
 	raw, old, reverse, err := w.load(suffix)
 	if err != nil {
 		return err
@@ -284,8 +304,11 @@ func (w *identityWriter) commitWithEvidenceCleanup(rev storage.TopicRevision, ba
 	if evidence.found {
 		return errIdentityWriterEvidence
 	}
+	var corruptRID bool
 	if op != nil {
-		if err := w.appendEvidenceDeletes(batch, op, requireRevoked); err != nil {
+		var err error
+		corruptRID, err = w.appendEvidenceDeletes(batch, op, requireRevoked)
+		if err != nil {
 			return err
 		}
 	}
@@ -295,6 +318,9 @@ func (w *identityWriter) commitWithEvidenceCleanup(rev storage.TopicRevision, ba
 	}
 	if !committed {
 		return &identityRevisionConflict{}
+	}
+	if corruptRID {
+		identityRIDMismatch.Add(1)
 	}
 	return nil
 }

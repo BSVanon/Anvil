@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
-	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -24,6 +24,8 @@ const (
 	identityPendingPrefix = identityV2Prefix + "rpend:"
 )
 
+var identityRIDMismatch atomic.Uint64 // identity_rid_mismatch
+
 func init() {
 	storage.RegisterBatchAnnotator(topics.IdentityTopicName, identityPrefix, identityAdmissionEvidence)
 	storage.RegisterSpendAnnotator(topics.IdentityTopicName, identityPrefix, identitySpendEvidence(time.Now))
@@ -33,20 +35,31 @@ func identityEvidenceSuffix(txid chainhash.Hash, vout uint32) string {
 	return txid.String() + ":" + strconv.FormatUint(uint64(vout), 10)
 }
 
-func identityAdmissionEvidence(txid chainhash.Hash, vout uint32, lockingScript []byte) ([]storage.KV, error) {
+func identityRevelationIDFromScript(lockingScript []byte) (string, error) {
 	cert, err := topics.ParseIdentityLockingScript(lockingScript)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	digest, err := topics.IdentityRevelationID(cert)
 	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(digest[:]), nil
+}
+
+func identityRVOKey(id, suffix string) string {
+	return identityRVOPrefix + id + ":" + suffix
+}
+
+func identityAdmissionEvidence(txid chainhash.Hash, vout uint32, lockingScript []byte) ([]storage.KV, error) {
+	id, err := identityRevelationIDFromScript(lockingScript)
+	if err != nil {
 		return nil, err
 	}
-	id := hex.EncodeToString(digest[:])
 	suffix := identityEvidenceSuffix(txid, vout)
 	return []storage.KV{
 		{Key: []byte(identityRIDPrefix + suffix), Value: []byte(id)},
-		{Key: []byte(identityRVOPrefix + id + ":" + suffix)},
+		{Key: []byte(identityRVOKey(id, suffix))},
 	}, nil
 }
 
@@ -58,10 +71,17 @@ func identitySpendEvidence(now func() time.Time) storage.SpendAnnotator {
 			return nil, err
 		}
 		id := string(rid)
-		if errors.Is(err, leveldb.ErrNotFound) || len(id) != 64 || strings.ContainsAny(id, "ABCDEF") {
-			return []storage.KV{{Key: []byte(identityPendingPrefix + suffix)}}, nil
+		var paired bool
+		if err == nil && isIdentityHex(id, 64) {
+			paired, err = r.Has([]byte(identityRVOKey(id, suffix)))
+			if err != nil {
+				return nil, err
+			}
+			if !paired {
+				identityRIDMismatch.Add(1)
+			}
 		}
-		if _, err := hex.DecodeString(id); err != nil {
+		if !paired {
 			return []storage.KV{{Key: []byte(identityPendingPrefix + suffix)}}, nil
 		}
 		key := []byte(identityGonePrefix + id)

@@ -11,7 +11,7 @@ package lookups
 // Queries support identityKey, certifierKey, and outpoint. The
 // attributes-based query (paymail handle resolution) requires keyring
 // + public-attribute decryption which is deferred per the identity.go
-// admission-side note. The primary path (resolve by
+// lookup contract below. The primary path (resolve by
 // identityKey) is fully supported.
 
 import (
@@ -84,69 +84,6 @@ var _ engine.LookupService = (*IdentityLookupService)(nil)
 
 // --- event handlers --------------------------------------------------------
 
-// OutputAdmittedByTopic indexes a freshly-admitted identity cert.
-func (s *IdentityLookupService) OutputAdmittedByTopic(ctx context.Context, payload *engine.OutputAdmittedByTopic) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if payload == nil || payload.Topic != topics.IdentityTopicName {
-		return nil
-	}
-	tx, focusTxid, err := loadFocusTx(payload.AtomicBEEF)
-	if err != nil {
-		return fmt.Errorf("identity lookup: %w", err)
-	}
-	if int(payload.OutputIndex) >= len(tx.Outputs) {
-		return lookupguard.ErrAdmissionVout
-	}
-	if present, err := hasBootAdmission(ctx, s.db, itemKey(identityItemPrefix, focusTxid, payload.OutputIndex)); present || err != nil {
-		return err
-	}
-	out := tx.Outputs[payload.OutputIndex]
-	if out.LockingScript == nil {
-		return nil
-	}
-	entry, err := topics.ParseIdentityOutput(ctx, out.LockingScript.Bytes())
-	if err != nil || entry == nil {
-		// Admission already verified the signature; a re-parse miss
-		// here is non-fatal.
-		return nil
-	}
-	lookupIndexMu.Lock()
-	defer lookupIndexMu.Unlock()
-	primary := itemKey(identityItemPrefix, focusTxid, payload.OutputIndex)
-	exists, err := storage.ReadResult(s.db.Has(primary, nil))
-	if err != nil {
-		return fmt.Errorf("identity lookup: check primary: %w", err)
-	}
-	if exists {
-		return nil
-	}
-	rec := identityRecord{
-		IdentityKey:  strings.ToLower(entry.IdentityKey),
-		CertifierKey: strings.ToLower(entry.CertifierKey),
-		CertType:     entry.CertType,
-		SerialNumber: entry.SerialNumber,
-		AdmittedAt:   nowUnixNano(),
-	}
-	body, err := json.Marshal(&rec)
-	if err != nil {
-		return lookupguard.ErrLookupEncoding
-	}
-	batch := new(leveldb.Batch)
-	batch.Put(primary, body)
-	if rec.IdentityKey != "" {
-		batch.Put(identityHashKey(identityKeyIndexPrefix, rec.IdentityKey, focusTxid, payload.OutputIndex), nil)
-	}
-	if rec.CertifierKey != "" {
-		batch.Put(identityHashKey(identityCertIndexPrefix, rec.CertifierKey, focusTxid, payload.OutputIndex), nil)
-	}
-	if err := s.db.Write(batch, nil); err != nil {
-		return fmt.Errorf("identity lookup: write index: %w", err)
-	}
-	return nil
-}
-
 // OutputSpent removes the record on cert rotation.
 func (s *IdentityLookupService) OutputSpent(ctx context.Context, payload *engine.OutputSpent) error {
 	if err := ctx.Err(); err != nil {
@@ -155,7 +92,7 @@ func (s *IdentityLookupService) OutputSpent(ctx context.Context, payload *engine
 	if payload == nil || payload.Topic != topics.IdentityTopicName || payload.Outpoint == nil {
 		return nil
 	}
-	return s.removeOutpoint(&payload.Outpoint.Txid, payload.Outpoint.Index)
+	return s.writer.removeOutpoint(payload.Outpoint)
 }
 
 // OutputNoLongerRetainedInHistory is treated like OutputSpent.
@@ -166,18 +103,7 @@ func (s *IdentityLookupService) OutputNoLongerRetainedInHistory(ctx context.Cont
 	if topic != topics.IdentityTopicName || outpoint == nil {
 		return nil
 	}
-	return s.removeOutpoint(&outpoint.Txid, outpoint.Index)
-}
-
-// OutputEvicted removes the record regardless of topic.
-func (s *IdentityLookupService) OutputEvicted(ctx context.Context, outpoint *transaction.Outpoint) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if outpoint == nil {
-		return nil
-	}
-	return s.removeOutpoint(&outpoint.Txid, outpoint.Index)
+	return s.writer.removeOutpoint(outpoint)
 }
 
 // OutputBlockHeightUpdated is a no-op.
@@ -306,36 +232,6 @@ func (s *IdentityLookupService) findAllByHash(prefix, hashHex, filterCertifier s
 		out = append(out, c.op)
 	}
 	return out, nil
-}
-
-// removeOutpoint deletes record + both secondary indexes.
-func (s *IdentityLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
-	lookupIndexMu.Lock()
-	defer lookupIndexMu.Unlock()
-	primary := itemKey(identityItemPrefix, txid, vout)
-	body, err := storage.ReadResult(s.db.Get(primary, nil))
-	if err != nil {
-		if errors.Is(err, leveldb.ErrNotFound) {
-			return nil
-		}
-		return fmt.Errorf("identity lookup: read for remove: %w", err)
-	}
-	var rec identityRecord
-	if err := json.Unmarshal(body, &rec); err != nil {
-		return s.db.Delete(primary, nil)
-	}
-	batch := new(leveldb.Batch)
-	batch.Delete(primary)
-	if rec.IdentityKey != "" {
-		batch.Delete(identityHashKey(identityKeyIndexPrefix, rec.IdentityKey, txid, vout))
-	}
-	if rec.CertifierKey != "" {
-		batch.Delete(identityHashKey(identityCertIndexPrefix, rec.CertifierKey, txid, vout))
-	}
-	if err := s.db.Write(batch, nil); err != nil {
-		return fmt.Errorf("identity lookup: delete batch: %w", err)
-	}
-	return nil
 }
 
 // identityHashKey produces <prefix><hash>:<txid>:<vout>.

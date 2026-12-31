@@ -41,3 +41,11 @@ func (w *identityWriter) readWithheld(suffix string) (code identityWithholdCode,
 	code, _ = decodeIdentityWithheld(body)
 	return code, true, nil
 }
+
+func (w *identityWriter) requireUnwithheld(suffix string) error {
+	_, present, err := w.readWithheld(suffix)
+	if err == nil && present {
+		return errIdentityWithheld
+	}
+	return err
+}

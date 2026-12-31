@@ -2,6 +2,7 @@ package lookups
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -17,7 +18,10 @@ const (
 	identityRefused            identityWithholdCode = "refused"
 )
 
-var errIdentityWithholdCode = errors.New("invalid identity withholding code")
+var (
+	errIdentityWithholdCode = errors.New("invalid identity withholding code")
+	errIdentityTombstone    = errors.New("invalid identity tombstone time")
+)
 
 type identityWithheldMark struct {
 	Code identityWithholdCode `json:"code"`
@@ -28,6 +32,12 @@ type identityTombstone struct {
 }
 
 func (w *identityWriter) withhold(op *transaction.Outpoint, code identityWithholdCode, alsoNotCurrent bool, rev storage.TopicRevision) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	return w.withholdLocked(op, code, alsoNotCurrent, rev)
+}
+
+func (w *identityWriter) withholdLocked(op *transaction.Outpoint, code identityWithholdCode, alsoNotCurrent bool, rev storage.TopicRevision) error {
 	if op == nil {
 		return errIdentityOrderKey
 	}
@@ -38,9 +48,6 @@ func (w *identityWriter) withhold(op *transaction.Outpoint, code identityWithhol
 	if err != nil {
 		return err
 	}
-
-	lookupIndexMu.Lock()
-	defer lookupIndexMu.Unlock()
 
 	suffix := identityEvidenceSuffix(op.Txid, op.Index)
 	batch := new(leveldb.Batch)
@@ -59,11 +66,18 @@ func (w *identityWriter) clear(op *transaction.Outpoint, rec identityRecordV2, r
 }
 
 func (w *identityWriter) remove(op *transaction.Outpoint, tombstone *identityTombstone, rev storage.TopicRevision, evict bool) error {
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	return w.removeLocked(op, tombstone, rev, evict)
+}
+
+func (w *identityWriter) removeLocked(op *transaction.Outpoint, tombstone *identityTombstone, rev storage.TopicRevision, evict bool) error {
 	if op == nil {
 		return errIdentityOrderKey
 	}
-	lookupIndexMu.Lock()
-	defer lookupIndexMu.Unlock()
+	if tombstone != nil && tombstone.At < 0 {
+		return errIdentityTombstone
+	}
 
 	suffix := identityEvidenceSuffix(op.Txid, op.Index)
 	batch := new(leveldb.Batch)
@@ -112,30 +126,49 @@ func (w *identityWriter) dropEvidence(op *transaction.Outpoint, rev storage.Topi
 
 // appendEvidenceDeletes runs only after the rest of the batch passes the
 // evidence guard. The revision check fences changes to rid by storage.
-func (w *identityWriter) appendEvidenceDeletes(batch *leveldb.Batch, op *transaction.Outpoint, requireRevoked bool) error {
+func (w *identityWriter) appendEvidenceDeletes(batch *leveldb.Batch, op *transaction.Outpoint, requireRevoked bool) (corruptRID bool, err error) {
 	suffix := identityEvidenceSuffix(op.Txid, op.Index)
 	ridKey := identityRIDPrefix + suffix
 	rid, err := w.get(ridKey)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if rid == nil && !requireRevoked {
-		return nil
+		return false, nil
 	}
 	id := string(rid)
-	if !isIdentityHex(id, 64) {
-		return errIdentityWriterEvidence
+	rvoKey := identityRVOKey(id, suffix)
+	validRID := isIdentityHex(id, 64)
+	if validRID && !requireRevoked {
+		pair, err := w.get(rvoKey)
+		if err != nil {
+			return false, err
+		}
+		validRID = pair != nil
+	}
+	if !validRID {
+		if requireRevoked {
+			return false, errIdentityWriterEvidence
+		}
+		batch.Delete([]byte(ridKey))
+		err := scanPrefix(w.db, []byte(identityRVOPrefix), func(key, _ []byte) error {
+			if strings.HasSuffix(string(key), ":"+suffix) {
+				batch.Delete(key)
+			}
+			return nil
+		})
+		return true, err
 	}
 	if requireRevoked {
 		tombstone, err := w.get(identityGonePrefix + id)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if tombstone == nil {
-			return errIdentityWriterEvidence
+			return false, errIdentityWriterEvidence
 		}
 	}
 	batch.Delete([]byte(ridKey))
-	batch.Delete([]byte(identityRVOPrefix + id + ":" + suffix))
-	return nil
+	batch.Delete([]byte(rvoKey))
+	return false, nil
 }
