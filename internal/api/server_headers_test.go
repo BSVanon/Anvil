@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	p2pchainhash "github.com/libsv/go-p2p/chaincfg/chainhash"
 	"github.com/libsv/go-p2p/wire"
@@ -52,6 +53,9 @@ func addServerTestChain(t *testing.T, srv *Server, n int) uint32 {
 	hdrs := make([]*wire.BlockHeader, 0, n)
 	for i := 0; i < n; i++ {
 		hdr := wire.NewBlockHeader(1, prevHash, merkle, 0x1d00ffff, uint32(i))
+		// NewBlockHeader stamps the wall clock; a fixed time keeps the
+		// chain, and every body built from it, the same on every run.
+		hdr.Timestamp = time.Unix(1_700_000_000+int64(i)*600, 0)
 		hdrs = append(hdrs, hdr)
 		h := hdr.BlockHash()
 		prevHash = &h
