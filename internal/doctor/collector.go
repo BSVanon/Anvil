@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/BSVanon/Anvil/internal/updatepolicy"
 )
@@ -83,6 +84,7 @@ type Inputs struct {
 	SidecarStateCode    string
 	SidecarHeld         sidecar.HeldEnvelopeTopics // envelope topics held while the state is unavailable
 	LocalResults        []Result
+	IdentityEvidence    func() health.IdentityEvidenceStatus
 	RootObservation     []Result
 	KnownSecrets        []string
 

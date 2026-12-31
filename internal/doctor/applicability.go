@@ -29,6 +29,9 @@ func gatewayAllowedPeers(inputs Inputs) Result {
 }
 
 func collectApplicability(inputs Inputs, put func(Result)) {
+	if inputs.IdentityEvidence != nil {
+		put(identityEvidenceResult(inputs.IdentityEvidence()))
+	}
 	if !inputs.WalletConfigured {
 		for _, id := range []string{"wallet.balance", "wallet.outputs", "wallet.responding"} {
 			put(skippedResult(id, CodeNotApplicable))

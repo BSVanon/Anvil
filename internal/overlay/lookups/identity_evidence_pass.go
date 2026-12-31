@@ -81,6 +81,9 @@ func (p *identityEvidencePass) step(change func(storage.TopicRevision) error) er
 }
 
 func (p *identityEvidencePass) primary(row storage.TopicPrimary) error {
+	if row.Outcome == storage.TopicPrimaryReadFailed {
+		return storage.ErrRead
+	}
 	op := row.Outpoint
 	if op == nil {
 		// A malformed key has no outpoint under which a durable mark can live.
@@ -97,7 +100,7 @@ func (p *identityEvidencePass) primary(row storage.TopicPrimary) error {
 		}
 		id, rid, err := readPairedIdentityRID(suffix, p.w.get)
 		if err != nil {
-			return p.markUnresolved(rev, suffix)
+			return err
 		}
 		spent := row.State == storage.OutputSpent
 		if id != "" {
@@ -117,7 +120,10 @@ func (p *identityEvidencePass) primary(row storage.TopicPrimary) error {
 			return p.markUnresolved(rev, suffix)
 		}
 		derived, refused, err := p.w.resolvePendingIdentitySpend(p.ctx, op, tx)
-		if err != nil || (!refused && derived == "") {
+		if err != nil {
+			return err
+		}
+		if !refused && derived == "" {
 			p.pendingChecks[suffix] = identityPendingCheck{}
 			return p.markUnresolved(rev, suffix)
 		}
@@ -165,7 +171,10 @@ func (p *identityEvidencePass) pending(key, _ []byte) error {
 			p.refused = append(p.refused, identityPassRefusal{op: op, pending: true})
 			return nil
 		}
-		if err != nil || check.id == "" {
+		if err != nil {
+			return err
+		}
+		if check.id == "" {
 			return p.markUnresolved(rev, suffix)
 		}
 		if err := p.ctx.Err(); err != nil {

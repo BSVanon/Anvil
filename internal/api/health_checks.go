@@ -27,12 +27,22 @@ func (s *Server) RegisterOperatorHealthCheck(name string, check func() string) {
 
 type publicOverlayHealth struct {
 	health.Snapshot
-	DeclaredReindexCount     int `json:"declared_reindex_suggested,omitempty"`
-	IndexCompletionAbandoned int `json:"index_completion_abandoned,omitempty"`
+	DeclaredReindexCount     int                     `json:"declared_reindex_suggested,omitempty"`
+	IndexCompletionAbandoned int                     `json:"index_completion_abandoned,omitempty"`
+	IdentityEvidence         *publicIdentityEvidence `json:"identity_evidence,omitempty"`
+}
+
+// publicIdentityEvidence carries only the evidence latch state on the public
+// status route; the outcome and durable counts stay on operator surfaces.
+type publicIdentityEvidence struct {
+	State string `json:"state"`
 }
 
 func (s *Server) overlayLookupHealth() (publicOverlayHealth, []string) {
 	snapshot := publicOverlayHealth{Snapshot: health.Default.Snapshot()}
+	if s.admin != nil && s.admin.cfg.IdentityEvidenceState != nil {
+		snapshot.IdentityEvidence = &publicIdentityEvidence{State: s.admin.cfg.IdentityEvidenceState()}
+	}
 	total, abandoned, available := s.overlayAbandonmentSummary(true)
 	snapshot.DeclaredReindexCount = len(s.declaredReindexSuggestions(snapshot.DeclaredReindexSuggested, abandoned))
 	count, readable, _ := s.beginOverlayCompletionSnapshot()()

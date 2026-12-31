@@ -28,6 +28,15 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	bootSettings := settings.CaptureRestartValues(rt.cfg)
 	doctorInputs := baseDoctorInputs(rt.cfg)
 	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
+	identityEvidenceState := func() string { return health.IdentityEvidenceClosed }
+	if rt.identityLookup != nil {
+		doctorInputs.IdentityEvidence = rt.identityLookup.IdentityEvidenceStatus
+		identityEvidenceState = rt.identityLookup.IdentityEvidenceState
+	} else {
+		doctorInputs.IdentityEvidence = func() health.IdentityEvidenceStatus {
+			return health.IdentityEvidenceStatus{State: health.IdentityEvidenceClosed, Disabled: true}
+		}
+	}
 	var unconfirmed func(context.Context, map[string]uint64) (uint64, error)
 	var repair func() (int64, int64, bool)
 	if rt.nodeWallet != nil {
@@ -95,6 +104,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicsEnabled:         rt.cfg.Overlay.Enabled,
 		TopicRuleDeclared:     rt.cfg.API.AppPayments.TopicRuleSignerMap(),
 		Doctor:                doctorInputs,
+		IdentityEvidenceState: identityEvidenceState,
 		NodePostDoctor:        rt.nodePostDoctor,
 		OpsDoctor:             rt.opsDoctor,
 		PeerWatchWanted:       peerWatchWanted(rt.cfg.Ops, rt.identityPubHex),

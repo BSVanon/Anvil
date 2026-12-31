@@ -56,6 +56,8 @@ type IdentityLookupService struct {
 	writer *identityWriter
 	docs   string
 	meta   *overlay.MetaData
+
+	evidencePass identityEvidenceLatch
 }
 
 // NewIdentityLookupService constructs an Identity lookup on the engine's database.
@@ -77,6 +79,14 @@ func NewIdentityLookupService(store *storage.Storage, db *leveldb.DB) (*Identity
 			Version:     "1.0.0",
 		},
 	}, nil
+}
+
+// ValidateDatabase checks that the service can be registered in this engine.
+func (s *IdentityLookupService) ValidateDatabase(store *storage.Storage, db *leveldb.DB) error {
+	if s.db != db || store == nil || !store.UsesDatabase(db) {
+		return errIdentityWriterDatabase
+	}
+	return nil
 }
 
 // Compile-time assertion that the type satisfies engine.LookupService.

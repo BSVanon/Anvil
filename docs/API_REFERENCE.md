@@ -2552,6 +2552,7 @@ unchanged.
 | `overlay.declared_advert_retention` | a declaration is retained or retention storage is unavailable | `topic:string`, `refusal_code:string` | warn when advertisements are retained or withdrawal is paused |
 | `overlay.declared_reindex` | at least one declared topic is loaded | `topic:string` | warn for each topic that needs reindexing |
 | `overlay.lookup_index_incomplete` | overlay runtime state is available | — | warn when a built-in lookup index may be incomplete |
+| `overlay.identity_evidence` | identity evidence status is available | `state:string{closed,complete,failed}`, `reason:string{manager_disabled}`, `paired:integer`, `promoted:integer`, `repaired:integer`, `refused:integer`, `pending_resolved:integer`, `orphans:integer`, `siblings_withheld:integer`, `unkeyed:integer`, `unresolved:integer`, `permanently_unresolved:integer`, `pending:integer`, `counts_readable:boolean`, `identity_rid_mismatch:integer` | report evidence reconciliation and outstanding rows to the operator. A disabled manager reports closed with manager_disabled |
 | `overlay.index_completion_pending` | overlay runtime state is available | `count:integer` | warn while index completion is pending |
 | `overlay.index_completion_abandoned` | overlay runtime state is available | `count:integer`, `legacy_without_beef:integer` | warn when index completion work was abandoned |
 | `overlay.lookup_notify` | overlay runtime state is available | `count:integer` | warn for recent errors; fail when sustained |

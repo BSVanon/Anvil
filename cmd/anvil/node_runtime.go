@@ -25,6 +25,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/p2p"
@@ -61,6 +62,10 @@ type nodeRuntime struct {
 	declaredBoot     operations.State
 
 	advertRetentionBoot error
+	identityLookup      *lookups.IdentityLookupService
+
+	// Tests can hold or observe the synchronous boot pass.
+	runIdentityEvidencePass func(*lookups.IdentityLookupService) error
 
 	sidecars         *sidecar.Registry
 	gaspTracker      *gaspstatus.Tracker

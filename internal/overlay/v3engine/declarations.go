@@ -45,6 +45,12 @@ var canonicalBuiltins = map[string]builtinSpec{
 	topics.IdentityTopicName: {topics.IdentityLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
 		return topics.IdentityCanonical(logger)
 	}, func(cfg *Config) (engine.LookupService, error) {
+		if cfg.IdentityLookup != nil {
+			if err := cfg.IdentityLookup.ValidateDatabase(cfg.Storage, cfg.LookupDB); err != nil {
+				return nil, err
+			}
+			return cfg.IdentityLookup, nil
+		}
 		return lookups.NewIdentityLookupService(cfg.Storage, cfg.LookupDB)
 	}},
 	topics.KVStoreTopicName: {topics.KVStoreLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
@@ -70,12 +76,20 @@ func builtinLookupName(topic string) string {
 	}
 }
 
-func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]engine.TopicManager, services map[string]engine.LookupService) error {
-	requested := cfg.BuiltinTopics
+// BuiltinTopicEnabled reports whether engine startup will register the built-in manager.
+func BuiltinTopicEnabled(requested []string, name string) bool {
+	return slices.Contains(configuredBuiltinTopics(requested), name)
+}
+
+func configuredBuiltinTopics(requested []string) []string {
 	if requested == nil { // preserve library callers' historic all-builtins behavior.
-		requested = []string{topics.UHRPTopicName, topics.UMPTopicName, topics.IdentityTopicName, topics.KVStoreTopicName, topics.MessageBoxTopicName}
+		return []string{topics.UHRPTopicName, topics.UMPTopicName, topics.IdentityTopicName, topics.KVStoreTopicName, topics.MessageBoxTopicName}
 	}
-	for _, name := range requested {
+	return requested
+}
+
+func addConfiguredTopics(cfg *Config, logger *slog.Logger, managers map[string]engine.TopicManager, services map[string]engine.LookupService) error {
+	for _, name := range configuredBuiltinTopics(cfg.BuiltinTopics) {
 		constructor, ok := canonicalBuiltins[name]
 		if !ok {
 			return fmt.Errorf("v3engine: invalid built-in topic %q", name)

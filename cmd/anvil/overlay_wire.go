@@ -21,6 +21,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/txrelay"
 	anvilversion "github.com/BSVanon/Anvil/internal/version"
@@ -70,6 +71,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		if err != nil {
 			fatalError("overlay directory open failed. Check node.data_dir/overlay", err)
 		}
+		rt.overlayDir = overlayDir
 		rt.addCleanup(func() { _ = overlayDir.Close() })
 		log.Printf("overlay directory opened (topics=%d)", len(cfg.Overlay.Topics))
 
@@ -130,12 +132,16 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 			fatalError("declared topic migration seed failed. Check node.data_dir/overlay", err)
 		}
 		seedRefused = seedResult.Refused
+		if v3engine.BuiltinTopicEnabled(cfg.Overlay.BuiltinTopics, topics.IdentityTopicName) {
+			rt.reconcileIdentityEvidence(anvilStore, overlayDir.DB())
+		}
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
 		overlayConfig := &v3engine.Config{
 			Storage:              anvilStore,
 			HeadersStore:         headerStore,
 			LookupDB:             overlayDir.DB(),
+			IdentityLookup:       rt.identityLookup,
 			LookupIndexMarkerDir: ovDir,
 			HostingURL:           cfg.Node.PublicURL,
 			SHIPStorage:          shipStore,
@@ -287,7 +293,6 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		// audit can decide whether to deprecate the section entirely.
 	}
 
-	rt.overlayDir = overlayDir
 	rt.v3Eng = v3Eng
 	rt.v3Handlers = v3Handlers
 	rt.legacyShim = legacyShim

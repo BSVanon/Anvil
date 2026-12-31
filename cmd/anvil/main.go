@@ -21,17 +21,21 @@ func runNode() int {
 	defer rt.close()
 	rt.wireHeader()
 	rt.wireStores()
-	rt.initSidecars()
-	rt.wireOverlay()
-	rt.wireWallet()
-	rt.wireMesh()
-	rt.wireAPI()
+	rt.wireServices()
 	rt.wireHeartbeat()
 	rt.wireOps()
 	if rt.waitForShutdown() {
 		return daemonRestartExitCode
 	}
 	return 0
+}
+
+func (rt *nodeRuntime) wireServices() {
+	rt.initSidecars()
+	rt.wireOverlay()
+	rt.wireWallet()
+	rt.wireMesh()
+	rt.wireAPI()
 }
 
 func tipIsStale(tipUnix, nowUnix int64, thresholdSecs int) bool {

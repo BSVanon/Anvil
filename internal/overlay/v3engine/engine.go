@@ -20,6 +20,7 @@ import (
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
 	"github.com/BSVanon/Anvil/internal/overlay/federation"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/ship"
@@ -225,6 +226,8 @@ type Config struct {
 	// the federation Advertiser separately.
 	SHIPStorage *federation.SHIPStorage
 	SLAPStorage *federation.SLAPStorage
+	// IdentityLookup optionally supplies the daemon's reconciled identity service.
+	IdentityLookup *lookups.IdentityLookupService
 
 	// storageOverride, when non-nil, stands in for Storage beneath the
 	// engine's detached view of storage (see detached.go). Tests set it to put
