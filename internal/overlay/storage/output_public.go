@@ -9,6 +9,11 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 )
 
+// IsOutputProtected reads the persisted first-seen marker for one output.
+func (s *Storage) IsOutputProtected(topic string, outpoint *transaction.Outpoint) (bool, error) {
+	return s.db.Has(protectedKey(topic, outpoint), nil)
+}
+
 // MakeOutputsPublic removes first-seen protection from the given outputs. On
 // an active node, each unspent output is also repaired into the public score
 // index. Every changed output is committed in its own atomic batch.
@@ -40,7 +45,7 @@ func (s *Storage) makeOutputPublic(topic string, outpoint *transaction.Outpoint)
 		return err
 	}
 
-	protected, err := s.db.Has(protectedKey(topic, outpoint), nil)
+	protected, err := s.IsOutputProtected(topic, outpoint)
 	if err != nil {
 		return fmt.Errorf("storage: check protected output: %w", err)
 	}

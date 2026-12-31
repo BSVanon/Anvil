@@ -16,16 +16,17 @@ import (
 )
 
 const (
-	identityEvidencePrefix = "lk_identity:v2:"
-	identityRIDPrefix      = identityEvidencePrefix + "rid:"
-	identityRVOPrefix      = identityEvidencePrefix + "rvo:"
-	identityGonePrefix     = identityEvidencePrefix + "rgone:"
-	identityPendingPrefix  = identityEvidencePrefix + "rpend:"
+	identityPrefix        = "lk_identity:"
+	identityV2Prefix      = identityPrefix + "v2:"
+	identityRIDPrefix     = identityV2Prefix + "rid:"
+	identityRVOPrefix     = identityV2Prefix + "rvo:"
+	identityGonePrefix    = identityV2Prefix + "rgone:"
+	identityPendingPrefix = identityV2Prefix + "rpend:"
 )
 
 func init() {
-	storage.RegisterBatchAnnotator(topics.IdentityTopicName, identityEvidencePrefix, identityAdmissionEvidence)
-	storage.RegisterSpendAnnotator(topics.IdentityTopicName, identityEvidencePrefix, identitySpendEvidence(time.Now))
+	storage.RegisterBatchAnnotator(topics.IdentityTopicName, identityPrefix, identityAdmissionEvidence)
+	storage.RegisterSpendAnnotator(topics.IdentityTopicName, identityPrefix, identitySpendEvidence(time.Now))
 }
 
 func identityEvidenceSuffix(txid chainhash.Hash, vout uint32) string {

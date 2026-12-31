@@ -36,7 +36,11 @@ func (s *Storage) TopicSequence(topic string) (uint64, error) {
 func (s *Storage) TopicSequenceRepairs() uint64 { return s.sequenceRepairs.Load() }
 
 // TopicRevision identifies a captured revision for one topic on its storage instance.
-type TopicRevision struct{ seq, repairs uint64 }
+type TopicRevision struct {
+	store        *Storage
+	topic        string
+	seq, repairs uint64
+}
 
 // CaptureTopicRevision reads the topic sequence and committed repair count together.
 func (s *Storage) CaptureTopicRevision(topic string) (TopicRevision, error) {
@@ -47,7 +51,7 @@ func (s *Storage) CaptureTopicRevision(topic string) (TopicRevision, error) {
 	if err != nil {
 		return TopicRevision{}, err
 	}
-	return TopicRevision{seq: seq, repairs: s.TopicSequenceRepairs()}, nil
+	return TopicRevision{store: s, topic: topic, seq: seq, repairs: s.TopicSequenceRepairs()}, nil
 }
 
 type sequenceBatch struct {
@@ -135,7 +139,7 @@ func (s *Storage) CommitIfRevision(topic string, rev TopicRevision, batch *level
 	if keys.invalid {
 		return false, errAnnotationKey
 	}
-	if s.TopicSequenceRepairs() != rev.repairs {
+	if rev.store != s || rev.topic != topic || s.TopicSequenceRepairs() != rev.repairs {
 		return false, nil
 	}
 	current, err := s.TopicSequence(topic)
@@ -144,6 +148,9 @@ func (s *Storage) CommitIfRevision(topic string, rev TopicRevision, batch *level
 	}
 	if err != nil || current != rev.seq {
 		return false, err
+	}
+	if batch.Len() == 0 {
+		return true, nil
 	}
 	if err := s.db.Write(batch, nil); err != nil {
 		return false, err

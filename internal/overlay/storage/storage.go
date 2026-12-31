@@ -70,6 +70,16 @@ func New(db *leveldb.DB) *Storage { return newStorage(db) }
 // NewForBoot leaves completion counts unavailable until engine boot finishes.
 func NewForBoot(db database) *Storage { return makeStorage(db) }
 
+// UsesDatabase reports whether db is the exact LevelDB handle used by Storage.
+func (s *Storage) UsesDatabase(db *leveldb.DB) bool {
+	wrapped, ok := s.db.(completionReadDB)
+	if !ok {
+		return false
+	}
+	owned, ok := wrapped.database.(*leveldb.DB)
+	return ok && db != nil && owned == db
+}
+
 func newStorage(db database) *Storage {
 	s := makeStorage(db)
 	s.LoadCompletionCounts(true, nil)

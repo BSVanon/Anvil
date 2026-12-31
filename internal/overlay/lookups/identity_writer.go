@@ -1,0 +1,317 @@
+package lookups
+
+import (
+	"bytes"
+	"errors"
+	"maps"
+	"math"
+	"strings"
+
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
+)
+
+var (
+	errIdentityWriterDatabase = errors.New("identity writer requires the storage database handle")
+	errIdentityWriterEvidence = errors.New("identity writer cannot mutate storage evidence")
+	errIdentityWriterRecord   = errors.New("identity writer received an invalid record")
+	errIdentityGeneration     = errors.New("identity reverse generation exhausted")
+)
+
+type identityRevisionConflict struct{}
+
+func (*identityRevisionConflict) Error() string { return "identity topic revision changed" }
+
+type identityOutputNotLive struct {
+	state storage.OutputState
+	cause error
+}
+
+func (*identityOutputNotLive) Error() string   { return "identity output is not live" }
+func (e *identityOutputNotLive) Unwrap() error { return e.cause }
+
+// newIdentityOutputNotLive retains the private cause behind a fixed message.
+func newIdentityOutputNotLive(state storage.OutputState, cause error) *identityOutputNotLive {
+	return &identityOutputNotLive{state: state, cause: cause}
+}
+
+const identityTombstonePrefix = identityPrefix + "gone:"
+
+type identityTombstone struct {
+	At int64 `json:"at"`
+}
+
+type identityWriter struct {
+	store *storage.Storage
+	db    *leveldb.DB
+	clock *identityClock
+}
+
+// lookupIndexMu protects the registry and each writer's clock.
+var identityWriters = make(map[*leveldb.DB]*identityWriter)
+
+func newIdentityWriter(store *storage.Storage, db *leveldb.DB) (*identityWriter, error) {
+	if store == nil || !store.UsesDatabase(db) {
+		return nil, errIdentityWriterDatabase
+	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	if writer := identityWriters[db]; writer != nil {
+		return writer, nil
+	}
+	clock, err := seedIdentityClock(db, nil)
+	if err != nil {
+		return nil, err
+	}
+	writer := &identityWriter{store: store, db: db, clock: clock}
+	identityWriters[db] = writer
+	return writer, nil
+}
+
+// captureRevision is the entry point for callers with no earlier source read.
+// Callers that read storage first carry the revision captured with that read.
+func (w *identityWriter) captureRevision() (storage.TopicRevision, error) {
+	return w.store.CaptureTopicRevision(topics.IdentityTopicName)
+}
+
+func (w *identityWriter) write(op *transaction.Outpoint, rec identityRecordV2, rev storage.TopicRevision) error {
+	if op == nil {
+		return errIdentityOrderKey
+	}
+	// Share the mutex with the legacy identity path until callbacks use this writer.
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+
+	state, err := w.store.OutputState(topics.IdentityTopicName, op)
+	if err != nil || state != storage.OutputLive {
+		return newIdentityOutputNotLive(state, err)
+	}
+	suffix := string(itemKey("", &op.Txid, op.Index))
+	raw, old, reverse, err := w.load(suffix)
+	if err != nil {
+		return err
+	}
+	// Stage the clock together with its batch. A failed commit leaves it unchanged.
+	clock := &identityClock{value: w.clock.value, now: w.clock.now}
+	var clockValue []byte
+	if old.kind == identityRecordV2Kind {
+		rec.AdmittedAt = old.v2.AdmittedAt
+		clockValue = clock.observe(rec.AdmittedAt)
+	} else {
+		rec.AdmittedAt, clockValue, err = clock.next()
+		if err != nil {
+			return err
+		}
+	}
+
+	rec.Tiebreak = suffix
+	body, omitted, err := encodeIdentityRecord(rec)
+	if err != nil {
+		return err
+	}
+	if decodeIdentityRecord(body, suffix).kind != identityRecordV2Kind {
+		return errIdentityWriterRecord
+	}
+	handle := identityHandleDigest(rec)
+	if handle != "" {
+		protected, err := w.store.IsOutputProtected(topics.IdentityTopicName, op)
+		if err != nil {
+			return err
+		}
+		if protected {
+			handle = ""
+		}
+	}
+	keys, err := identityIndexKeys(op, rec, body, handle)
+	if err != nil {
+		return err
+	}
+	for _, pair := range omitted {
+		keys[identitySideKey(pair.name, suffix)] = []byte(pair.value)
+	}
+
+	prior, err := w.previousKeys(op, suffix, old, reverse)
+	if err != nil {
+		return err
+	}
+	batch := new(leveldb.Batch)
+	// prior includes the reverse list. Extra keys in the union require repair.
+	if bytes.Equal(raw, body) && keys.sameKeys(reverse.Keys) && len(prior) == len(reverse.Keys) {
+		match, err := w.sameSideValues(omitted, suffix)
+		if err != nil {
+			return err
+		}
+		if match {
+			match, err = w.allKeysPresent(keys)
+			if err != nil {
+				return err
+			}
+		}
+		if match {
+			return w.commit(rev, batch)
+		}
+	}
+	if reverse.Gen == math.MaxUint64 {
+		return errIdentityGeneration
+	}
+
+	for key := range prior {
+		if _, kept := keys[key]; !kept {
+			batch.Delete([]byte(key))
+		}
+	}
+	for key, value := range keys {
+		batch.Put([]byte(key), value)
+	}
+	reverseBody, err := marshalIdentityJSON(identityReverse{Keys: keys.sorted(), Gen: reverse.Gen + 1})
+	if err != nil {
+		return err
+	}
+	batch.Put([]byte(identityReversePrefix+suffix), reverseBody)
+	batch.Put([]byte(identityClockKey), clockValue)
+	if err := w.commit(rev, batch); err != nil {
+		return err
+	}
+	w.clock = clock
+	return nil
+}
+
+func (w *identityWriter) remove(op *transaction.Outpoint, tombstone *identityTombstone, rev storage.TopicRevision) error {
+	if op == nil {
+		return errIdentityOrderKey
+	}
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+
+	suffix := string(itemKey("", &op.Txid, op.Index))
+	_, old, reverse, err := w.load(suffix)
+	if err != nil {
+		return err
+	}
+	keys, err := w.previousKeys(op, suffix, old, reverse)
+	if err != nil {
+		return err
+	}
+	keys[identityItemPrefix+suffix] = nil
+	keys[identityReversePrefix+suffix] = nil
+
+	batch := new(leveldb.Batch)
+	for key := range keys {
+		batch.Delete([]byte(key))
+	}
+	if tombstone != nil {
+		body, err := marshalIdentityJSON(tombstone)
+		if err != nil {
+			return err
+		}
+		batch.Put([]byte(identityTombstonePrefix+suffix), body)
+	}
+	return w.commit(rev, batch)
+}
+
+func (w *identityWriter) load(suffix string) ([]byte, identityRecordRead, identityReverse, error) {
+	reverse, err := w.get(identityReversePrefix + suffix)
+	if err != nil {
+		return nil, identityRecordRead{}, identityReverse{}, err
+	}
+	item, err := w.get(identityItemPrefix + suffix)
+	if err != nil {
+		return nil, identityRecordRead{}, identityReverse{}, err
+	}
+	return item, decodeIdentityRecord(item, suffix), decodeIdentityReverse(reverse, suffix), nil
+}
+
+// previousKeys combines the validated reverse list with every key derivable
+// from the item and its named side values.
+func (w *identityWriter) previousKeys(op *transaction.Outpoint, suffix string, old identityRecordRead, reverse identityReverse) (identityKeySet, error) {
+	keys := make(identityKeySet, len(reverse.Keys))
+	switch old.kind {
+	case identityRecordV1Kind:
+		keys.addV1(op, old.v1.IdentityKey, old.v1.CertifierKey)
+	case identityRecordV2Kind:
+		rec := *old.v2
+		rec.Fields = maps.Clone(rec.Fields)
+		for _, name := range rec.FieldsOmitted {
+			side := identitySideKey(name, suffix)
+			value, err := w.get(side)
+			if err != nil {
+				return nil, err
+			}
+			if value != nil {
+				rec.Fields[name] = string(value)
+			}
+		}
+		derived, err := identityIndexKeys(op, rec, nil, identityHandleDigest(rec))
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(keys, derived)
+		for _, name := range rec.FieldsOmitted {
+			keys[identitySideKey(name, suffix)] = nil
+		}
+	}
+	for _, key := range reverse.Keys {
+		keys[key] = nil
+	}
+	return keys, nil
+}
+
+func (w *identityWriter) get(key string) ([]byte, error) {
+	value, err := w.db.Get([]byte(key), nil)
+	if errors.Is(err, leveldb.ErrNotFound) {
+		return nil, nil
+	}
+	if err == nil && value == nil {
+		return []byte{}, nil
+	}
+	return storage.ReadResult(value, err)
+}
+
+func (w *identityWriter) sameSideValues(omitted []identityOmittedField, suffix string) (bool, error) {
+	for _, pair := range omitted {
+		value, err := w.get(identitySideKey(pair.name, suffix))
+		if err != nil || value == nil || string(value) != pair.value {
+			return false, err
+		}
+	}
+	return true, nil
+}
+
+func (w *identityWriter) allKeysPresent(keys identityKeySet) (bool, error) {
+	for key := range keys {
+		present, err := w.db.Has([]byte(key), nil)
+		if err != nil || !present {
+			return storage.ReadResult(false, err)
+		}
+	}
+	return true, nil
+}
+
+func (w *identityWriter) commit(rev storage.TopicRevision, batch *leveldb.Batch) error {
+	var evidence identityEvidenceBatch
+	if err := batch.Replay(&evidence); err != nil {
+		return err
+	}
+	if evidence.found {
+		return errIdentityWriterEvidence
+	}
+	committed, err := w.store.CommitIfRevision(topics.IdentityTopicName, rev, batch)
+	if err != nil {
+		return err
+	}
+	if !committed {
+		return &identityRevisionConflict{}
+	}
+	return nil
+}
+
+type identityEvidenceBatch struct{ found bool }
+
+func (b *identityEvidenceBatch) Put(key, _ []byte) { b.Delete(key) }
+func (b *identityEvidenceBatch) Delete(key []byte) {
+	name := string(key)
+	b.found = b.found || strings.HasPrefix(name, identityRIDPrefix) || strings.HasPrefix(name, identityRVOPrefix) ||
+		strings.HasPrefix(name, identityGonePrefix) || strings.HasPrefix(name, identityPendingPrefix)
+}
