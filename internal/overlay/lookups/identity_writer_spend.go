@@ -2,8 +2,10 @@ package lookups
 
 import (
 	"context"
+	"errors"
 
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -22,9 +24,9 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 	var id string
 	var refused bool
 	if pending != nil {
-		id, refused, err = w.resolvePendingIdentitySpend(ctx, op)
+		id, refused, err = w.resolvePendingIdentitySpend(ctx, op, nil)
 	} else {
-		id, err = pairedIdentityRID(suffix, w.get)
+		id, _, err = pairedIdentityRID(suffix, w.get)
 	}
 	if err != nil {
 		return err
@@ -47,8 +49,12 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 		}
 	}
 	if id != "" && (pending != nil || revoked != nil) {
-		if err := w.appendRevokedSiblings(ctx, batch, id, suffix); err != nil {
+		next, _, err := w.appendRevokedSiblings(ctx, batch, id, suffix, nil, false)
+		if err != nil {
 			return err
+		}
+		if next != nil {
+			batch.Put([]byte(identityDirtyPrefix+id), nil)
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -56,7 +62,7 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 	}
 	switch {
 	case pending != nil && (id != "" || refused):
-		return w.commitResolvedSpend(rev, batch, op, id, at)
+		return w.commitResolvedSpend(rev, batch, op, id, at, false)
 	case revoked != nil:
 		return w.commitWithEvidenceCleanup(rev, batch, op, true)
 	default:
@@ -72,7 +78,7 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 
 // commitResolvedSpend extends a guarded batch only for one resolved pending
 // outpoint. The storage revision fences concurrent insert-once spend annotators.
-func (w *identityWriter) commitResolvedSpend(rev storage.TopicRevision, batch *leveldb.Batch, op *transaction.Outpoint, id string, at int64) error {
+func (w *identityWriter) commitResolvedSpend(rev storage.TopicRevision, batch *leveldb.Batch, op *transaction.Outpoint, id string, at int64, keepPair bool) error {
 	if err := guardIdentityEvidence(batch); err != nil {
 		return err
 	}
@@ -83,26 +89,32 @@ func (w *identityWriter) commitResolvedSpend(rev storage.TopicRevision, batch *l
 			return err
 		}
 		if existing == nil {
-			body, err := identityRevelationTombstone(op, at)
-			if err != nil {
+			if err := appendRevelationTombstone(batch, op, id, at); err != nil {
 				return err
 			}
-			batch.Put([]byte(identityGonePrefix+id), body)
 		}
-		deleteIdentityEvidence(batch, suffix, id)
+		if !keepPair {
+			deleteIdentityEvidence(batch, suffix, id)
+		}
 	}
 	batch.Delete([]byte(identityPendingPrefix + suffix))
 	return w.commitRevision(rev, batch)
 }
 
-func (w *identityWriter) appendRevokedSiblings(ctx context.Context, batch *leveldb.Batch, id, spentSuffix string) error {
+// appendRevokedSiblings returns the first unprocessed key when another batch
+// is needed. Boot resumes there. The spend callback hands it to the worker.
+func (w *identityWriter) appendRevokedSiblings(ctx context.Context, batch *leveldb.Batch, id, spentSuffix string, start []byte, liveOnly bool) ([]byte, int, error) {
 	prefix := identityRVOKey(id, "")
 	iter := w.db.NewIterator(util.BytesPrefix([]byte(prefix)), nil)
 	defer iter.Release()
 	withheld := 0
-	for iter.Next() {
+	valid := iter.First()
+	if start != nil {
+		valid = iter.Seek(start)
+	}
+	for ; valid; valid = iter.Next() {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, 0, err
 		}
 		suffix := string(iter.Key()[len(prefix):])
 		if suffix == spentSuffix {
@@ -112,21 +124,29 @@ func (w *identityWriter) appendRevokedSiblings(ctx context.Context, batch *level
 		if !ok || identityEvidenceSuffix(op.Txid, op.Index) != suffix {
 			continue
 		}
+		if liveOnly {
+			state, err := w.store.OutputState(topics.IdentityTopicName, op)
+			if err != nil && !errors.Is(err, storage.ErrUnreadableOutput) {
+				return nil, 0, err
+			}
+			if state != storage.OutputLive {
+				continue
+			}
+		}
 		code, _, err := w.readWithheld(suffix)
 		if err != nil {
-			return err
+			return nil, 0, err
 		}
 		if code == identityRevelationRevoked {
 			continue
 		}
 		if withheld == identitySpendSiblingLimit {
-			batch.Put([]byte(identityDirtyPrefix+id), nil)
-			break
+			return append([]byte(nil), iter.Key()...), withheld, storage.WrapReadError(iter.Error())
 		}
 		if err := w.appendWithhold(batch, op, identityRevelationRevoked, false); err != nil {
-			return err
+			return nil, 0, err
 		}
 		withheld++
 	}
-	return storage.WrapReadError(iter.Error())
+	return nil, withheld, storage.WrapReadError(iter.Error())
 }

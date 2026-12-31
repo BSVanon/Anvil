@@ -52,22 +52,30 @@ func identityRVOKey(id, suffix string) string {
 	return identityRVOPrefix + id + ":" + suffix
 }
 
-// pairedIdentityRID is shared by the spend annotator and the spend writer.
-func pairedIdentityRID(suffix string, get func(string) ([]byte, error)) (string, error) {
+// pairedIdentityRID returns the confirmed id and the raw rid, if present.
+func pairedIdentityRID(suffix string, get func(string) ([]byte, error)) (string, []byte, error) {
+	id, rid, err := readPairedIdentityRID(suffix, get)
+	if err == nil && id == "" && isIdentityHex(string(rid), 64) {
+		identityRIDMismatch.Add(1)
+	}
+	return id, rid, err
+}
+
+// readPairedIdentityRID lets boot count a mismatch only after a repair commits.
+func readPairedIdentityRID(suffix string, get func(string) ([]byte, error)) (string, []byte, error) {
 	rid, err := get(identityRIDPrefix + suffix)
 	id := string(rid)
 	if err != nil || !isIdentityHex(id, 64) {
-		return "", err
+		return "", rid, err
 	}
 	pair, err := get(identityRVOKey(id, suffix))
 	if err != nil {
-		return "", err
+		return "", rid, err
 	}
 	if pair == nil {
-		identityRIDMismatch.Add(1)
-		return "", nil
+		return "", rid, nil
 	}
-	return id, nil
+	return id, rid, nil
 }
 
 func identityAdmissionEvidence(txid chainhash.Hash, vout uint32, lockingScript []byte) ([]storage.KV, error) {
@@ -85,7 +93,7 @@ func identityAdmissionEvidence(txid chainhash.Hash, vout uint32, lockingScript [
 func identitySpendEvidence(now func() time.Time) storage.SpendAnnotator {
 	return func(r storage.Reader, op *transaction.Outpoint) ([]storage.KV, error) {
 		suffix := identityEvidenceSuffix(op.Txid, op.Index)
-		id, err := pairedIdentityRID(suffix, func(key string) ([]byte, error) {
+		id, _, err := pairedIdentityRID(suffix, func(key string) ([]byte, error) {
 			body, err := r.Get([]byte(key))
 			if errors.Is(err, leveldb.ErrNotFound) {
 				return nil, nil

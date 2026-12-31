@@ -38,6 +38,7 @@ func TestIdentityWriterOwnsNamespace(t *testing.T) {
 		case "internal/overlay/lookups/identity_writer.go",
 			"internal/overlay/lookups/identity_writer_visibility.go",
 			"internal/overlay/lookups/identity_writer_spend.go",
+			"internal/overlay/lookups/identity_writer_pass.go",
 			"internal/overlay/lookups/identity_evidence.go":
 			return nil
 		}

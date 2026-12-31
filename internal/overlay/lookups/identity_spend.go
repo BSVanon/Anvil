@@ -35,9 +35,12 @@ func (s *IdentityLookupService) OutputNoLongerRetainedInHistory(ctx context.Cont
 }
 
 // resolvePendingIdentitySpend applies the full admission check to the exact
-// stored transaction. An empty id without a refusal leaves the evidence pending.
-func (w *identityWriter) resolvePendingIdentitySpend(ctx context.Context, op *transaction.Outpoint) (id string, refused bool, err error) {
-	tx, err := w.store.CompletionTransaction(&op.Txid)
+// stored transaction. Boot can supply the focus already read by the scan.
+// An empty id without a refusal leaves the evidence pending.
+func (w *identityWriter) resolvePendingIdentitySpend(ctx context.Context, op *transaction.Outpoint, tx *transaction.Transaction) (id string, refused bool, err error) {
+	if tx == nil {
+		tx, err = w.store.CompletionTransaction(&op.Txid)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", false, ctxErr
 	}

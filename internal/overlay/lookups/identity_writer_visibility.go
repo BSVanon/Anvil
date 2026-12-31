@@ -165,13 +165,7 @@ func (w *identityWriter) appendEvidenceDeletes(batch *leveldb.Batch, op *transac
 			return false, errIdentityWriterEvidence
 		}
 		batch.Delete([]byte(ridKey))
-		err := scanPrefix(w.db, []byte(identityRVOPrefix), func(key, _ []byte) error {
-			if strings.HasSuffix(string(key), ":"+suffix) {
-				batch.Delete(key)
-			}
-			return nil
-		})
-		return true, err
+		return true, w.appendOtherIdentityRVODeletes(batch, suffix, "")
 	}
 	if requireRevoked {
 		tombstone, err := w.get(identityGonePrefix + id)
@@ -184,6 +178,16 @@ func (w *identityWriter) appendEvidenceDeletes(batch *leveldb.Batch, op *transac
 	}
 	deleteIdentityEvidence(batch, suffix, id)
 	return false, nil
+}
+
+func (w *identityWriter) appendOtherIdentityRVODeletes(batch *leveldb.Batch, suffix, keepID string) error {
+	keep := identityRVOKey(keepID, suffix)
+	return scanPrefix(w.db, []byte(identityRVOPrefix), func(key, _ []byte) error {
+		if (keepID == "" || string(key) != keep) && strings.HasSuffix(string(key), ":"+suffix) {
+			batch.Delete(key)
+		}
+		return nil
+	})
 }
 
 func deleteIdentityEvidence(batch *leveldb.Batch, suffix, id string) {

@@ -33,6 +33,10 @@ func (s *Storage) OutputState(topic string, op *transaction.Outpoint) (OutputSta
 	if err != nil {
 		return OutputUnknown, err
 	}
+	return decodeOutputState(body, topic, op)
+}
+
+func decodeOutputState(body []byte, topic string, op *transaction.Outpoint) (OutputState, error) {
 	var rec struct {
 		record
 		Index *uint32 `json:"index"`
