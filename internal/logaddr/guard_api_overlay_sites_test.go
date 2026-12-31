@@ -17,7 +17,6 @@ func TestLogPrivacyAPIOverlaySiteFixtures(t *testing.T) {
 		{logSite{"api/handlers_broadcast.go", "ARC broadcast failed"}, `"error_class", errclass.ErrorClass(aerr)`, 1},
 		{logSite{"api/handlers_private_home.go", "private home admission race cleanup failed"}, `"error_class", errclass.ErrorClass(revokeErr)`, 1},
 		{logSite{"api/handlers_private_home.go", "private home revocation failed"}, `"error_class", errclass.ErrorClass(err)`, 1},
-		{logSite{"api/payment.go", "BRC-105 payments are off"}, `"error_class", errclass.ErrorClass(err), "reason", errclass.Reason(err)`, 1},
 		{logSite{"api/payment_brc105_journal.go", "BRC-105 prefix journal compaction failed; it is retried on the next tick"}, `"error_class", errclass.ErrorClass(err)`, 1},
 		{logSite{"api/payment_replay_recover.go", "message"}, `"error_class", errclass.ErrorClass(err)`, 1},
 		{logSite{"api/payment_replay_recover.go", "direct-payment replay temporary-file cleanup failed"}, `"failures_so_far", failures, "error_class", errclass.ErrorClass(errPaymentReplayTempCleanup)`, 1},
@@ -33,11 +32,16 @@ func TestLogPrivacyAPIOverlaySiteFixtures(t *testing.T) {
 		{logSite{"overlay/v3engine/gasp_graph_finalize.go", "GASP graph finalize error"}, `"topic", s.topic, "error_class", errclass.ErrorClass(err)`, 1},
 	})
 
+	const errClassField = `"error_class", errclass.ErrorClass(err)`
 	const paymentFields = `"status", logStatus, "error_class", errclass.ErrorClass(err)`
 	for _, fixture := range []struct {
 		site logSite
 		args []string
 	}{
+		{logSite{"api/payment.go", "BRC-105 payments are off"}, []string{
+			errClassField + `, "reason", reason`,
+			errClassField,
+		}},
 		{logSite{"api/payment_refusal.go", "direct payment rejected"}, []string{
 			paymentFields + `, "code", paymentRefusalLogCode(refusal.code)`,
 			paymentFields + `, "reason", reason`,

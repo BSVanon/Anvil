@@ -226,12 +226,15 @@ var typedLogTrees = []string{
 	"internal/spv",
 	"internal/channels",
 	"internal/capbox",
+	"internal/txrelay",
+	"internal/sidecar",
 }
 
 func TestLogPrivacyPackageScope(t *testing.T) {
 	for _, pkg := range []string{
 		"gossip", "p2p", "refusallog", "goodneighbour", "headers", "logaddr", "netguard", "sitewatch",
 		"wallet", "ordtrack", "content", "spv", "channels", "capbox",
+		"txrelay", "sidecar",
 	} {
 		t.Run(pkg, func(t *testing.T) {
 			root := t.TempDir()
@@ -253,6 +256,7 @@ func TestLogPrivacyTypedPackageScope(t *testing.T) {
 		"wallet": true, "ordtrack": true, "content": true, "spv": true, "channels": true, "capbox": true,
 		"wallet/nested": true, "walletextra": false, "gateway": false, "headers": false,
 		"api": true, "overlay": true, "overlay/v3engine": true, "overlayextra": false,
+		"txrelay": true, "sidecar": true,
 	} {
 		sink := token.Position{Filename: filepath.Join(root, "internal", pkg, "log.go"), Line: 1}
 		f := finding{sink: sink, bits: privateDiagnostic}

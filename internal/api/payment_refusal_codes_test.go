@@ -82,11 +82,11 @@ func TestDirectPaymentRefusalsCarryStableCodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accepted, err := transaction.NewTransactionFromBytes(raw)
-	if err != nil {
+	if _, err := transaction.NewTransactionFromBytes(raw); err != nil {
 		t.Fatal(err)
 	}
-	wantReplay := "direct payment rejected: payment transaction " + accepted.TxID().String() + " was already used: one transaction pays for one request"
+	// GR3 keeps the replay response fixed and omits the payment txid.
+	wantReplay := "direct payment rejected: payment transaction was already used: one transaction pays for one request"
 	if replayBody.Description != wantReplay {
 		t.Fatalf("replay description %q, want exactly %q", replayBody.Description, wantReplay)
 	}

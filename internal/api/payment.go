@@ -188,7 +188,11 @@ func NewPaymentGate(cfg PaymentGateConfig) *PaymentGate {
 	pg.openPaymentReplayStore(cfg.DataDir)
 	if cfg.Wallet != nil {
 		if err := pg.enableBRC105(cfg.Wallet, cfg.DataDir); err != nil {
-			pg.logger.Warn("BRC-105 payments are off", "error_class", errclass.ErrorClass(err), "reason", errclass.Reason(err))
+			if reason := errclass.Reason(err); reason != "" {
+				pg.logger.Warn("BRC-105 payments are off", "error_class", errclass.ErrorClass(err), "reason", reason)
+			} else {
+				pg.logger.Warn("BRC-105 payments are off", "error_class", errclass.ErrorClass(err))
+			}
 		}
 	}
 	return pg

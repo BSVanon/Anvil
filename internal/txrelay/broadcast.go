@@ -223,12 +223,17 @@ func rawFallbackReason(err error) string {
 	return ""
 }
 
+const (
+	arcSubmitFailed    = "ARC submit failed"
+	arcTransportFailed = "ARC transport failed"
+)
+
 func (b *Broadcaster) arcBroadcastResult(txid string, resp *ARCResponse, err error) *BroadcastResult {
 	now := time.Now().Unix()
 	if err != nil {
 		b.arcLastFailure.Store(now)
 		status := "error"
-		reason := "ARC submit failed"
+		reason := arcSubmitFailed
 		message := fmt.Sprintf("ARC submit failed: %v", err)
 		var (
 			httpErr      *ARCHTTPError
@@ -240,7 +245,7 @@ func (b *Broadcaster) arcBroadcastResult(txid string, resp *ARCResponse, err err
 			message = fmt.Sprintf("ARC refused transaction: %v", err)
 			reason = ""
 		case errors.As(err, &transportErr):
-			reason = "ARC transport failed"
+			reason = arcTransportFailed
 		}
 		return &BroadcastResult{
 			TxID:                txid,

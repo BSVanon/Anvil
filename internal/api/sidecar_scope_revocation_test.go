@@ -43,11 +43,13 @@ func TestScopedStreamRevocationKeepsOtherEntryActive(t *testing.T) {
 			}()
 			t.Cleanup(func() { cancel(); <-stopped })
 
+			const openAudit = `method=GET route="GET /data/subscribe" status=200 stream=open`
 			retiring := openScopedTestStream(t, f, first)
-			staying := openScopedTestStream(t, f, other)
 			require.Equal(t, http.StatusOK, retiring.StatusCode)
+			require.Equal(t, 1, strings.Count(f.logs.String(), openAudit))
+			staying := openScopedTestStream(t, f, other)
 			require.Equal(t, http.StatusOK, staying.StatusCode)
-			require.Equal(t, 2, strings.Count(f.logs.String(), `method=GET route="GET /data/subscribe" status=200 stream=open`))
+			require.Equal(t, 2, strings.Count(f.logs.String(), openAudit))
 			require.NotContains(t, f.logs.String(), "stream=end")
 
 			switch change {

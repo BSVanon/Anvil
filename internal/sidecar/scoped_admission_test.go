@@ -122,24 +122,45 @@ func TestScopedOverlappingReadsHoldBothBudgets(t *testing.T) {
 }
 
 func TestScopedAuditRecordsAbortedAndCommittedStatus(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		label  string
+	}{
+		{200, "200"}, {201, "201"}, {204, "204"}, {206, "206"},
+		{301, "301"}, {302, "302"}, {304, "304"},
+		{400, "400"}, {401, "401"}, {403, "403"}, {404, "404"}, {405, "405"}, {409, "409"},
+		{413, "413"}, {415, "415"}, {422, "422"}, {429, "429"}, {499, "499"},
+		{500, "500"}, {501, "501"}, {502, "502"}, {503, "503"}, {504, "504"},
+		{100, "1xx"}, {202, "2xx"}, {307, "3xx"}, {418, "4xx"}, {599, "5xx"},
+		{99, "unknown"}, {600, "unknown"},
+	} {
+		if got := scopedStatusLabel(tc.status); got != tc.label {
+			t.Errorf("scopedStatusLabel(%d) = %q, want %q", tc.status, got, tc.label)
+		}
+	}
+
 	var logs strings.Builder
 	c, add := scopedTestControl(t, ScopedRoute{Pattern: "GET /test", Scope: ScopeAdminRead,
 		Serve: func(w http.ResponseWriter, r *http.Request, _ ScopedGrant) {
-			if r.URL.RawQuery == "commit" {
+			if r.URL.RawQuery == "commit-private-marker" {
 				w.WriteHeader(http.StatusAccepted)
 			}
 			panic("handler panic")
 		}}, slog.New(slog.NewTextHandler(&logs, nil)))
 	secret := add("reader")
-	for i, query := range []string{"abort", "commit"} {
+	for i, query := range []string{"abort-private-marker", "commit-private-marker"} {
 		r := scopedTestRequest("/test?"+query, "reader", secret, uint64(i+1), nil)
 		require.Panics(t, func() { c.serveScoped(httptest.NewRecorder(), r) })
 	}
 	r := httptest.NewRequest("UNRECOGNIZED", "/test", nil)
 	c.serveScoped(httptest.NewRecorder(), r)
-	require.Contains(t, logs.String(), `method=GET route="GET /test" status=aborted`)
-	require.Contains(t, logs.String(), `method=GET route="GET /test" status=202`)
-	require.Contains(t, logs.String(), `method=OTHER route="GET /test" status=401`)
+	require.Contains(t, logs.String(), `method=GET route="GET /test" status=aborted stream=""`)
+	require.Contains(t, logs.String(), `method=GET route="GET /test" status=2xx stream=""`)
+	require.Contains(t, logs.String(), `method=OTHER route="GET /test" status=401 stream=""`)
+	require.NotContains(t, logs.String(), "status=202")
+	require.NotContains(t, logs.String(), "private-marker")
+	require.NotContains(t, logs.String(), "UNRECOGNIZED")
+	require.NotContains(t, logs.String(), "handler panic")
 }
 
 func TestScopedRateRefusalsLeaveReplaySpaceForEvents(t *testing.T) {

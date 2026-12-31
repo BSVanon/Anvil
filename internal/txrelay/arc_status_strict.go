@@ -97,7 +97,7 @@ func (c *ARCClient) walkStatus(ctx context.Context, txid string) statusWalk {
 		if ctx.Err() != nil {
 			cooldownReason = ""
 			if time.Since(started) >= broadcasterContextGrace {
-				cooldownReason = "status context ended after a long attempt"
+				cooldownReason = cooldownStatusContext
 			}
 		}
 		if cooldownReason != "" {

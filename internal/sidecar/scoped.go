@@ -11,6 +11,7 @@ import (
 const (
 	scopedRate  = 50
 	scopedBurst = 100
+	scopedAbort = "aborted"
 )
 
 // ScopedRoute describes a match on the node API. An empty scope denies it.
@@ -35,13 +36,13 @@ func (c *Control) serveScoped(w http.ResponseWriter, r *http.Request) {
 	audit := &scopedResponse{ResponseWriter: w}
 	logCall := func(status any, stream string) {
 		c.registry.logger.Info("sidecar scoped call", "method", scopedMethod(r.Method),
-			"route", route.Pattern, "status", status, "stream", stream)
+			"route", route.Pattern, "status", scopedStatusLabel(status), "stream", stream)
 	}
 	completed := false
 	defer func() {
 		var status any = audit.status
 		if audit.status == 0 {
-			status = "aborted"
+			status = scopedAbort
 			if completed {
 				status = http.StatusOK
 			}
@@ -130,6 +131,77 @@ func scopedMethod(method string) string {
 	default:
 		return "OTHER"
 	}
+}
+
+func scopedStatusLabel(status any) string {
+	switch status := status.(type) {
+	case int:
+		switch status {
+		case http.StatusOK:
+			return "200"
+		case http.StatusCreated:
+			return "201"
+		case http.StatusNoContent:
+			return "204"
+		case http.StatusPartialContent:
+			return "206"
+		case http.StatusMovedPermanently:
+			return "301"
+		case http.StatusFound:
+			return "302"
+		case http.StatusNotModified:
+			return "304"
+		case http.StatusBadRequest:
+			return "400"
+		case http.StatusUnauthorized:
+			return "401"
+		case http.StatusForbidden:
+			return "403"
+		case http.StatusNotFound:
+			return "404"
+		case http.StatusMethodNotAllowed:
+			return "405"
+		case http.StatusConflict:
+			return "409"
+		case http.StatusRequestEntityTooLarge:
+			return "413"
+		case http.StatusUnsupportedMediaType:
+			return "415"
+		case http.StatusUnprocessableEntity:
+			return "422"
+		case http.StatusTooManyRequests:
+			return "429"
+		case 499:
+			return "499"
+		case http.StatusInternalServerError:
+			return "500"
+		case http.StatusNotImplemented:
+			return "501"
+		case http.StatusBadGateway:
+			return "502"
+		case http.StatusServiceUnavailable:
+			return "503"
+		case http.StatusGatewayTimeout:
+			return "504"
+		}
+		switch status / 100 {
+		case 1:
+			return "1xx"
+		case 2:
+			return "2xx"
+		case 3:
+			return "3xx"
+		case 4:
+			return "4xx"
+		case 5:
+			return "5xx"
+		}
+	case string:
+		if status == scopedAbort {
+			return scopedAbort
+		}
+	}
+	return "unknown"
 }
 
 type scopedResponse struct {

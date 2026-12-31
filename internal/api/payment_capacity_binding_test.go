@@ -35,7 +35,7 @@ func TestBRC121FullReplaySetKeepsBindingRefusal(t *testing.T) {
 }
 
 func TestDirectFullReplaySetKeepsBindingRefusal(t *testing.T) {
-	payee, ef, txid := directK3Payment(t)
+	payee, ef, _ := directK3Payment(t)
 	var submits, services atomic.Int32
 	arc := usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 		submits.Add(1)
@@ -53,7 +53,8 @@ func TestDirectFullReplaySetKeepsBindingRefusal(t *testing.T) {
 		"direct payment rejected: payment replay protection is full; retry the same transaction after capacity expires",
 		http.Header{"Content-Type": {"application/json"}, "Retry-After": {"60"}})
 	assertCapacityResponse(t, serveDirectRecovery(pg, "/status", ef, &services), 402, "ERR_PAYMENT_REPLAYED",
-		"direct payment rejected: payment transaction "+txid+" was already used: one transaction pays for one request",
+		// GR3 keeps the replay response fixed and omits the payment txid.
+		"direct payment rejected: payment transaction was already used: one transaction pays for one request",
 		http.Header{"Content-Type": {"application/json"}})
 	if submits.Load() != 0 || services.Load() != 0 {
 		t.Fatal("capacity or replay refusal submitted a payment or ran service")

@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -210,7 +209,7 @@ func (c *ARCClient) submitContext(ctx context.Context, raw []byte, options Submi
 		if ctx.Err() != nil {
 			cooldownReason = ""
 			if time.Since(started) >= broadcasterContextGrace {
-				cooldownReason = "caller context ended after a long attempt"
+				cooldownReason = cooldownCallerContext
 			}
 		}
 		if cooldownReason != "" {
@@ -321,31 +320,39 @@ func (c *ARCClient) startCooldown(index int, reason string) {
 	c.cooldowns[index] = now.Add(c.opts.Cooldown)
 	c.cooldownMu.Unlock()
 	if !alreadyCooling {
-		c.logger.Warn("broadcaster cooling down", "provider_index", index+1, "reason", cooldownLogReason(reason))
+		status := cooldownLogHTTPStatus(reason)
+		c.logger.Warn("broadcaster cooling down", "provider_index", index+1,
+			"reason", cooldownLogReason(reason, status), "http_status", status)
 	}
 }
 
-func cooldownLogReason(reason string) string {
+const (
+	cooldownTransportError = "transport error"
+	cooldownRequestTimeout = "request timeout"
+	cooldownResponseRead   = "response read error"
+	cooldownCallerContext  = "caller context ended after a long attempt"
+	cooldownStatusContext  = "status context ended after a long attempt"
+	cooldownHTTPReason     = "HTTP"
+	cooldownUnknown        = "unknown"
+)
+
+func cooldownLogReason(reason, status string) string {
 	switch reason {
-	case "transport error":
-		return "transport error"
-	case "request timeout":
-		return "request timeout"
-	case "response read error":
-		return "response read error"
-	case "caller context ended after a long attempt":
-		return "caller context ended after a long attempt"
-	case "status context ended after a long attempt":
-		return "status context ended after a long attempt"
+	case cooldownTransportError:
+		return cooldownTransportError
+	case cooldownRequestTimeout:
+		return cooldownRequestTimeout
+	case cooldownResponseRead:
+		return cooldownResponseRead
+	case cooldownCallerContext:
+		return cooldownCallerContext
+	case cooldownStatusContext:
+		return cooldownStatusContext
 	}
-	if code, ok := strings.CutPrefix(reason, "HTTP "); ok {
-		if status, err := strconv.Atoi(code); err == nil {
-			if fixed := cooldownForStatus(status); fixed != "" {
-				return fixed
-			}
-		}
+	if status != cooldownUnknown {
+		return cooldownHTTPReason
 	}
-	return "unknown"
+	return cooldownUnknown
 }
 
 func (c *ARCClient) boundWalk(ctx context.Context) (context.Context, context.CancelFunc) {

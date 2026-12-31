@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -209,5 +210,54 @@ func TestQueryStatusNeedsLifecycleEndpoint(t *testing.T) {
 	client := NewARCClientFromBroadcasters([]BroadcasterEndpoint{{Kind: BroadcasterBitails, URL: "https://example.com"}})
 	if _, err := client.QueryStatus(fixedStatusTxID); err == nil || !strings.Contains(err.Error(), "no arc or bsv-broadcaster") {
 		t.Fatalf("QueryStatus error=%v", err)
+	}
+}
+
+func TestARCCooldownLogsFixedReasonAndStatus(t *testing.T) {
+	for _, tc := range []struct {
+		input, reason, status string
+	}{
+		{"transport error", "transport error", "unknown"},
+		{"request timeout", "request timeout", "unknown"},
+		{"response read error", "response read error", "unknown"},
+		{"caller context ended after a long attempt", "caller context ended after a long attempt", "unknown"},
+		{"status context ended after a long attempt", "status context ended after a long attempt", "unknown"},
+		{"HTTP 429", "HTTP", "429"},
+		{"HTTP 500", "HTTP", "500"},
+		{"HTTP 502", "HTTP", "502"},
+		{"HTTP 503", "HTTP", "503"},
+		{"HTTP 504", "HTTP", "504"},
+		{"HTTP 567", "HTTP", "5xx"},
+		{"HTTP 599", "HTTP", "5xx"},
+		{"HTTP 499", "unknown", "unknown"},
+		{"HTTP 600", "unknown", "unknown"},
+		{"HTTP private-cooldown-marker", "unknown", "unknown"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			var logs strings.Builder
+			client := &ARCClient{
+				logger:    slog.New(slog.NewJSONHandler(&logs, nil)),
+				opts:      Options{Cooldown: time.Minute},
+				cooldowns: make(map[int]time.Time),
+			}
+			client.startCooldown(0, tc.input)
+			client.startCooldown(0, tc.input)
+			if !client.cooldowns[0].After(time.Now()) {
+				t.Fatal("broadcaster did not cool down")
+			}
+			lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+			if len(lines) != 1 {
+				t.Fatalf("expected one cooldown warning, got %q", logs.String())
+			}
+			var record map[string]any
+			if err := json.Unmarshal([]byte(lines[0]), &record); err != nil {
+				t.Fatal(err)
+			}
+			delete(record, "time")
+			if len(record) != 5 || record["level"] != "WARN" || record["msg"] != "broadcaster cooling down" ||
+				record["provider_index"] != float64(1) || record["reason"] != tc.reason || record["http_status"] != tc.status {
+				t.Errorf("cooldown fields = %v, want reason %q and HTTP status %q", record, tc.reason, tc.status)
+			}
+		})
 	}
 }

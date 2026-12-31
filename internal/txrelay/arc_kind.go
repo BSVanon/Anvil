@@ -36,12 +36,12 @@ func (c *ARCClient) doRequest(ctx context.Context, endpoint BroadcasterEndpoint,
 	resp, err := c.client.Do(req)
 	if err != nil {
 		message := "request failed"
-		reason := "transport error"
-		cooldown := "transport error"
+		reason := cooldownTransportError
+		cooldown := cooldownTransportError
 		if errors.Is(err, context.DeadlineExceeded) {
 			message = "request timed out"
-			reason = "request timeout"
-			cooldown = "request timeout"
+			reason = cooldownRequestTimeout
+			cooldown = cooldownRequestTimeout
 		} else if errors.Is(err, context.Canceled) {
 			// The cause stays hidden (it carries the URL); its kind is safe to name.
 			message = "request failed: " + context.Canceled.Error()
@@ -62,7 +62,7 @@ func (c *ARCClient) doRequest(ctx context.Context, endpoint BroadcasterEndpoint,
 	if err != nil {
 		return httpAttempt{
 			err:    &safeRequestError{message: "read response failed", cause: err},
-			reason: "response read error", cooldownReason: "response read error",
+			reason: cooldownResponseRead, cooldownReason: cooldownResponseRead,
 		}
 	}
 	if len(responseBody) > maxBroadcasterResponse {

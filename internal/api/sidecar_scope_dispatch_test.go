@@ -240,7 +240,7 @@ func TestSidecarServerWideOptionsAuditsOnlyWithActiveScopes(t *testing.T) {
 	r := request()
 	f.sign(r, caller, nil, time.Now())
 	requireScopedDenial(t, f.send(t, r))
-	require.Contains(t, f.logs.String(), `method=OPTIONS route="" status=401`)
+	require.Contains(t, f.logs.String(), `method=OPTIONS route="" status=401 stream=""`)
 	caller.entry.Scopes = nil
 	require.NoError(t, f.Set(caller.entry))
 	checkLegacy()

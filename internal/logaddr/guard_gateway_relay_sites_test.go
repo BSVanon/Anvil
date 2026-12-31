@@ -24,14 +24,19 @@ func TestLogPrivacyGatewayRelaySites(t *testing.T) {
 		{logSite{"gateway/versioned.go", "gateway content fetch failed"}, `"error_class", errclass.ErrorClass(err)`, 1},
 		{logSite{"sidecar/forward.go", "sidecar forward failed"}, `"stage", stage, "error_class", errorClass`, 1},
 		{logSite{"sidecar/health.go", "sidecar health check failed"}, `"detail", message`, 1},
-		{logSite{"sidecar/scoped.go", "sidecar scoped call"}, `"method", scopedMethod(r.Method), "route", route.Pattern, "status", status, "stream", stream`, 1},
-		{logSite{"txrelay/arc.go", "broadcaster cooling down"}, `"provider_index", index + 1, "reason", cooldownLogReason(reason)`, 1},
+		{logSite{"sidecar/scoped.go", "sidecar scoped call"}, `"method", scopedMethod(r.Method), "route", route.Pattern, "status", scopedStatusLabel(status), "stream", stream`, 1},
+		{logSite{"txrelay/arc.go", "broadcaster cooling down"}, `"provider_index", index + 1, "reason", cooldownLogReason(reason, status), "http_status", status`, 1},
 		{logSite{"txrelay/broadcast.go", "mempool admit"}, `"size", len(rawBytes)`, 1},
 		{logSite{"txrelay/broadcast.go", "mempool admit raw"}, `"size", len(raw)`, 1},
 		{logSite{"txrelay/broadcast.go", "ARC: extended format unavailable, sending raw tx"}, `"error_class", errclass.ErrorClass(efErr), "reason", rawFallbackReason(efErr)`, 1},
 		{logSite{"txrelay/sdk_adapter.go", "ARC: extended format unavailable, sending raw tx"}, `"error_class", errclass.ErrorClass(efErr), "reason", rawFallbackReason(efErr)`, 1},
 		{logSite{"txrelay/sdk_propagation.go", "external propagation queue full; transaction remains locally admitted"}, `"skipped", count`, 1},
 		{logSite{"txrelay/sdk_propagation.go", "ARC propagation failed (admission unaffected)"}, `"error_class", errclass.ErrorClass(arcErr)`, 1},
-		{logSite{"txrelay/sdk_propagation.go", "message"}, `"reason", reason`, 1},
+	})
+}
+
+func TestLogPrivacyARCPropagationReasonSelection(t *testing.T) {
+	checkExactLogSites(t, []exactLogSite{
+		{logSite{"txrelay/sdk_propagation.go", "message"}, `"reason", arcPropagationLogReason(arcResult)`, 1},
 	})
 }

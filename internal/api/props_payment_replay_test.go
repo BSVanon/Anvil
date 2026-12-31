@@ -177,7 +177,8 @@ func directReplayPropertyTxID(t *testing.T, payment string) string {
 func assertReplayPropertyRefusal(t *testing.T, w *httptest.ResponseRecorder, kind, txid string, full bool) {
 	t.Helper()
 	status, code, retry := http.StatusPaymentRequired, codePaymentReplayed, ""
-	message := "direct payment rejected: payment transaction " + txid + " was already used: one transaction pays for one request"
+	// GR3 keeps the replay response fixed and omits the payment txid.
+	message := "direct payment rejected: payment transaction was already used: one transaction pays for one request"
 	if kind == "brc121" {
 		code = codeBRC121Replayed
 		message = "BRC-121 payment refused: payment was already used: one transaction pays for one request"

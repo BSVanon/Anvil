@@ -73,16 +73,26 @@ func (job sdkPropagationJob) run() {
 	}
 	if arcResult != nil && !arcResult.Accepted && job.adapter.logger != nil {
 		message := "ARC propagation not final (admission unaffected)"
-		reason := "ARC propagation pending"
-		switch {
-		case arcResult.Status == "REJECTED":
+		if arcResult.Status == "REJECTED" {
 			message = "ARC rejected tx (admission unaffected)"
-			reason = "ARC rejected transaction"
-		case arcResult.Status == "DOUBLE_SPEND_ATTEMPTED":
-			reason = "ARC reported a double spend attempt"
-		case arcResult.submitFailureReason != "":
-			reason = arcResult.submitFailureReason
 		}
-		job.adapter.logger.Warn(message, "reason", reason)
+		job.adapter.logger.Warn(message, "reason", arcPropagationLogReason(arcResult))
+	}
+}
+
+func arcPropagationLogReason(result *BroadcastResult) string {
+	switch result.Status {
+	case "REJECTED":
+		return "ARC rejected transaction"
+	case "DOUBLE_SPEND_ATTEMPTED":
+		return "ARC reported a double spend attempt"
+	}
+	switch result.submitFailureReason {
+	case arcSubmitFailed:
+		return arcSubmitFailed
+	case arcTransportFailed:
+		return arcTransportFailed
+	default:
+		return "ARC propagation pending"
 	}
 }

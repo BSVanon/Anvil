@@ -35,12 +35,12 @@ const (
 	directPaymentReplayBlocks   = 2 * (maxDirectPaymentDepth + 1) // 290
 )
 
-// errPaymentReplayed refuses a payment whose transaction, txid, already paid
+// errPaymentReplayed refuses a payment whose transaction already paid
 // for a request on either payment path, or is being verified for another
 // request right now.
-func errPaymentReplayed(txid string) error {
+func errPaymentReplayed(_ string) error {
 	return &paymentRefusal{code: codePaymentReplayed,
-		msg: "payment transaction " + txid + " was already used: one transaction pays for one request"}
+		msg: "payment transaction was already used: one transaction pays for one request"}
 }
 
 var errPaymentReplayFull = &paymentRefusal{

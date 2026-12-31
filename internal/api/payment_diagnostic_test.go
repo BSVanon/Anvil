@@ -79,3 +79,31 @@ func TestBRC105BootLogInvalidPrefixHeader(t *testing.T) {
 		t.Fatalf("log = %q, want %q with the journal path and contents omitted", logged, warning)
 	}
 }
+
+func TestBRC105BootLogOmitsEmptyReason(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, brc105PrefixFile)
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	gate := NewPaymentGate(PaymentGateConfig{
+		PriceSats:      1,
+		PayeeScriptHex: testPayeeScript(t),
+		Wallet:         brc105AcceptingNode(t),
+		DataDir:        dir,
+		Logger:         slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if gate == nil {
+		t.Fatal("payment gate was not created")
+	}
+	defer gate.close()
+	if gate.brc105 != nil {
+		t.Fatal("BRC-105 started with a directory in place of the prefix journal")
+	}
+	const warning = `level=WARN msg="BRC-105 payments are off" error_class=other`
+	if logged := logs.String(); !strings.HasSuffix(logged, warning+"\n") ||
+		strings.Contains(logged, dir) || strings.Contains(logged, brc105PrefixFile) {
+		t.Fatalf("log = %q, want %q with no reason or path", logged, warning)
+	}
+}

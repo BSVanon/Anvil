@@ -220,9 +220,18 @@ func TestScopedSidecarRouteBoundsAndAudit(t *testing.T) {
 	require.Equal(t, http.StatusRequestEntityTooLarge, f.call(t, caller, "POST", "/overlay/submit", make([]byte, legacyLimit+1)).status)
 	f.call(t, caller, "GET", "/admin/channels/do-not-audit-this-id", nil)
 	logs := f.logs.String()
-	require.Equal(t, 6, strings.Count(logs, "sidecar scoped call"))
-	require.Contains(t, logs, `method=POST route="POST /data" status=400`)
-	require.Contains(t, logs, `route="GET /admin/channels/{id}"`)
+	var records []string
+	for line := range strings.SplitSeq(logs, "\n") {
+		if strings.Contains(line, `msg="sidecar scoped call"`) {
+			records = append(records, line)
+		}
+	}
+	require.Len(t, records, 6)
+	require.Contains(t, records[0], `method=POST route="POST /data" status=400 stream=""`)
+	require.Contains(t, records[1], `method=POST route="POST /data" status=400 stream=""`)
+	require.Contains(t, records[2], `method=POST route="POST /data" status=413 stream=""`)
+	require.Contains(t, records[4], `method=POST route="POST /overlay/submit" status=413 stream=""`)
+	require.Contains(t, records[5], `route="GET /admin/channels/{id}"`)
 	require.NotContains(t, logs, "sidecar=writer")
 	require.NotContains(t, logs, "do-not-audit")
 	require.NotContains(t, logs, caller.secret)

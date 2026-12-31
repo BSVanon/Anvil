@@ -258,10 +258,11 @@ recovery record; if acceptance is then established, it is served once.
 **One transaction pays for one request.** The node remembers the txid of every
 direct payment it accepts in a durable, fixed-record replay file under
 `data_dir` (`direct-payment-replays/records`), up to 100,000 txids. It refuses
-a reused transaction with 402 and code `ERR_PAYMENT_REPLAYED`. When the set is
-full,
-it evicts nothing: a new payment is refused with 503
-`ERR_PAYMENT_REPLAY_FULL` and no new offer until an entry expires. It also
+a reused transaction with 402 and code `ERR_PAYMENT_REPLAYED`. The description
+is “direct payment rejected: payment transaction was already used: one
+transaction pays for one request”. When the set is full, the node keeps every
+record and refuses a new payment with 503 `ERR_PAYMENT_REPLAY_FULL` and no new
+offer until an entry expires. It also
 refuses with code `ERR_PAYMENT_TOO_OLD` a payment mined more than 144 blocks
 below the node's header tip.
 

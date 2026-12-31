@@ -84,10 +84,11 @@ func TestSpendVerificationPanicDoesNotReportIdentifiers(t *testing.T) {
 		matched := 0
 		for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
 			var record struct {
-				Level string `json:"level"`
-				Class string `json:"error_class"`
-				Panic string `json:"panic"`
-				Error string `json:"error"`
+				Level    string `json:"level"`
+				Provider string `json:"provider"`
+				Class    string `json:"error_class"`
+				Panic    string `json:"panic"`
+				Error    string `json:"error"`
 			}
 			if err := json.Unmarshal([]byte(line), &record); err != nil {
 				t.Fatalf("decode spend verification report: %v", err)
@@ -96,14 +97,16 @@ func TestSpendVerificationPanicDoesNotReportIdentifiers(t *testing.T) {
 				continue
 			}
 			matched++
-			if record.Panic != "spend verifier panicked: string" || record.Level != run.level ||
+			if record.Panic != "verification_panic" || record.Level != run.level ||
+				record.Provider != txsource.WhatsOnChain ||
 				record.Class != "other" || record.Error != "" {
 				t.Errorf("unexpected %s verification report: %s", run.level, line)
 			}
 		}
 		if got := logs.String(); matched != 1 || strings.Contains(got, marker) ||
-			strings.Contains(got, outpoint) || strings.Contains(got, spender) {
-			t.Fatalf("expected one type-only %s verification report, got:\n%s", run.level, got)
+			strings.Contains(got, outpoint) || strings.Contains(got, spender) ||
+			strings.Contains(got, "spend verifier panicked: string") {
+			t.Fatalf("expected one fixed-code %s verification report, got:\n%s", run.level, got)
 		}
 	}
 }

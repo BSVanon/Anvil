@@ -78,7 +78,7 @@ func TestPaidResultBRC121AfterTimestampWindowAndRestart(t *testing.T) {
 }
 
 func TestPaidResultDirectAndNonOptedBaseGolden(t *testing.T) {
-	payee, ef, txid := directK3Payment(t)
+	payee, ef, _ := directK3Payment(t)
 	var submits atomic.Int32
 	arc := usePaymentTransport(t, func(r *http.Request) (*http.Response, error) {
 		submits.Add(1)
@@ -117,7 +117,8 @@ func TestPaidResultDirectAndNonOptedBaseGolden(t *testing.T) {
 
 	// The base direct-payment refusal is a coded 402, including on a route
 	// which has never opted in. Freeze the body, headers and status.
-	message := fmt.Sprintf("direct payment rejected: payment transaction %s was already used: one transaction pays for one request", txid)
+	// GR3 keeps the replay response fixed and omits the payment txid.
+	message := "direct payment rejected: payment transaction was already used: one transaction pays for one request"
 	body := fmt.Sprintf("{\"status\":\"error\",\"code\":\"ERR_PAYMENT_REPLAYED\",\"description\":%q,\"error\":%q}\n", message, message)
 	assertGolden := func(w *httptest.ResponseRecorder) {
 		t.Helper()
