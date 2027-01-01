@@ -173,6 +173,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 		{ID: GatewaySiteConfigID, Status: StatusWarn, Fields: map[string]any{"host": "site.example", "code": "header_invalid", "count": 1}},
 		{ID: PeerSilenceID, Status: StatusOK, Fields: map[string]any{"watched": 1, "silent": 0}},
 		WatchSiteVersion("site.example", "baseline", "", 0, 0, false, ""),
+		WatchSiteConfig("site.example", "header_dropped", 0, 0),
 		{ID: RootObservationID, Status: StatusOK, Fields: map[string]any{"age_seconds": 60}},
 		{ID: NetworkID, Status: StatusWarn, Fields: map[string]any{"network": "testnet", "providers_off": []string{"bananablocks"}}},
 	}})
@@ -192,7 +193,7 @@ func TestCollectCoversManifestAndPreservesAllStatuses(t *testing.T) {
 		"api.reachable": StatusOK, "api.cors": StatusWarn,
 		"config.declared_topic": StatusFail, "content.scoped_empty": StatusSkipped, NodePostID: StatusFail,
 		DeclaredAdvertRetentionID: StatusWarn, GatewaySiteConfigID: StatusWarn, lookupIndexIncompleteID: StatusWarn,
-		IndexCompletionAbandonedID: StatusWarn,
+		IndexCompletionAbandonedID: StatusWarn, WatchSiteConfigID: StatusFail,
 	} {
 		if got := byID[id][0].Status; got != want {
 			t.Errorf("%s status = %s, want %s", id, got, want)

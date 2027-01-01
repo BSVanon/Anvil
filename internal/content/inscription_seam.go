@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 )
@@ -77,6 +78,29 @@ func (s *Server) Inscription(ctx context.Context, txid string, vout int) (data [
 
 	s.storeInscription(cacheKey, insc)
 
+	return insc.Data, defaultContentType(insc.ContentType), nil
+}
+
+// ErrInscriptionTooLarge reports a size refusal by the bounded read.
+var ErrInscriptionTooLarge = errors.New("inscription exceeds size cap")
+
+// InscriptionWithin reads the local folder and outside HTTP providers under
+// the caller's context and raw size cap before parsing the transaction.
+func (s *Server) InscriptionWithin(ctx context.Context, txid string, vout int, maxTxBytes int64) ([]byte, string, error) {
+	if len(txid) != 64 || vout < 0 {
+		return nil, "", fmt.Errorf("invalid outpoint")
+	}
+	if maxTxBytes < 0 || maxTxBytes > (math.MaxInt64-3)/2 {
+		return nil, "", fmt.Errorf("invalid transaction size cap")
+	}
+	rawHex, err := s.fetchRawTxLimited(ctx, txid, maxTxBytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("fetch tx: %w", err)
+	}
+	insc, err := parseInscription(rawHex, strconv.Itoa(vout))
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", &inscriptionNotFoundError{vout: vout}, err)
+	}
 	return insc.Data, defaultContentType(insc.ContentType), nil
 }
 

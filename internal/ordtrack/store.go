@@ -7,6 +7,7 @@ import (
 
 	anvilstore "github.com/BSVanon/Anvil/internal/store"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -104,8 +105,16 @@ func (s *store) meta(origin string) (meta, error) {
 }
 
 func (s *store) link(origin string, n int) (link, error) {
+	return readLink(s.db, origin, n)
+}
+
+type linkReader interface {
+	Get([]byte, *opt.ReadOptions) ([]byte, error)
+}
+
+func readLink(db linkReader, origin string, n int) (link, error) {
 	var l link
-	b, err := s.db.Get(linkKey(origin, n), nil)
+	b, err := db.Get(linkKey(origin, n), nil)
 	if err != nil {
 		return l, err
 	}
@@ -177,7 +186,11 @@ func (s *store) migrateSequence(m meta, started func() error) (meta, error) {
 
 // version returns the link that is origin's version seq.
 func (s *store) version(origin string, seq int) (link, error) {
-	b, err := s.db.Get(versionKey(origin, seq), nil)
+	return readVersion(s.db, origin, seq)
+}
+
+func readVersion(db linkReader, origin string, seq int) (link, error) {
+	b, err := db.Get(versionKey(origin, seq), nil)
 	if err != nil {
 		return link{}, err
 	}
@@ -185,7 +198,7 @@ func (s *store) version(origin string, seq int) (link, error) {
 	if err != nil {
 		return link{}, fmt.Errorf("decode version %d of %s: %w", seq, origin, err)
 	}
-	return s.link(origin, n)
+	return readLink(db, origin, n)
 }
 
 func (s *store) location(outpoint string) (locationRef, error) {

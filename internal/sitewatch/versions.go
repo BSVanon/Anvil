@@ -40,7 +40,7 @@ type versionRead struct {
 	trackerCode doctor.Code
 }
 
-func (r *Runner) readLatest(ctx, parent context.Context, budget *passBudget, sites []Version) bool {
+func (r *Runner) readLatest(ctx context.Context, budget *passBudget, sites []Version, observe func(versionRead)) bool {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	results := make(chan versionRead, len(sites))
@@ -51,12 +51,12 @@ func (r *Runner) readLatest(ctx, parent context.Context, budget *passBudget, sit
 			pending[site.Name] = site
 		} else {
 			complete = false
-			r.observeVersion(parent, versionRead{site: site})
+			observe(versionRead{site: site})
 		}
 	}
 	accept := func(read versionRead) {
 		delete(pending, read.site.Name)
-		r.observeVersion(parent, read)
+		observe(read)
 	}
 	for len(pending) != 0 && ctx.Err() == nil {
 		select {
@@ -71,16 +71,15 @@ func (r *Runner) readLatest(ctx, parent context.Context, budget *passBudget, sit
 		accept(<-results)
 	}
 	for _, site := range pending {
-		r.observeVersion(parent, versionRead{site: site})
+		observe(versionRead{site: site})
 	}
 	return complete && len(pending) == 0
 }
 
-func (r *Runner) observeVersion(parent context.Context, read versionRead) {
+func (r *Runner) observeVersion(read versionRead) (Observation, bool, error) {
 	site, location := read.site, read.location
 	if location.ContentOutpoint == "" {
-		_ = r.observeForPass(site.Name, Latest{Unavailable: read.trackerCode})
-		return
+		return r.observeForPass(site.Name, "", Latest{Unavailable: read.trackerCode})
 	}
 
 	details := (*r.details.Load())[site.Name]
@@ -88,10 +87,8 @@ func (r *Runner) observeVersion(parent context.Context, read versionRead) {
 		r.publishDetails(site.Name, versionDetails{tip: location.Outpoint, outpoint: location.ContentOutpoint, seq: location.Seq,
 			history: map[string]struct{}{location.ContentOutpoint: {}}, nextHistorySeq: location.Seq - 1})
 	}
-	if err := r.observeForPass(site.Name, Latest{Outpoint: location.ContentOutpoint, Seq: location.Seq, Pending: location.Pending}); err != nil {
-		r.cfg.Logger.Warn("sitewatch state_unwritten")
-		r.deliverUnwritten(parent, site)
-	}
+	return r.observeForPass(site.Name, location.Outpoint,
+		Latest{Outpoint: location.ContentOutpoint, Seq: location.Seq, Pending: location.Pending})
 }
 
 func (r *Runner) readHistory(ctx context.Context, budget *passBudget, site Version, details versionDetails) versionDetails {

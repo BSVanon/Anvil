@@ -36,7 +36,7 @@ func (rt *nodeRuntime) buildWatch() {
 		Alerting: ops.AlertWebhookURL != ""}
 	for _, site := range ops.WatchSites {
 		if site.Origin != "" {
-			cfg.Sites[site.Name] = sitewatch.SiteConfig{Origin: site.Origin}
+			cfg.Sites[site.Name] = watchSiteConfig(site)
 		}
 	}
 	if len(cfg.Sites) == 0 {
@@ -63,6 +63,7 @@ func (rt *nodeRuntime) wireWatch(tracker *ordtrack.Tracker) {
 	if tracker != nil {
 		cfg.Resolve = tracker.ResolveWatchedVersionAt
 	}
+	rt.wireWatchExpected(&cfg, tracker)
 	runner := sitewatch.NewRunner(rt.watch.store, cfg)
 	rt.watch.runner.Store(runner)
 	ctx, cancel := context.WithCancel(context.Background())

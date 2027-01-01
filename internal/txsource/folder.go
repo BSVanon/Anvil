@@ -1,6 +1,7 @@
 package txsource
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
@@ -65,6 +66,19 @@ func NewFolderSource(dir string, maxBytes int64, logger *slog.Logger) *FolderSou
 // way every other optional source in this codebase is checked would be an
 // easy mistake, so this makes it harmless instead.
 func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
+	return s.fetchRawTx(context.Background(), txid, -1)
+}
+
+// FetchRawTxBounded applies an additional caller limit before opening or
+// reading a local transaction. ErrResponseTooLarge reports that limit.
+func (s *FolderSource) FetchRawTxBounded(ctx context.Context, txid string, maxRawBytes int64) ([]byte, error) {
+	return s.fetchRawTx(ctx, txid, maxRawBytes)
+}
+
+func (s *FolderSource) fetchRawTx(ctx context.Context, txid string, maxRawBytes int64) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if s == nil || s.dir == "" {
 		return nil, ErrMiss
 	}
@@ -72,6 +86,10 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: txid is not 64 lowercase hex characters", ErrMiss)
 	}
 	path := s.path(txid)
+	maxBytes := s.maxBytes
+	if maxRawBytes >= 0 {
+		maxBytes = min(maxBytes, maxRawBytes)
+	}
 
 	info, err := os.Stat(path)
 	if err != nil {
@@ -80,11 +98,17 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: path is not a regular file", ErrMiss)
 	}
-	if info.Size() > s.maxBytes {
+	if maxRawBytes >= 0 && info.Size() > maxRawBytes {
+		return nil, ErrResponseTooLarge
+	}
+	if info.Size() > maxBytes {
 		s.logOversize(txid, info.Size())
 		return nil, fmt.Errorf("%w: %s is %d bytes, over the %d-byte cap", ErrMiss, path, info.Size(), s.maxBytes)
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	f, err := openFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) // #nosec G304 -- path is dir + a validated 64-lowercase-hex txid + ".tx"; no other input reaches it
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
@@ -97,16 +121,29 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 	if !opened.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: open path is not a regular file", ErrMiss)
 	}
-	if opened.Size() > s.maxBytes {
+	if maxRawBytes >= 0 && opened.Size() > maxRawBytes {
+		return nil, ErrResponseTooLarge
+	}
+	if opened.Size() > maxBytes {
 		s.logOversize(txid, opened.Size())
 		return nil, fmt.Errorf("%w: open file is %d bytes, over the %d-byte cap", ErrMiss, opened.Size(), s.maxBytes)
 	}
 
-	raw, err := io.ReadAll(io.LimitReader(f, s.maxBytes+1))
+	var reader io.Reader = f
+	if maxRawBytes >= 0 {
+		reader = folderContextReader{ctx: ctx, reader: f}
+	}
+	raw, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMiss, err)
 	}
-	if int64(len(raw)) > s.maxBytes {
+	if maxRawBytes >= 0 && int64(len(raw)) > maxRawBytes {
+		return nil, ErrResponseTooLarge
+	}
+	if int64(len(raw)) > maxBytes {
 		// Grew between Stat and Read (the app is still writing, or the
 		// rename landed a bigger file after the Stat above). Same refusal,
 		// same once-per-txid warning, as the Stat-time check.
@@ -118,6 +155,18 @@ func (s *FolderSource) FetchRawTx(txid string) ([]byte, error) {
 		return nil, verr
 	}
 	return raw, nil
+}
+
+type folderContextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r folderContextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(p)
 }
 
 // path is txid's file. Callers validate txid with ValidTxid first, so no

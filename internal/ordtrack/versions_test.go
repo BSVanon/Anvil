@@ -9,6 +9,35 @@ import (
 	"github.com/BSVanon/Anvil/internal/ordtrack/ordtracktest"
 )
 
+func wantWatchedLinks(t *testing.T, h *harness, origin string, versions ...[2]string) {
+	t.Helper()
+	prev := ""
+	for seq, version := range versions {
+		got, err := h.tr.WatchedLinkAt(t.Context(), origin, seq)
+		if want := (WatchedLink{origin, version[0], prev, version[1], seq}); err != nil || got != want {
+			t.Fatalf("link %d = %+v, %v, want %+v", seq, got, err, want)
+		}
+		prev = version[0]
+	}
+	if _, err := h.tr.WatchedLinkAt(t.Context(), origin, len(versions)); !errors.Is(err, content.ErrNoVersion) {
+		t.Fatalf("link after final version: %v", err)
+	}
+}
+
+func TestWatchLinksSharedEnd(t *testing.T) {
+	h := newHarness(t)
+	a, b := h.mint("a"), h.mint("b")
+	originA, originB := op(a, 0), op(b, 0)
+	h.track(originA, originB)
+	h.tr.cfg.Quiet = func(string) bool { return true }
+	end := h.w.Spend(t, []ordtracktest.In{{Tx: a}, {Tx: b}}, ordtracktest.Out{Sats: 2})
+	h.store.Add(end)
+	h.observe(end)
+	for _, origin := range []string{originA, originB} {
+		wantWatchedLinks(t, h, origin, [2]string{origin, origin}, [2]string{op(end, 0), origin})
+	}
+}
+
 func TestEveryTransferHasASequenceAndPlainOnesKeepThePriorContent(t *testing.T) {
 	h := newHarness(t)
 	o := h.mint("v0")
@@ -47,6 +76,8 @@ func TestEveryTransferHasASequenceAndPlainOnesKeepThePriorContent(t *testing.T) 
 	if got, err := h.tr.At(origin, 1); err != nil || got != op(v1, 0) {
 		t.Fatalf("At(1) = %s, %v", got, err)
 	}
+	wantWatchedLinks(t, h, origin, [2]string{origin, origin}, [2]string{op(v1, 0), op(v1, 0)},
+		[2]string{op(moved, 0), op(v1, 0)}, [2]string{op(v2, 0), op(v2, 0)})
 	if n := len(h.envelopes()); n != 3 {
 		t.Fatalf("%d tip envelopes published, want one per transfer", n)
 	}
@@ -154,6 +185,8 @@ func TestEndAndBurnCloseTheChain(t *testing.T) {
 	if got := h.tr.History(originA); len(got) != 3 {
 		t.Fatalf("history after a later spend = %v", got)
 	}
+	wantWatchedLinks(t, h, originA, [2]string{originA, originA}, [2]string{op(v1, 0), op(v1, 0)}, [2]string{op(end, 0), op(v1, 0)})
+	wantWatchedLinks(t, h, originB, [2]string{originB, originB})
 	if n := len(h.envelopes()); n != 1 {
 		t.Fatalf("%d tip envelopes; only the one transfer is published", n)
 	}

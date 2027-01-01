@@ -109,6 +109,7 @@ func TestAConflictingMinedSpendRollsBack(t *testing.T) {
 	// Rolled back, then followed again from the origin to the mined spend.
 	h.wantTip(origin, op(rival, 0))
 	h.wantLatest(origin, origin, false)
+	wantWatchedLinks(t, h, origin, [2]string{origin, origin}, [2]string{op(rival, 0), origin})
 	if h.stat("ordtrack_rollbacks") != 1 || h.stat("ordtrack_pending") != 0 {
 		t.Fatalf("stats = %v", h.tr.Stats())
 	}

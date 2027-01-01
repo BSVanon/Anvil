@@ -11,16 +11,41 @@ import (
 
 // EvaluateSiteConfig determines the effective config for the listed map file.
 func EvaluateSiteConfig(raw []byte, byPath map[string]string) EffectiveSiteConfig {
+	if _, listed := byPath[SiteConfigMapKey]; !listed {
+		return EffectiveSiteConfig{}
+	}
+	return ParseSiteConfig(raw).Evaluate(byPath)
+}
+
+// ParsedSiteConfig holds immutable file facts. Its evaluation depends on
+// the map listing the file, which may vary across versions.
+type ParsedSiteConfig struct {
+	fields map[string]any
+	issue  string
+}
+
+func ParseSiteConfig(raw []byte) ParsedSiteConfig {
+	if len(raw) > siteConfigMaxBytes {
+		return OversizeSiteConfig()
+	}
+	fields, issue := parseStrictJSONObject(raw, siteConfigMaxDepth, siteConfigMaxTokens)
+	return ParsedSiteConfig{fields, issue}
+}
+
+// OversizeSiteConfig is the parser verdict for a config refused at its read cap.
+func OversizeSiteConfig() ParsedSiteConfig { return ParsedSiteConfig{issue: "too_large"} }
+
+func (p ParsedSiteConfig) Evaluate(byPath map[string]string) EffectiveSiteConfig {
 	_, listed := byPath[siteConfigMapKey]
 	config := EffectiveSiteConfig{Listed: listed}
 	if !listed {
 		return config
 	}
-	fields, issue := parseSiteConfig(raw)
-	if issue != "" {
-		config.addIssue(issue)
+	if p.issue != "" {
+		config.addIssue(p.issue)
 		return config
 	}
+	fields := p.fields
 	if version, ok := fields["v"].(json.Number); !ok || version != "1" {
 		config.addIssue("unknown_version")
 		return config

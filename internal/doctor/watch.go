@@ -1,6 +1,34 @@
 package doctor
 
-const WatchSiteVersionID = "watch.site_version"
+const (
+	WatchSiteVersionID = "watch.site_version"
+	WatchSiteConfigID  = "watch.site_config"
+	WatchSiteBytesID   = "watch.site_bytes"
+)
+
+func watchSiteConfigDefinition() Definition {
+	def := check("watch", WatchSiteConfigID, "a watched site has an origin",
+		"report invalid maps and dropped headers, config issues, or an unavailable observation",
+		hostField("host"), enumField("code", "none", "config_issue", "config_dropped", "header_dropped",
+			"not_observed", "not_tracked", "map_invalid"), intField("seq"), stringField("alert_key"), intField("alert_epoch"))
+	def.Optional = true
+	return def
+}
+
+func WatchSiteConfig(host string, code Code, epoch uint64, seq int) Result {
+	status, reason, summary := StatusOK, Code(""), "site config is healthy"
+	switch code {
+	case "header_dropped", "map_invalid":
+		status, summary = StatusFail, "site config check failed"
+	case "config_issue", "config_dropped":
+		status, summary = StatusWarn, "site config needs attention"
+	case "not_tracked", "not_observed":
+		status, reason, summary = StatusSkipped, CodeUnavailable, "site config is unavailable"
+	}
+	return Result{ID: WatchSiteConfigID, Status: status, Code: reason, Summary: summary, Fields: map[string]any{
+		"host": host, "code": string(code), "seq": seq, "alert_key": AlertKey("site", host), "alert_epoch": epoch,
+	}}
+}
 
 func watchSiteVersionDefinition() Definition {
 	def := check("watch", WatchSiteVersionID, "a watched site has an origin",

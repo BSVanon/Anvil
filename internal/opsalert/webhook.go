@@ -149,6 +149,10 @@ func (n *Notifier) sendObservations(ctx context.Context, seen map[string]observa
 			state = n.initialState(current.subject)
 			n.rows[id] = state
 		}
+		if state.notified == "" && current.status == doctor.StatusOK && current.key != "" &&
+			(current.id == doctor.WatchSiteConfigID || current.id == doctor.WatchSiteBytesID) {
+			state.notified, state.epoch = doctor.StatusOK, current.epoch
+		}
 		if current.status == state.notified && (current.status == doctor.StatusOK || current.epoch <= state.epoch) {
 			n.settled(id)
 			continue

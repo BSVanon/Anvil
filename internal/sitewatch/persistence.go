@@ -91,13 +91,18 @@ func (s *Store) prune(loaded stateFile) stateFile {
 		origin := s.origins[name]
 		if origin == state.Origin {
 			active.Sites[name] = state
-		} else if origin != "" {
-			changed[versionSubject(name)] = true
+		} else {
+			s.versionPrune = true
+			if origin != "" {
+				changed[name] = true
+			}
 		}
 	}
 	for key, rec := range loaded.Delivered {
-		if _, configured := s.owners[key]; configured && !changed[key] {
+		if owner, configured := s.owners[key]; configured && !changed[owner] {
 			active.Delivered[key] = rec
+		} else if id, _, _ := splitSubject(key); id == VersionID {
+			s.versionPrune = true
 		}
 	}
 	return active
@@ -113,6 +118,11 @@ func (s *Store) persist() fsutil.Durability {
 	}
 	next.Delivered = maps.Clone(next.Delivered)
 	pending := maps.Clone(s.pendingState)
+	versionChanged := s.versionPrune || s.ack != nil || len(pending) != 0
+	for subject := range s.pendingDelivery {
+		id, _, _ := splitSubject(subject)
+		versionChanged = versionChanged || id == VersionID
+	}
 	s.mu.Unlock()
 	result := s.writeState(next)
 	s.mu.Lock()
@@ -126,6 +136,10 @@ func (s *Store) persist() fsutil.Durability {
 	s.writtenReceipts = next.Delivered
 	s.writtenSites, s.writtenDeliveries = len(next.Sites), len(next.Delivered)
 	s.unsure = result == fsutil.Uncertain
+	// A receipt-only write leaves the version projection identical in both
+	// possible on-disk files when the directory sync is uncertain.
+	s.versionUnsure = s.unsure && (s.versionUnsure || versionChanged)
+	s.versionPrune = false
 	for name, revision := range pending {
 		if s.pendingState[name] == revision {
 			delete(s.pendingState, name)
@@ -134,7 +148,7 @@ func (s *Store) persist() fsutil.Durability {
 	clear(s.pendingDelivery)
 	for subject, rec := range s.file.Delivered {
 		if written, ok := next.Delivered[subject]; !ok || written != rec {
-			s.pendingDelivery[s.owners[subject]] = true
+			s.pendingDelivery[subject] = true
 		}
 	}
 	s.dirty = s.unsure || len(s.pendingState) != 0 || len(s.pendingDelivery) != 0

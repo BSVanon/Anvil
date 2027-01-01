@@ -45,10 +45,22 @@ func TestWatchDoctorOperatorOnlyAndPublicGolden(t *testing.T) {
 	watchRows = []doctor.Result{
 		doctor.WatchSiteVersion(host, "new_version", doctor.AlertKey("site", host), 7, 2, true, "state_unwritten"),
 		doctor.WatchSiteVersion("cut.example", "unavailable", doctor.AlertKey("site", "cut.example"), 0, 0, false, "not_tracked"),
+		doctor.WatchSiteConfig(host, "header_dropped", 7, 2),
+		doctor.WatchSiteConfig("cut.example", "not_tracked", 0, 0),
 	}
 	report, _ := srv.collectAdminDoctor(t.Context(), false)
 	seen := 0
 	for _, row := range report.Results {
+		if row.ID == doctor.WatchSiteConfigID {
+			seen++
+			code, status := "not_tracked", doctor.StatusSkipped
+			if row.Fields["host"] == host {
+				code, status = "header_dropped", doctor.StatusFail
+			}
+			if row.Status != status || row.Fields["code"] != code || len(row.Fields) != 5 {
+				t.Fatalf("site config row = %+v", row)
+			}
+		}
 		if row.ID == doctor.WatchSiteVersionID {
 			seen++
 			switch row.Fields["host"] {
@@ -65,19 +77,20 @@ func TestWatchDoctorOperatorOnlyAndPublicGolden(t *testing.T) {
 			}
 		}
 	}
-	if seen != 2 {
+	if seen != 4 {
 		t.Fatalf("got %d watched rows", seen)
 	}
 	scoped, _ := srv.collectAdminDoctor(t.Context(), true)
 	for _, row := range scoped.Results {
-		if row.ID == doctor.WatchSiteVersionID {
+		if row.ID == doctor.WatchSiteVersionID || row.ID == doctor.WatchSiteConfigID {
 			t.Fatal("scoped doctor exposed a watched row")
 		}
 	}
 	if rec := request("/admin/doctor", ""); rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), host) {
 		t.Fatal("unauthenticated doctor exposed the watched host")
 	}
-	if rec := request("/admin/doctor", "test-token"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), host) {
+	if rec := request("/admin/doctor", "test-token"); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Body.String(), host) || !strings.Contains(rec.Body.String(), doctor.WatchSiteConfigID) {
 		t.Fatalf("operator doctor did not return watch results: %d", rec.Code)
 	}
 	for path, want := range baseline {

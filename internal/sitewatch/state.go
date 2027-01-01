@@ -99,13 +99,14 @@ type Store struct {
 	hold                            time.Duration
 	alerting                        bool
 
-	dirty, unsure           bool
-	pendingState            map[string]uint64
-	pendingDelivery         map[string]bool
-	ack                     *pendingAck
-	siteFloor, receiptFloor int
-	latestReads             map[string]latestRead
-	view                    atomic.Pointer[readView]
+	dirty, unsure               bool
+	versionPrune, versionUnsure bool
+	pendingState                map[string]uint64
+	pendingDelivery             map[string]bool
+	ack                         *pendingAck
+	siteFloor, receiptFloor     int
+	latestReads                 map[string]latestRead
+	view                        atomic.Pointer[readView]
 }
 
 // Open loads the watch state for the current configuration. The pass calls Retry
@@ -166,14 +167,15 @@ func (s *Store) Observe(name string, latest Latest) error {
 	return s.retryLocked()
 }
 
-func (s *Store) observeForPass(name string, latest Latest) error {
+func (s *Store) observeForPass(name string, tip string, latest Latest) (Observation, bool, error) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	changed, err := s.observeLocked(name, latest)
-	s.mu.Unlock()
-	if err != nil || !changed {
-		return err
+	observation := Observation{Epoch: s.file.Sites[name].Epoch}
+	if latest.Outpoint != "" && latest.Unavailable == "" {
+		observation.Identity = Identity{Tip: tip, Content: latest.Outpoint, Seq: latest.Seq}
 	}
-	return s.Retry()
+	return observation, changed, err
 }
 
 func (s *Store) observeLocked(name string, latest Latest) (bool, error) {
@@ -259,7 +261,7 @@ func (s *Store) Ack(name, outpoint string) (AckResult, error) {
 	}
 	if state.Acked == outpoint && len(state.Unacked) == 0 &&
 		(state.Epoch != 0 || s.pendingState[name] == 0) {
-		return AckResult{Acked: true, Durable: !s.unsure, Already: true}, nil
+		return AckResult{Acked: true, Durable: !s.versionUnsure, Already: true}, nil
 	}
 	state.Acked, state.Unacked, state.Expired = outpoint, nil, false
 	s.ack = &pendingAck{name: name, state: state}

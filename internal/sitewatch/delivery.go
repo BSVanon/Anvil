@@ -70,7 +70,7 @@ func (s *Store) recordDelivery(id, key string, status doctor.Status, epoch uint6
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	subject := subjectKey(id, key)
-	owner, configured := s.owners[subject]
+	_, configured := s.owners[subject]
 	if !configured || !validStatus(status) {
 		return ErrDeliverySubject
 	}
@@ -78,15 +78,15 @@ func (s *Store) recordDelivery(id, key string, status doctor.Status, epoch uint6
 		return ErrCapacity
 	}
 	s.file.Delivered[subject] = receipt{Status: status, Epoch: epoch, At: s.now().Unix()}
-	s.pendingDelivery[owner] = true
+	s.pendingDelivery[subject] = true
 	s.dirty = true
 	s.publish()
 	return nil
 }
 
-// Retry is the first operation of each watch pass. MarkDelivered also retries
-// immediately, writing the current version and receipt in the same file. A
-// failed retry leaves the snapshot live and the pass can continue observing.
+// Retry persists pending changes. MarkDelivered also retries immediately,
+// writing the current version and receipt in the same file. A failed retry
+// leaves the snapshot live and the pass can continue observing.
 func (s *Store) Retry() error {
 	if !s.writeMu.TryLock() {
 		return ErrWatchState

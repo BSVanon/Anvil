@@ -26,18 +26,37 @@ import (
 // fetchRawTx moves on to the next one rather than ever returning (and so
 // ServeContent ever caching or serving) bytes that are not the requested tx.
 func (s *Server) fetchRawTx(ctx context.Context, txid string) (string, error) {
+	return s.fetchRawTxLimited(ctx, txid, -1)
+}
+
+func (s *Server) fetchRawTxLimited(ctx context.Context, txid string, maxTxBytes int64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
+	}
+	bounded := maxTxBytes >= 0
+	var oversized bool
+	verified := func(source, rawHex string) bool {
+		if err := verifyTxidMatch(rawHex, txid); err != nil {
+			s.txidMismatchLimiter.logTxidMismatch(source, txid, err)
+			return false
+		}
+		return true
 	}
 	// Local transaction folder — a permanent copy outside any outside
 	// provider's control, tried before every other source. See
 	// internal/txsource.
 	if s.txFolder != nil {
-		raw, err := s.txFolder.FetchRawTx(txid)
+		var raw []byte
+		var err error
+		if bounded {
+			raw, err = s.txFolder.FetchRawTxBounded(ctx, txid, maxTxBytes)
+		} else {
+			raw, err = s.txFolder.FetchRawTx(txid)
+		}
 		if err == nil {
 			return hex.EncodeToString(raw), nil
 		}
-		if errors.Is(err, txsource.ErrMismatch) {
+		if !bounded && errors.Is(err, txsource.ErrMismatch) {
 			// Re-wrap as errTxidMismatch (this package's own sentinel, from
 			// txid_verify.go) so logTxidMismatch classifies this correctly
 			// as a hash mismatch rather than its "failed to decode" branch
@@ -46,53 +65,45 @@ func (s *Server) fetchRawTx(ctx context.Context, txid string) (string, error) {
 			// sentinel from a different package.
 			s.txidMismatchLimiter.logTxidMismatch("tx_folder", txid, fmt.Errorf("%w: %v", errTxidMismatch, err))
 		}
+		oversized = errors.Is(err, txsource.ErrResponseTooLarge)
 	}
 
+	// The watcher reads the folder and HTTP providers only. The P2P
+	// fetchers and their block cache are shared by the serving path.
 	// Check block cache first (instant if block was previously bootstrapped)
-	if s.blockSource != nil {
-		if rawHex, ok := s.blockSource.LookupCachedTx(txid); ok {
-			verr := verifyTxidMatch(rawHex, txid)
-			if verr == nil {
-				return rawHex, nil
-			}
-			s.txidMismatchLimiter.logTxidMismatch("block_cache", txid, verr)
+	if !bounded && s.blockSource != nil {
+		if rawHex, ok := s.blockSource.LookupCachedTx(txid); ok && verified("block_cache", rawHex) {
+			return rawHex, nil
 		}
 	}
 
 	// Try P2P individual tx
-	if s.p2pSource != nil {
-		rawHex, err := s.p2pSource.FetchRawTx(txid)
-		if err == nil {
-			verr := verifyTxidMatch(rawHex, txid)
-			if verr == nil {
-				return rawHex, nil
-			}
-			s.txidMismatchLimiter.logTxidMismatch("p2p_tx", txid, verr)
+	if !bounded && s.p2pSource != nil {
+		if rawHex, err := s.p2pSource.FetchRawTx(txid); err == nil && verified("p2p_tx", rawHex) {
+			return rawHex, nil
 		}
 	}
 
 	// Try the outside provider list if one is configured (SetProviders),
 	// else fall back to the original WhatsOnChain-only step — both
 	// verified internally (see fetchRawTxFromProviders / fetchRawTxFromWoC).
-	rawHex, err := s.fetchRawTxFromProviders(ctx, txid)
+	rawHex, err := s.fetchRawTxFromProviders(ctx, txid, maxTxBytes)
 	if err == nil {
 		return rawHex, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if oversized || errors.Is(err, ErrInscriptionTooLarge) {
+		return "", ErrInscriptionTooLarge
+	}
 
 	// Last resort: fetch from block via P2P
-	if s.blockSource != nil {
+	if !bounded && s.blockSource != nil {
 		blockHash := s.findBlockHash(txid)
 		if blockHash != "" {
-			rawHex, err := s.blockSource.FetchTxFromBlock(txid, blockHash)
-			if err == nil {
-				verr := verifyTxidMatch(rawHex, txid)
-				if verr == nil {
-					return rawHex, nil
-				}
-				s.txidMismatchLimiter.logTxidMismatch("p2p_block", txid, verr)
+			if rawHex, err := s.blockSource.FetchTxFromBlock(txid, blockHash); err == nil && verified("p2p_block", rawHex) {
+				return rawHex, nil
 			}
 		}
 
@@ -211,9 +222,19 @@ func (s *Server) tryWoCConfirmation(txid string) string {
 // provider list was wired (SetProviders never called — true for every
 // test and deployment that predates this field), it falls back to the
 // original WhatsOnChain-only path, unchanged.
-func (s *Server) fetchRawTxFromProviders(ctx context.Context, txid string) (string, error) {
+func (s *Server) fetchRawTxFromProviders(ctx context.Context, txid string, maxTxBytes int64) (string, error) {
 	if s.providers == nil {
-		return s.fetchRawTxFromWoC(ctx, txid)
+		if maxTxBytes < 0 {
+			return s.fetchRawTxFromWoC(ctx, txid)
+		}
+		return s.fetchRawTxFromWoCLimited(ctx, txid, maxTxBytes)
+	}
+	if maxTxBytes >= 0 {
+		raw, _, err := s.providers.FetchRawTxBounded(ctx, txid, maxTxBytes)
+		if errors.Is(err, txsource.ErrResponseTooLarge) {
+			return "", ErrInscriptionTooLarge
+		}
+		return hex.EncodeToString(raw), err
 	}
 	raw, _, err := s.providers.FetchRawTx(ctx, txid)
 	if err != nil {
@@ -227,6 +248,10 @@ func (s *Server) fetchRawTxFromProviders(ctx context.Context, txid string) (stri
 // pre-[providers] single-source path, reachable whenever no provider list
 // has been wired via SetProviders.
 func (s *Server) fetchRawTxFromWoC(ctx context.Context, txid string) (string, error) {
+	return s.fetchRawTxFromWoCLimited(ctx, txid, -1)
+}
+
+func (s *Server) fetchRawTxFromWoCLimited(ctx context.Context, txid string, maxTxBytes int64) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -247,16 +272,28 @@ func (s *Server) fetchRawTxFromWoC(ctx context.Context, txid string) (string, er
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("WoC /tx/%s/hex returned %s", txid, resp.Status)
 	}
-	body, err := readWoCBody(resp.Body)
+	bodyLimit := int64(maxWoCTxHexBytes)
+	if maxTxBytes >= 0 {
+		bodyLimit = maxTxBytes*2 + 2 // hex plus an optional line ending
+	}
+	body, err := readWoCBodyLimited(resp.Body, bodyLimit)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return "", ctxErr
 		}
+		if maxTxBytes >= 0 && errors.Is(err, errWoCResponseTooLarge) {
+			return "", ErrInscriptionTooLarge
+		}
 		return "", err
 	}
 	rawHex := strings.TrimSpace(string(body))
+	if maxTxBytes >= 0 && int64(len(rawHex)) > maxTxBytes*2 {
+		return "", ErrInscriptionTooLarge
+	}
 	if verr := verifyTxidMatch(rawHex, txid); verr != nil {
-		s.txidMismatchLimiter.logTxidMismatch("whatsonchain_hex", txid, verr)
+		if maxTxBytes < 0 {
+			s.txidMismatchLimiter.logTxidMismatch("whatsonchain_hex", txid, verr)
+		}
 		return "", verr
 	}
 	return rawHex, nil

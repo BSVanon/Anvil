@@ -59,6 +59,35 @@ func (t *Tracker) ResolveWatchedVersionAt(ctx context.Context, locator string, r
 	return t.resolveVersionAt(ctx, locator, relativeSeq, true)
 }
 
+type WatchedLink struct {
+	Origin, Outpoint, Prev, Content string
+	Seq                             int
+}
+
+// WatchedLinkAt reads an absolute sequence of an origin, including quiet
+// origins. The caller checks its linkage to an independently reconciled tip.
+func (t *Tracker) WatchedLinkAt(ctx context.Context, origin string, seq int) (WatchedLink, error) {
+	if err := ctx.Err(); err != nil {
+		return WatchedLink{}, err
+	}
+	if seq < 0 || seq > maxLinks {
+		return WatchedLink{}, content.ErrNoVersion
+	}
+	snapshot, err := t.db.db.GetSnapshot()
+	if err != nil {
+		return WatchedLink{}, err
+	}
+	defer snapshot.Release()
+	l, err := readVersion(snapshot, origin, seq)
+	if errors.Is(err, leveldb.ErrNotFound) {
+		return WatchedLink{}, content.ErrNoVersion
+	}
+	if err != nil {
+		return WatchedLink{}, err
+	}
+	return WatchedLink{Origin: origin, Outpoint: l.Outpoint, Prev: l.Prev, Content: l.Content, Seq: l.Seq}, ctx.Err()
+}
+
 func (t *Tracker) resolveVersionAt(ctx context.Context, locator string, relativeSeq int, watch bool) (content.VersionLocation, error) {
 	ref, err := t.db.location(locator)
 	if err != nil {

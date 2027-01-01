@@ -14,9 +14,10 @@ import (
 )
 
 type countedResponseBody struct {
-	reader io.Reader
-	read   int
-	closed bool
+	reader      io.Reader
+	read        int
+	readAtClose int
+	closed      bool
 }
 
 func (b *countedResponseBody) Read(p []byte) (int, error) {
@@ -26,6 +27,7 @@ func (b *countedResponseBody) Read(p []byte) (int, error) {
 }
 
 func (b *countedResponseBody) Close() error {
+	b.readAtClose = b.read
 	b.closed = true
 	return nil
 }
@@ -44,6 +46,27 @@ func TestBoundedRawFetchStopsEncodedResponseBeforeDecode(t *testing.T) {
 	}
 	if body.read > int(maxRaw*2+3) || !body.closed {
 		t.Fatalf("read=%d closed=%t, want at most %d bytes and closed", body.read, body.closed, maxRaw*2+3)
+	}
+}
+
+func TestBoundedRawFetchDrainsProviderMissBeforeClose(t *testing.T) {
+	const missBody = "miss"
+	for _, bounded := range []bool{true, false} {
+		body := &countedResponseBody{reader: strings.NewReader(missBody)}
+		providers := rawWaitProviders(t, []string{WhatsOnChain}, rawWaitTransport(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: body}, nil
+		}))
+		txid := strings.Repeat("0", 64)
+		var err error
+		if bounded {
+			_, _, err = providers.FetchRawTxBounded(t.Context(), txid, 64)
+		} else {
+			_, _, err = providers.FetchRawTx(t.Context(), txid)
+		}
+		if !errors.Is(err, ErrMiss) || !body.closed || body.readAtClose != len(missBody) {
+			t.Errorf("bounded=%t: error=%v closed=%t bytes read before close=%d, want a miss and all %d bytes read before close",
+				bounded, err, body.closed, body.readAtClose, len(missBody))
+		}
 	}
 }
 

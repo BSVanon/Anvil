@@ -23,9 +23,12 @@ const (
 type ResolveVersion func(context.Context, string, int) (content.VersionLocation, error)
 
 type RunnerConfig struct {
-	Interval time.Duration
-	Resolve  ResolveVersion
-	Logger   *slog.Logger
+	Interval    time.Duration
+	Resolve     ResolveVersion
+	ReadContent ReadContent
+	ReadConfig  ReadContent
+	ReadLink    ReadWatchedLink
+	Logger      *slog.Logger
 	// Deliver reads the row when ready to evaluate it.
 	Deliver func(context.Context, func() doctor.Result)
 }
@@ -37,11 +40,14 @@ type Runner struct {
 	details atomic.Pointer[map[string]versionDetails]
 	// Both evaluation paths sample the same immutable store view.
 	rowSnapshot func() []Version
+	// Test seam after the config pointer has been sampled.
+	afterConfigLoad func()
 
-	// One latest slot per site and one history slot bound pinned provider
-	// calls to N+1 (at most 17), even when providers ignore their deadlines.
+	// Advisory history has one runner-wide slot outside the per-site slots.
+	// At most 33 calls can pin: 16 latest, 16 expected and 1 advisory history.
 	latestInFlight  map[string]chan struct{}
 	historyInFlight chan struct{}
+	expected        *expectedRunner
 
 	deliveryMu   sync.Mutex
 	deliveries   map[string]context.Context
@@ -69,6 +75,9 @@ func NewRunner(store *Store, cfg RunnerConfig) *Runner {
 		r.latestInFlight[name] = make(chan struct{}, 1)
 	}
 	r.details.Store(&map[string]versionDetails{})
+	if cfg.ReadContent != nil {
+		r.expected = newExpectedRunner(store.names)
+	}
 	return r
 }
 
@@ -124,7 +133,16 @@ func (r *Runner) Pass(parent context.Context) {
 		r.cfg.Logger.Warn("sitewatch state_unwritten")
 	}
 	budget := &passBudget{}
-	pass.complete = r.readLatest(ctx, parent, budget, r.view.Load().versions)
+	if r.expected != nil {
+		var work sync.WaitGroup
+		defer work.Wait()
+		pass.complete = r.evaluateExpected(ctx, parent, budget, &work)
+	} else {
+		pass.complete = r.readLatest(ctx, budget, r.view.Load().versions, func(read versionRead) {
+			_, changed, err := r.observeVersion(read)
+			r.persistVersion(parent, read.site, changed, err)
+		})
+	}
 
 	// Latest observations are already visible. Spend the remaining budget
 	// on the advisory history in site order.
@@ -157,6 +175,15 @@ func (r *Runner) DoctorResults() []doctor.Result {
 	rows := make([]doctor.Result, 0, len(versions))
 	for _, version := range versions {
 		rows = append(rows, versionRow(version))
+	}
+	if r.expected != nil {
+		for _, name := range r.names {
+			sample := r.expected.sites[name].value.Load()
+			if r.afterConfigLoad != nil {
+				r.afterConfigLoad()
+			}
+			rows = append(rows, configRow(name, sample))
+		}
 	}
 	return rows
 }

@@ -18,7 +18,8 @@ import (
 const (
 	siteMapContentType = "ord-fs/json"
 	siteMapMaxEntries  = 16_384
-	siteMapMaxBody     = 4 * 1024 * 1024
+	SiteMapMaxBytes    = 4 * 1024 * 1024
+	siteMapMaxBody     = SiteMapMaxBytes
 	siteMapMaxPath     = 512
 	siteMapCacheMaps   = 64
 	siteMapCacheBytes  = 64 * 1024 * 1024

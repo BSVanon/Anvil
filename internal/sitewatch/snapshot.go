@@ -74,9 +74,9 @@ func (s *Store) publish() {
 		}
 		_, holdStarted := s.holdFrom(name, state)
 		switch {
-		case s.unsure:
+		case s.versionUnsure:
 			version.Code = "state_unsure"
-		case s.pendingDelivery[name]:
+		case s.pendingDelivery[versionSubject(name)]:
 			version.Code = "delivery_unwritten"
 		case s.pendingState[name] != 0 && s.dirty:
 			version.Code = "state_unwritten"

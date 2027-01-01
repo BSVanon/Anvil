@@ -1,6 +1,7 @@
 package opsalert
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -102,4 +103,33 @@ func TestWatchRecoversListedReceiptAfterInitialReadMiss(t *testing.T) {
 	clk.advance(n.cfg.MinInterval)
 	watchPass(n, rows...)
 	assertPassPosts(t, clk.Now(), posted(t, fake)[maxPostsPerPass:], row(vanished.ID, doctor.StatusOK))
+}
+
+func TestWatchConfigStableSubject(t *testing.T) {
+	for _, delivered := range []bool{false, true} {
+		fake, clk := install(t), newClock()
+		store := newFakeDeliveryStore()
+		n := watchNotifier(clk, store, t.Logf)
+		const id = "watch.site_config"
+		current := watchRow(subjA, doctor.StatusSkipped, 7)
+		current.ID = id
+		if delivered {
+			store.writeErr = context.Canceled
+			fail := current
+			fail.Status = doctor.StatusFail
+			watchPass(n, fail)
+			assertPassPosts(t, clk.Now(), posted(t, fake), fail)
+		}
+		initial := len(posted(t, fake))
+		watchPass(n, current)
+		assertPassPosts(t, clk.Now(), posted(t, fake)[initial:])
+		clk.advance(n.cfg.MinInterval)
+		current.Status = doctor.StatusOK
+		watchPass(n, current)
+		if delivered {
+			assertPassPosts(t, clk.Now(), posted(t, fake)[initial:], current)
+		} else {
+			assertPassPosts(t, clk.Now(), posted(t, fake)[initial:])
+		}
+	}
 }

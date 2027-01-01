@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	siteConfigMapKey       = "_anvil/site.json"
-	siteConfigMaxBytes     = 65_536
+	SiteConfigMapKey       = "_anvil/site.json"
+	SiteConfigMaxBytes     = 65_536
+	siteConfigMapKey       = SiteConfigMapKey
+	siteConfigMaxBytes     = SiteConfigMaxBytes
 	siteConfigMaxDepth     = 8
 	siteConfigMaxTokens    = 4_096
 	siteConfigMaxFallbacks = 64
@@ -68,13 +70,6 @@ type siteConfigParser struct {
 	maxDepth  int
 	issue     string
 	duplicate bool
-}
-
-func parseSiteConfig(raw []byte) (map[string]any, string) {
-	if len(raw) > siteConfigMaxBytes {
-		return nil, "too_large"
-	}
-	return parseStrictJSONObject(raw, siteConfigMaxDepth, siteConfigMaxTokens)
 }
 
 func parseStrictJSONObject(raw []byte, maxDepth, maxTokens int) (map[string]any, string) {
