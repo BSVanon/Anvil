@@ -190,10 +190,16 @@ func identityTFiltered(t *testing.T, _ string) error {
 		rows = append(rows, identityTLegacyRow{tx: tx, at: int64(2 + i)})
 		wantCandidates = append(wantCandidates, identityTPoint(tx, 0).String())
 	}
+	withheld, spent := f.tx(t, 38, true), f.tx(t, 39, true)
+	rows = append(rows, identityTLegacyRow{tx: withheld, at: 4}, identityTLegacyRow{tx: spent, at: 5})
 	identityTLegacyDB(t, dir, f, rows...)
 	n := newFaultNode(t, dir, nil, true)
 	identityTAwaitPass(n)
-	// 3.0c adds candidates carrying the actual serving-withhold mark.
+	// Leave the exact-index rows in place to exercise query-time visibility.
+	withheldPoint, spentPoint := identityTPoint(withheld, 0), identityTPoint(spent, 0)
+	key := fmt.Appendf(nil, "lk_identity:v2:wth:%s:%d", withheldPoint.Txid.String(), withheldPoint.Index)
+	require.NoError(t, n.rt.overlayDir.DB().Put(key, []byte(`{"code":"revelation_revoked"}`), nil))
+	require.NoError(t, n.rt.v3Eng.Storage.MarkUTXOsAsSpent(t.Context(), []*transaction.Outpoint{&spentPoint}, identityTTopic, overlaytest.FundingTx().TxID()))
 	query := identityTQuery(t, map[string]any{
 		"attributes": map[string]string{"userName": identityTName, "handle": "sample"}, "limit": limit,
 	})

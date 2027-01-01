@@ -56,7 +56,7 @@ func (s *IdentityLookupService) lookupIdentityOutputs(ctx context.Context, q ide
 	}
 
 	if q.selector == identitySelectOutpoint {
-		visible, err := s.matchIdentityCandidate(ctx, view, q, opRow{op: q.outpoint})
+		visible, err := s.matchIdentityCandidate(ctx, view, q, opRow{op: q.outpoint}, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -89,6 +89,16 @@ func (q identityQuery) scans(view identitySnapshot) []identityQueryScan {
 		add(identityV2Prefix+"ser:"+identityDigest(q.serial)+":", "")
 	case identitySelectSubject:
 		add(identityV2Prefix+"sub:"+q.subject+":", "")
+	case identitySelectAttributes:
+		if q.attributes.userName != "" {
+			add(identityAttributePrefix("userName", q.attributes.userName), "")
+			break
+		}
+		if len(q.certifiers) == 0 {
+			add(identityV2Prefix+"ord:", "")
+			break
+		}
+		fallthrough
 	case identitySelectCertifiers:
 		seen := make(map[string]bool, len(q.certifiers))
 		for _, key := range q.certifiers {
@@ -114,6 +124,7 @@ func (s *IdentityLookupService) scanIdentityQuery(ctx context.Context, view iden
 		scan.iter.Next()
 	}
 	seen := make(map[transaction.Outpoint]bool)
+	var fullChecks int
 	for examined := 0; ; examined++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -148,7 +159,7 @@ func (s *IdentityLookupService) scanIdentityQuery(ctx context.Context, view iden
 		if !ok {
 			identitySelectorMismatchSkipped.Add(1)
 		} else {
-			matches, err := s.matchIdentityCandidate(ctx, view, q, opRow{op, string(order), first.certifier})
+			matches, err := s.matchIdentityCandidate(ctx, view, q, opRow{op, string(order), first.certifier}, &fullChecks)
 			if err != nil {
 				return err
 			}
@@ -158,7 +169,7 @@ func (s *IdentityLookupService) scanIdentityQuery(ctx context.Context, view iden
 					pager.Cut()
 					return nil
 				}
-				if q.selector == identitySelectCertifiers {
+				if first.certifier != "" {
 					seen[*op] = true
 				}
 				if take(op) {
@@ -176,7 +187,7 @@ type opRow struct {
 	certifier string
 }
 
-func (s *IdentityLookupService) matchIdentityCandidate(ctx context.Context, view identitySnapshot, q identityQuery, row opRow) (bool, error) {
+func (s *IdentityLookupService) matchIdentityCandidate(ctx context.Context, view identitySnapshot, q identityQuery, row opRow, fullChecks *int) (bool, error) {
 	rec, err := readCurrentIdentityRecord(view, row.op)
 	if err != nil || rec == nil {
 		return false, err
@@ -186,7 +197,7 @@ func (s *IdentityLookupService) matchIdentityCandidate(ctx context.Context, view
 		if err != nil || string(order) != row.order ||
 			q.selector == identitySelectSerial && rec.SerialNumber != q.serial ||
 			q.selector == identitySelectSubject && rec.IdentityKey != q.subject ||
-			q.selector == identitySelectCertifiers && rec.CertifierKey != row.certifier {
+			row.certifier != "" && rec.CertifierKey != row.certifier {
 			identitySelectorMismatchSkipped.Add(1)
 			return false, nil
 		}
@@ -196,5 +207,11 @@ func (s *IdentityLookupService) matchIdentityCandidate(ctx context.Context, view
 		return false, nil
 	}
 	visibility, err := s.identityVisibility(ctx, view, row.op)
-	return visibility == identityVisible, err
+	if err != nil || visibility != identityVisible || q.selector != identitySelectAttributes {
+		return visibility == identityVisible, err
+	}
+	if len(q.certifiers) > 0 && !slices.Contains(q.certifiers, rec.CertifierKey) {
+		return false, nil
+	}
+	return q.attributes.match(ctx, view, row.op, rec, fullChecks)
 }

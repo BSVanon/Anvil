@@ -56,10 +56,14 @@ func newIdentityQueryFixture(t *testing.T, bulk int) identityQueryFixture {
 		require.NoError(t, err)
 		suffix := hash + ":0"
 		subject, certifier = queryKeys.Replace(subject), queryKeys.Replace(certifier)
+		fields := map[string]string{}
+		if i <= 2 {
+			fields["bio"] = "x"
+		}
 		item, err := json.Marshal(map[string]any{
 			"v": 2, "rules": 1, "tiebreak": suffix, "identity_key": subject, "certifier_key": certifier,
 			"cert_type": class, "serial_number": serial, "revocation_outpoint": hash + ".1",
-			"fields": map[string]string{}, "fields_omitted": []string{}, "admitted_at": at,
+			"fields": fields, "fields_omitted": []string{}, "admitted_at": at,
 		})
 		require.NoError(t, err)
 		primary := fmt.Appendf(nil, `{"txid":%q,"index":0,"topic":"tm_identity","score":1,"bytes":%d,"spent":%t}`, hash, len(body), spent)
@@ -73,6 +77,7 @@ func newIdentityQueryFixture(t *testing.T, bulk int) identityQueryFixture {
 		order := fmt.Sprintf("%016x:%s", math.MaxInt64-int64(at), suffix)
 		batch.Put([]byte("lk_identity:v2:sub:"+subject+":"+order), nil)
 		batch.Put([]byte("lk_identity:v2:crt:"+certifier+":"+order), nil)
+		batch.Put([]byte("lk_identity:v2:ord:"+order), nil)
 		batch.Put(fmt.Appendf(nil, "lk_identity:v2:ser:%x:%s", sha256.Sum256([]byte(serial)), order), nil)
 		batch.Put([]byte("lk_identity:v2:rid:"+suffix), []byte(hash))
 		batch.Put([]byte("lk_identity:v2:rvo:"+hash+":"+suffix), nil)
@@ -151,6 +156,18 @@ var identityQueryLegacyRows = []struct{ name, query string }{
 	{"no-match", `{"identityKey":"02ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}`},
 	{"over-count", `{"identityKey":"M"}`},
 	{"spent", `{"identityKey":"N"}`},
+	{"attributes-alone", `{"attributes":{"bio":"x"}}`},
+	{"attributes-subject", `{"attributes":{"bio":"x"},"identityKey":"K"}`},
+	{"attributes-alias", `{"attributes":{"bio":"x"},"certifierKey":"C"}`},
+	{"attributes-outpoint", `{"attributes":{"bio":"x"},"outpoint":"O"}`},
+	{"attributes-subject-alias", `{"attributes":{"bio":"x"},"identityKey":"K","certifierKey":"C"}`},
+	{"attributes-subject-outpoint", `{"attributes":{"bio":"x"},"identityKey":"K","outpoint":"O"}`},
+	{"attributes-alias-outpoint", `{"attributes":{"bio":"x"},"certifierKey":"C","outpoint":"O"}`},
+	{"attributes-empty-alias", `{"attributes":{},"certifierKey":"C"}`},
+	{"attributes-empty-outpoint", `{"attributes":{},"outpoint":"O"}`},
+	{"attributes-empty-old-selectors", `{"attributes":{},"identityKey":"K","certifierKey":"C","outpoint":"O"}`},
+	{"attributes-empty-outpoint-value", `{"outpoint":"","attributes":{"bio":"x"}}`},
+	{"attributes-null-value", `{"attributes":{"bio":null}}`},
 }
 
 func TestIdentityQueryLegacyMatrix(t *testing.T) {
@@ -204,10 +221,10 @@ func TestIdentityQueryWitnesses(t *testing.T) {
 		{`{"attributes":{"any":"a"},"certifiers":null}`, nil, "lookup failed"},
 		{`{"attributes":{"any":"a","inactive":7}}`, nil, "lookup failed"},
 		{`{"attributes":{"any":"a"},"limit":0.5}`, nil, ""},
-		{`{"attributes":{"bio":"x"}}`, nil, "attributes_unavailable"},
+		{`{"attributes":{"bio":"x"}}`, []string{q, p}, ""},
 		{`{"attributes":{"bio":null}}`, nil, "lookup failed"},
 		{`{"attributes":{"bio":"\uFEFF\u2028"}}`, nil, ""},
-		{`{"attributes":{"any":"💡"}}`, nil, "attributes_unavailable"},
+		{`{"attributes":{"any":"💡"}}`, nil, ""},
 		{`{"serialNumber":"S","attributes":7,"identityKey":7,"certifiers":7,"certifierKey":7,"outpoint":7}`, []string{p}, ""},
 		{`{"serialNumber":"S","identityKey":"K","certificateTypes":["U"]}`, []string{p}, ""},
 		{`{"serialNumber":7,"identityKey":"K"}`, nil, "lookup failed"},

@@ -33,6 +33,10 @@ func identitySideKey(name, suffix string) string {
 	return identityBigPrefix + identityDigest(name) + ":" + suffix
 }
 
+func identityAttributePrefix(name, value string) string {
+	return identityV2Prefix + "att:" + identityDigest(name+"\x00"+value) + ":"
+}
+
 func (keys identityKeySet) addV1(op *transaction.Outpoint, subject, certifier string) {
 	if subject != "" {
 		keys[string(identityHashKey(identityKeyIndexPrefix, subject, &op.Txid, op.Index))] = nil
@@ -56,7 +60,7 @@ func identityIndexKeys(op *transaction.Outpoint, rec identityRecordV2, body []by
 		identityV2Prefix + "ser:" + identityDigest(rec.SerialNumber) + ":" + ok: nil,
 	}
 	for name, value := range rec.Fields {
-		keys[identityV2Prefix+"att:"+identityDigest(name+"\x00"+value)+":"+ok] = nil
+		keys[identityAttributePrefix(name, value)+ok] = nil
 	}
 	if handle != "" {
 		keys[identityHandlePrefix+handle+":"+ok] = nil

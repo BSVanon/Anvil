@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
@@ -15,23 +14,20 @@ import (
 )
 
 const (
-	identityBadExactCode                 = "bad_exact_query"
-	identityBadExactMessage              = "invalid exact query"
-	identityAttributesUnavailableCode    = "attributes_unavailable"
-	identityAttributesUnavailableMessage = "attribute lookup unavailable"
-	identityQueryTooBroadCode            = "query_too_broad"
-	identityQueryTooBroadMessage         = "query too broad"
-	identityMaxArray                     = 32
-	identityMaxAttributes                = 16
-	identityMaxAttributeName             = 50
-	identityMaxAttributeValue            = 512
+	identityBadExactCode         = "bad_exact_query"
+	identityBadExactMessage      = "invalid exact query"
+	identityQueryTooBroadCode    = "query_too_broad"
+	identityQueryTooBroadMessage = "query too broad"
+	identityMaxArray             = 32
+	identityMaxAttributes        = 16
+	identityMaxAttributeName     = 50
+	identityMaxAttributeValue    = 512
 )
 
 var (
-	errIdentityBadExact              = publicerr.NewCoded(identityBadExactCode, http.StatusBadRequest, identityBadExactMessage)
-	errIdentityAttributesUnavailable = publicerr.NewCoded(identityAttributesUnavailableCode, http.StatusBadRequest, identityAttributesUnavailableMessage)
-	errIdentityQueryTooBroad         = publicerr.NewCoded(identityQueryTooBroadCode, http.StatusBadRequest, identityQueryTooBroadMessage)
-	errIdentityMissingParameters     = &errclass.FixedClass{
+	errIdentityBadExact          = publicerr.NewCoded(identityBadExactCode, http.StatusBadRequest, identityBadExactMessage)
+	errIdentityQueryTooBroad     = publicerr.NewCoded(identityQueryTooBroadCode, http.StatusBadRequest, identityQueryTooBroadMessage)
+	errIdentityMissingParameters = &errclass.FixedClass{
 		Class:   "lookup_query",
 		Message: "One of the following params is missing: attribute, identityKey, certifier, or certificateType",
 	}
@@ -45,6 +41,7 @@ const (
 	identitySelectSubject
 	identitySelectCertifiers
 	identitySelectOutpoint
+	identitySelectAttributes
 )
 
 type identityQuery struct {
@@ -52,6 +49,7 @@ type identityQuery struct {
 	serial, subject   string
 	types, certifiers []string
 	outpoint          *transaction.Outpoint
+	attributes        identityAttributes
 	limit, offset     int64
 }
 
@@ -74,7 +72,11 @@ func decodeIdentityQuery(m identityQueryMembers) (identityQuery, error) {
 		}
 		q.selector = identitySelectSerial
 	case m["attributes"] != nil:
-		return q, m.attributes()
+		q.attributes, q.certifiers, err = m.attributes()
+		if err != nil || q.attributes.empty() {
+			return q, err
+		}
+		q.selector = identitySelectAttributes
 	case m["identityKey"] != nil:
 		q.subject, err = m.optionalString("identityKey")
 		if err != nil {
@@ -171,46 +173,28 @@ func (m identityQueryMembers) certifierKeys() ([]string, error) {
 	return keys, nil
 }
 
-func (m identityQueryMembers) attributes() error {
+func (m identityQueryMembers) attributes() (identityAttributes, []string, error) {
 	var members map[string]json.RawMessage
 	if !readIdentityMember(m["attributes"], &members) || len(members) > identityMaxAttributes {
-		return lookupguard.ErrLookupQuery
+		return identityAttributes{}, nil, lookupguard.ErrLookupQuery
 	}
 	if len(members) == 0 {
-		return nil
+		return identityAttributes{}, nil, nil
 	}
-	if _, err := m.certifierKeys(); err != nil {
-		return err
+	certifiers, err := m.certifierKeys()
+	if err != nil {
+		return identityAttributes{}, nil, err
 	}
 	values := make(map[string]string, len(members))
 	for name, raw := range members {
 		var value string
 		if len(name) == 0 || len(name) > identityMaxAttributeName ||
 			!readIdentityMember(raw, &value) || len(value) > identityMaxAttributeValue {
-			return lookupguard.ErrLookupQuery
+			return identityAttributes{}, nil, lookupguard.ErrLookupQuery
 		}
-		values[name] = strings.TrimFunc(value, identityQuerySpace)
+		values[name] = value
 	}
-	if any, ok := values["any"]; ok {
-		// One non-BMP rune occupies two UTF-16 units.
-		first, size := utf8.DecodeRuneInString(any)
-		if size == len(any) && first <= 0xffff {
-			return nil
-		}
-		return errIdentityAttributesUnavailable
-	}
-	for _, value := range values {
-		if value != "" {
-			return errIdentityAttributesUnavailable
-		}
-	}
-	return nil
-}
-
-// ECMAScript WhiteSpace and LineTerminator (IdentityStorageManager.ts:58-110).
-func identityQuerySpace(r rune) bool {
-	return r >= 0x2000 && r <= 0x200a ||
-		strings.ContainsRune("\t\n\v\f\r \u00a0\u1680\u2028\u2029\u202f\u205f\u3000\ufeff", r)
+	return newIdentityAttributes(values), certifiers, nil
 }
 
 // IdentityStorageManager.ts:157-167 applies a numeric limit > 0 and an

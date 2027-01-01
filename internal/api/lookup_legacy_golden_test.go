@@ -182,9 +182,8 @@ func TestOverlayLegacyLookupGoldens(t *testing.T) {
 	}
 	for _, path := range []string{"/lookup", "/overlay/query"} {
 		w := completeRoutePost(srv, path, legacyLookupQuestion("ls_identity", `{"attributes":{"name":"sample"}}`), nil)
-		require.Equal(t, http.StatusBadRequest, w.Code)
-		require.Contains(t, w.Body.String(), `"code":"attributes_unavailable"`)
-		record(path+" attributes unavailable", w)
+		require.Equal(t, http.StatusOK, w.Code)
+		record(path+" attributes", w)
 
 		w = completeRoutePost(srv, path, legacyLookupQuestion("ls_uhrp", `{"list":"all"}`), map[string][]string{"X-Overlay-Cursor": {"1"}})
 		require.Equal(t, http.StatusOK, w.Code)
@@ -201,7 +200,7 @@ func TestOverlayLegacyLookupGoldens(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		record(path+" sidecar", w)
 	}
-	const base = "e204a0f4dba4c3c70471a8ba999435f7750f5c0b6dab931b0b91a3b098691583"
+	const base = "5b339c454b4103a91752c6c804a020695da2acb987c68ac1b3b0851a1d017291"
 	require.Equal(t, base, hex.EncodeToString(hash.Sum(nil)))
 }
 

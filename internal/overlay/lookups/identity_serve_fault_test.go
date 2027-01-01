@@ -76,3 +76,23 @@ func (f IdentityServeFixture) FailSnapshotScan(t *testing.T, after int) {
 	t.Helper()
 	failIdentitySnapshot(t, f.Service, "", after)
 }
+
+type identityScanObserver struct {
+	identitySnapshot
+	onScan func(string)
+}
+
+func (s identityScanObserver) NewIterator(scan *util.Range, ro *opt.ReadOptions) iterator.Iterator {
+	s.onScan(string(scan.Start))
+	return s.identitySnapshot.NewIterator(scan, ro)
+}
+
+func (f IdentityServeFixture) ObserveSnapshotScans(t *testing.T, onScan func(string)) {
+	t.Helper()
+	open := f.Service.snapshot
+	t.Cleanup(func() { f.Service.snapshot = open })
+	f.Service.snapshot = func() (identitySnapshot, error) {
+		view, err := open()
+		return identityScanObserver{view, onScan}, err
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -119,7 +120,16 @@ var ErrUnreadableCompletionBEEF = errors.New("storage: unreadable completion BEE
 // CompletionTransaction reads the exact stored transaction for a notification.
 // Missing BEEF returns nil, while damaged BEEF returns ErrUnreadableCompletionBEEF.
 func (s *Storage) CompletionTransaction(txid *chainhash.Hash) (*transaction.Transaction, error) {
-	beef, err := s.completionBEEF(txid)
+	return ReadStoredTransaction(s.db, txid)
+}
+
+type storedBEEFReader interface {
+	Get([]byte, *opt.ReadOptions) ([]byte, error)
+}
+
+// ReadStoredTransaction reads the exact transaction from the caller's storage view.
+func ReadStoredTransaction(view storedBEEFReader, txid *chainhash.Hash) (*transaction.Transaction, error) {
+	beef, err := readStoredBEEF(view, txid)
 	if err != nil || beef == nil {
 		return nil, err
 	}
@@ -158,10 +168,14 @@ func (s *Storage) CompletionAtomicBEEF(txid *chainhash.Hash) ([]byte, error) {
 }
 
 func (s *Storage) completionBEEF(txid *chainhash.Hash) (*transaction.Beef, error) {
+	return readStoredBEEF(s.db, txid)
+}
+
+func readStoredBEEF(view storedBEEFReader, txid *chainhash.Hash) (*transaction.Beef, error) {
 	if txid == nil {
 		return nil, nil
 	}
-	blob, err := s.db.Get(beefKey(txid), nil)
+	blob, err := view.Get(beefKey(txid), nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
 		return nil, nil
 	}
