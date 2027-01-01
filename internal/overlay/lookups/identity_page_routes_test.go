@@ -182,7 +182,7 @@ func TestIdentityTerminalPageRoutes(t *testing.T) {
 		for _, empty := range []bool{false, true} {
 			t.Run(wire+"/empty="+strconv.FormatBool(empty), func(t *testing.T) {
 				f := lookups.NewIdentityServeFixture(t)
-				require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+				f.BootLookup(t)
 				tx, subject, certifier := lookups.IdentityServeCertificate(t, 40)
 				later := f.Admit(t, tx, false)
 				// Keep the later record's evidence and give its selector row
@@ -197,7 +197,13 @@ func TestIdentityTerminalPageRoutes(t *testing.T) {
 				require.NoError(t, err)
 				require.NoError(t, f.DB.Put(laterKey, body, nil))
 				for i := range 256 {
-					f.LegacyRows(t, &transaction.Outpoint{Txid: chainhash.Hash{byte(i), 41}}, subject, certifier, true)
+					ghost := &transaction.Outpoint{Txid: chainhash.Hash{byte(i), 41}}
+					f.LegacyRows(t, ghost, subject, certifier, true)
+					suffix := ghost.Txid.String() + ":0"
+					item["tiebreak"] = json.RawMessage(fmt.Sprintf("%q", suffix))
+					body, err := json.Marshal(item)
+					require.NoError(t, err)
+					require.NoError(t, f.DB.Put([]byte("lk_identity:item:"+suffix), body, nil))
 				}
 				tx, _, _ = lookups.IdentityServeCertificate(t, 42)
 				survivor := f.Admit(t, tx, false)
@@ -238,7 +244,7 @@ func TestIdentityTerminalRefusalRoutes(t *testing.T) {
 		for _, latch := range []bool{true, false} {
 			t.Run(wire+"/latch="+strconv.FormatBool(latch), func(t *testing.T) {
 				f := lookups.NewIdentityServeFixture(t)
-				require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+				f.BootLookup(t)
 				tx, subject, _ := lookups.IdentityServeCertificate(t, 46)
 				point := f.Admit(t, tx, false)
 				tx, _, _ = lookups.IdentityServeCertificate(t, 47)
@@ -268,7 +274,7 @@ func TestIdentityTerminalRefusalRoutes(t *testing.T) {
 
 func TestIdentityLookupOutputBatchBeforeCallback(t *testing.T) {
 	f := lookups.NewIdentityServeFixture(t)
-	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	f.BootLookup(t)
 	tx, subject, _ := lookups.IdentityServeCertificate(t, 48)
 	first := f.Admit(t, tx, false)
 	require.NoError(t, f.Store.MarkUTXOsAsSpent(t.Context(), []*transaction.Outpoint{first}, topics.IdentityTopicName, &chainhash.Hash{49}))
@@ -302,7 +308,7 @@ func (e *pageAlternateEngine) Lookup(ctx context.Context, q *lookup.LookupQuesti
 
 func TestIdentityRawLookupRefused(t *testing.T) {
 	f := lookups.NewIdentityServeFixture(t)
-	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	f.BootLookup(t)
 	tx, subject, _ := lookups.IdentityServeCertificate(t, 50)
 	point := f.Admit(t, tx, false)
 	mux, eng := pageRoutes(f.Store, map[string]engine.LookupService{identityService: f.Service}, nil)

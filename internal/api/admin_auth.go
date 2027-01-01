@@ -63,6 +63,7 @@ type AdminConfig struct {
 
 	// IdentityEvidenceState supplies the in-memory latch state for public status.
 	IdentityEvidenceState func() string
+	IdentityIndexReady    func() bool
 
 	TopicRuleDeclared    map[string]string // api.app_payments.topic_rule_signers, applied at boot
 	Doctor               doctor.Inputs

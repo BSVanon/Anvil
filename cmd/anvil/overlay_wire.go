@@ -228,7 +228,7 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		readinessTopics := maps.Clone(serviceTopics)
 		readinessTopics[ship.Service] = []string{ship.Topic}
 		readinessTopics[slap.Service] = []string{slap.Topic}
-		topicSync := &gaspstatus.LookupReadiness{Tracker: gaspTracker, ServiceTopics: readinessTopics, Completion: anvilStore}
+		topicSync := &gaspstatus.LookupReadiness{Tracker: gaspTracker, ServiceTopics: readinessTopics, Completion: overlayLookupCompletion{anvilStore, rt.identityLookup}}
 		v3Handlers.TopicSync = topicSync
 		legacyShim = &legacyshim.Shim{
 			Engine:        v3Eng,

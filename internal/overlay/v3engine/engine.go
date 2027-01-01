@@ -52,23 +52,6 @@ var _ engine.LookupService = countingLookup{}
 type dirtyLookup interface{ MarkDirty() error }
 type declaredLookup interface{ DeclaredManager() string }
 
-func (c countingLookup) markDirty(topic string) error {
-	marker, ok := c.inner.(dirtyLookup)
-	if !ok {
-		if topic == "" {
-			topic = c.builtinTopic
-		}
-		return c.index.mark(topic, c.reg)
-	}
-	if topic == "" {
-		if declared, ok := c.inner.(declaredLookup); ok {
-			topic = declared.DeclaredManager()
-		}
-	}
-	c.reg.SuggestDeclaredReindex(topic)
-	return marker.MarkDirty()
-}
-
 func (c countingLookup) failureTopic() string {
 	if declared, ok := c.inner.(declaredLookup); ok {
 		return declared.DeclaredManager()
@@ -393,5 +376,10 @@ func New(cfg *Config) (*engine.Engine, error) {
 		cfg.BeforeCompletionBoot(eng)
 	}
 	completion.resumeOwedOnBoot(eng)
+	if cfg.IdentityLookup != nil {
+		cfg.IdentityLookup.FinalizeIdentityIndexBoot(cfg.LookupIndexMarkerDir, func() {
+			indexState.clearIdentity(health.Default)
+		})
+	}
 	return eng, nil
 }

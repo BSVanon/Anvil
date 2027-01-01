@@ -14,6 +14,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
+	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/goodneighbour"
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/enginelog"
@@ -108,10 +109,13 @@ func (n *faultNode) boot() {
 	if n.configure != nil {
 		n.configure(n.rt)
 	}
-	n.api = api.NewServer(api.ServerConfig{Logger: logger, HeaderStore: hs, AuthToken: faultOperatorToken,
-		Admin: api.AdminConfig{TopicBoot: n.rt.declaredBoot, TopicHealth: health.Default, TopicCompletion: n.rt.anvilStore,
-			RepairOverlayCompletion: n.rt.overlayCompletionRepair()},
-	})
+	admin := api.AdminConfig{TopicBoot: n.rt.declaredBoot, TopicHealth: health.Default, TopicCompletion: n.rt.anvilStore,
+		RepairOverlayCompletion: n.rt.overlayCompletionRepair()}
+	if s := n.rt.identityLookup; s != nil {
+		admin.Doctor = doctor.Inputs{Configured: true, IdentityIndex: s.IdentityIndexStatus}
+		admin.IdentityIndexReady = s.IdentityIndexReady
+	}
+	n.api = api.NewServer(api.ServerConfig{Logger: logger, HeaderStore: hs, AuthToken: faultOperatorToken, Admin: admin})
 	n.rt.v3Handlers.Register(n.api.Mux(), n.api.CorsWrap)
 	n.rt.legacyShim.Register(n.api.Mux(), n.api.CorsWrap)
 	n.handler = n.api.Handler()

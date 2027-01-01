@@ -104,9 +104,11 @@ func newStorageOverlayEngine(t *testing.T) *engine.Engine {
 	}
 	t.Cleanup(func() { _ = headersStore.Close() })
 	overlaytest.SeedFundingBlock(t, headersStore)
+	store := anviloverlaystorage.New(storageDB)
 	eng, err := v3engine.New(&v3engine.Config{
-		Storage: anviloverlaystorage.New(storageDB), HeadersStore: headersStore,
+		Storage: store, HeadersStore: headersStore,
 		LookupDB: storageDB, HostingURL: "https://storage.invalid",
+		IdentityLookup: bootTestIdentityLookup(t, store, storageDB),
 	})
 	if err != nil {
 		t.Fatal(err)

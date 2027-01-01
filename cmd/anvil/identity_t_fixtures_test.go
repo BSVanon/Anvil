@@ -153,12 +153,12 @@ func identityTLegacyDB(t *testing.T, dir string, f identityTFixture, rows ...ide
 	require.NoError(t, err)
 	defer func() { require.NoError(t, db.Close()) }()
 	store := anvilstorage.New(db)
-	publicIndex := false
+	publicIndex := slices.ContainsFunc(rows, func(row identityTLegacyRow) bool { return row.protected })
+	if publicIndex {
+		// Activate before inserting the explicitly public and protected rows.
+		require.NoError(t, store.InitializeProvenance(t.Context(), true))
+	}
 	for _, row := range rows {
-		if row.protected && !publicIndex {
-			require.NoError(t, store.InitializeProvenance(t.Context(), true))
-			publicIndex = true
-		}
 		identityTLegacyInsert(t, db, f, row, publicIndex)
 	}
 }

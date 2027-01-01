@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 )
 
 const TopicSyncDoneHeader = "X-Overlay-Gasp-Topic-Sync-Done"
@@ -57,6 +58,7 @@ type LookupClaims struct {
 	readiness *LookupReadiness
 	global    func() bool
 	topic     func() bool
+	identity  bool
 	written   bool
 }
 
@@ -71,6 +73,7 @@ func (r *LookupReadiness) BracketLookup(w http.ResponseWriter) *LookupClaims {
 func (c *LookupClaims) Select(service string) {
 	if c.global != nil {
 		c.topic = c.readiness.Completion.BeginCompletionClaim(c.readiness.ServiceTopics[service]...)
+		c.identity = service == topics.IdentityLookupServiceName
 	}
 }
 
@@ -90,7 +93,7 @@ func (c *LookupClaims) WriteHeader(status int) {
 		}
 		if !topicCurrent {
 			for _, name := range []string{TopicSyncDoneHeader, "X-Overlay-Complete"} {
-				if h.Get(name) == "true" {
+				if c.identity || h.Get(name) == "true" {
 					h.Set(name, "false")
 				}
 			}

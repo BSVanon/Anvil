@@ -39,7 +39,7 @@ func TestIdentityEventWriterFailureMarksDirty(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 	writable := storage.New(db)
 	require.NoError(t, writable.InsertOutputs(t.Context(), topic, txid, []uint32{0}, nil, beef, nil))
-	// A notification without an owed record uses the engine's durable dirty marker.
+	// Settle the owed record so the failure takes the lookup's dirty hook.
 	require.NoError(t, writable.SettleOwed(t.Context(), &overlay.AppliedTransaction{Topic: topic, Txid: txid}, false))
 	// The legacy row must be upgraded, so the admission reaches a writer batch.
 	item := []byte("lk_identity:item:" + txid.String() + ":0")
@@ -60,10 +60,11 @@ func TestIdentityEventWriterFailureMarksDirty(t *testing.T) {
 	require.False(t, index.incomplete(topic))
 	require.ErrorIs(t, service.OutputAdmittedByTopic(t.Context(), event), leveldb.ErrReadOnly)
 	require.ErrorIs(t, wrapped.OutputAdmittedByTopic(t.Context(), event), leveldb.ErrReadOnly)
-	require.True(t, index.incomplete(topic))
+	require.False(t, index.incomplete(topic))
 	dirty, err := store.LookupIndexIncomplete(topic, fallback)
 	require.NoError(t, err)
-	require.True(t, dirty)
+	require.False(t, dirty)
+	require.Empty(t, reg.Snapshot().DeclaredReindexSuggested)
 	after, err := readOnly.Get(item, nil)
 	require.NoError(t, err)
 	require.Equal(t, legacy, after)

@@ -130,7 +130,7 @@ func assertIdentitySelectors(t *testing.T, mux http.Handler, subject, certifier 
 
 func TestIdentityServeSelectors(t *testing.T) {
 	f := lookups.NewIdentityServeFixture(t)
-	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	f.BootLookup(t)
 	tx, subject, certifier := lookups.IdentityServeCertificate(t, 1)
 	live := f.Admit(t, tx, false)
 	var hidden []*transaction.Outpoint
@@ -161,7 +161,7 @@ func TestIdentityServeWithheldReinsert(t *testing.T) {
 	for _, withRows := range []bool{false, true} {
 		t.Run(strconv.FormatBool(withRows), func(t *testing.T) {
 			f := lookups.NewIdentityServeFixture(t)
-			require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+			f.BootLookup(t)
 			tx, subject, certifier := lookups.IdentityServeCertificate(t, 10)
 			live := f.Admit(t, tx, false)
 			tx, _, _ = lookups.IdentityServeCertificate(t, 11)
@@ -175,7 +175,7 @@ func TestIdentityServeWithheldReinsert(t *testing.T) {
 
 func TestIdentityServeLargeRevelation(t *testing.T) {
 	f := lookups.NewIdentityServeFixture(t)
-	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	f.BootLookup(t)
 	src, subject, _ := lookups.IdentityServeCertificate(t, 12)
 	want := make([]string, 0, 300)
 	var first *transaction.Outpoint
@@ -225,7 +225,7 @@ func TestIdentityServeSkipBudget(t *testing.T) {
 	for _, protected := range []bool{false, true} {
 		t.Run(fmt.Sprintf("protected=%t", protected), func(t *testing.T) {
 			f := lookups.NewIdentityServeFixture(t)
-			require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+			f.BootLookup(t)
 			tx, subject, _ := lookups.IdentityServeCertificate(t, 13)
 			live := f.Admit(t, tx, false)
 			src, _, _ := lookups.IdentityServeCertificate(t, 14)
@@ -281,7 +281,7 @@ func TestIdentityServeLatchRoutes(t *testing.T) {
 		res := identityRequest(t, mux, wire, topics.UHRPLookupServiceName, map[string]string{"content_hash": fmt.Sprintf("%064x", 1)}, "", false)
 		require.Empty(t, identityPoints(t, wire, res))
 	}
-	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	f.BootLookup(t)
 	for _, wire := range identityWires {
 		res := identityRequest(t, mux, wire, identityService, q, "", false)
 		require.Equal(t, []string{live.String()}, identityPoints(t, wire, res), wire)

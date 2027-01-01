@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
@@ -74,6 +75,20 @@ func (f IdentityServeFixture) LegacyRows(t *testing.T, op *transaction.Outpoint,
 			putIdentityEventRow(t, f.DB, key, nil)
 		}
 	}
+}
+
+func (f IdentityServeFixture) BootLookup(t *testing.T) {
+	t.Helper()
+	bootIdentityLookup(t, f.Service)
+}
+
+func (f IdentityServeFixture) ConvertLookup(t *testing.T, duringCheck func()) {
+	t.Helper()
+	require.NoError(t, f.Service.runIdentityConversion(t.Context(),
+		func(ctx context.Context, tx *transaction.Transaction, vout uint32) (*topics.CheckedIdentity, topics.Verdict) {
+			duringCheck()
+			return topics.CheckIdentityOutput(ctx, tx, vout)
+		}))
 }
 
 func (f IdentityServeFixture) SelectIdentity(ctx context.Context, question *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {

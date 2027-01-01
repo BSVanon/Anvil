@@ -18,15 +18,8 @@ type identityTPendingPair struct {
 
 // Entries are removed as their owning changes satisfy the corresponding rules.
 var identityTPending = map[faultPair]identityTPendingPair{
-	{"RT-2", "index"}:                      {"3.0c", []string{"RR4"}},
-	{"RT-3", "index"}:                      {"3.0c", []string{"RR3"}},
-	{"RT-5", "index"}:                      {"3.0c", []string{"RR3"}},
-	{"RT-6", "index"}:                      {"3.0c", []string{"RR5"}},
 	{"RT-10", "index"}:                     {"3.2a", []string{"RR7"}},
 	{"RT-11", "index"}:                     {"3.2b", []string{"RR1"}},
-	{"RT-14", "index"}:                     {"3.0c", []string{"RR3"}},
-	{"RT-15", "serving"}:                   {"3.0c", []string{"RR3"}},
-	{"RT-15", "requesting"}:                {"3.0c", []string{"RR3"}},
 	{"RT-15", "round"}:                     {"3.1c", []string{"RR4"}},
 	{"RT-16", "resolve-http"}:              {"3.1d", []string{"RR12"}},
 	{"RT-16", "in-process"}:                {"3.1a", []string{"RR12"}},
@@ -225,7 +218,12 @@ func TestIdentityT(t *testing.T) {
 	})
 	s.run("RT-5", subject, []string{"RR3", "RR5"}, identityTProcessStops)
 	s.run("RT-6", subject, []string{"RR5"}, identityTFullDisk)
-	s.run("RT-7", subject, []string{"RR5"}, identityTTransientRead)
+	s.run("RT-7", []string{"index", "verify"}, []string{"RR5"}, func(t *testing.T, subject string) error {
+		if subject == "verify" {
+			return identityTVerifyReadFailure(t)
+		}
+		return identityTTransientRead(t, subject)
+	})
 	s.run("RT-8", subject, []string{"RR7"}, identityTConcurrentClock)
 	s.run("RT-9", subject, []string{"RR7"}, identityTTies)
 	s.run("RT-10", subject, []string{"RR7"}, identityTPages)

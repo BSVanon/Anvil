@@ -36,6 +36,7 @@ func TestEngineIdentityRequiresSharedHandle(t *testing.T) {
 
 	cfg.LookupDB = db
 	cfg.IdentityLookup = prebuilt
+	bootTestIdentityLookup(t, cfg)
 	_, err = New(cfg)
 	require.NoError(t, err)
 }

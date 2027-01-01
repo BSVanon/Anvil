@@ -237,6 +237,9 @@ func identityTDirty(t *testing.T, _ string) error {
 	})
 	require.ErrorIs(t, err, syscall.ENOSPC)
 	after := n.view(query, nil, identityTTopic)
+	for _, response := range after.Lookup {
+		require.Equal(t, "false", response.Complete)
+	}
 	return errors.Join(identityTExpectReady(after, false), identityTExpectPage(after, "RR4",
 		identityTPoint(tx, 0).String(), identityTPoint(incoming, 0).String()))
 }

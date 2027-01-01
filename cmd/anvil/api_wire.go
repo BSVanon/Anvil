@@ -331,8 +331,10 @@ func (rt *nodeRuntime) wireAPI() {
 		})
 	}
 	startGateway()
+	listening := make(chan struct{})
 	if cfg.API.TLSCert != "" && cfg.API.TLSKey != "" {
 		tlsSrv := newTLSAPIServer(cfg.Node.APIListen, handler)
+		tlsSrv.BaseContext = identityListenerReady(listening)
 		rt.registerHTTPServer(tlsSrv)
 		go func() {
 			log.Printf("REST API listening (TLS)")
@@ -342,6 +344,7 @@ func (rt *nodeRuntime) wireAPI() {
 		}()
 	} else {
 		apiSrv := newAPIServer(cfg.Node.APIListen, handler)
+		apiSrv.BaseContext = identityListenerReady(listening)
 		rt.registerHTTPServer(apiSrv)
 		go func() {
 			log.Printf("REST API listening (no TLS — use reverse proxy for production)")
@@ -350,6 +353,8 @@ func (rt *nodeRuntime) wireAPI() {
 			}
 		}()
 	}
+
+	rt.startIdentityVerification(listening)
 
 	rt.p2pTxFetcher = p2pTxFetcher
 	rt.p2pBlockFetcher = p2pBlockFetcher

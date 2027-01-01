@@ -29,8 +29,14 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 	doctorInputs := baseDoctorInputs(rt.cfg)
 	doctorInputs.PaymentsConfigured = false // The API resolves live payment applicability.
 	identityEvidenceState := func() string { return health.IdentityEvidenceClosed }
+	identityIndexReady := func() bool { return false }
+	doctorInputs.IdentityIndex = func() health.IdentityIndexStatus {
+		return health.IdentityIndexStatus{State: health.IdentityIndexClosed, Outcome: "not_run"}
+	}
 	if rt.identityLookup != nil {
 		doctorInputs.IdentityEvidence = rt.identityLookup.IdentityEvidenceStatus
+		doctorInputs.IdentityIndex = rt.identityLookup.IdentityIndexStatus
+		identityIndexReady = rt.identityLookup.IdentityIndexReady
 		identityEvidenceState = rt.identityLookup.IdentityEvidenceState
 	} else {
 		doctorInputs.IdentityEvidence = func() health.IdentityEvidenceStatus {
@@ -105,6 +111,7 @@ func (rt *nodeRuntime) adminConfig() api.AdminConfig {
 		TopicRuleDeclared:     rt.cfg.API.AppPayments.TopicRuleSignerMap(),
 		Doctor:                doctorInputs,
 		IdentityEvidenceState: identityEvidenceState,
+		IdentityIndexReady:    identityIndexReady,
 		NodePostDoctor:        rt.nodePostDoctor,
 		OpsDoctor:             rt.opsDoctor,
 		WatchDoctor:           rt.watchDoctor,

@@ -2,10 +2,10 @@ package lookups
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -15,6 +15,23 @@ import (
 )
 
 const identityCountedSkipLimit = 256
+
+var identityNonCurrentSkipped atomic.Uint64       // identity_non_current_skipped
+var identitySelectorMismatchSkipped atomic.Uint64 // identity_selector_mismatch_skipped
+
+func readCurrentIdentityRecord(view identityGetter, op *transaction.Outpoint) (*identityRecordV2, error) {
+	suffix := identityEvidenceSuffix(op.Txid, op.Index)
+	body, err := readIdentityValue(view, identityItemPrefix+suffix)
+	if err != nil {
+		return nil, err
+	}
+	rec := decodeIdentityRecord(body, suffix).v2
+	if rec == nil || rec.Rules != identityRecordRules {
+		identityNonCurrentSkipped.Add(1)
+		return nil, nil
+	}
+	return rec, nil
+}
 
 func (s *IdentityLookupService) lookupIdentityOutputs(ctx context.Context, q topics.IdentityLookupQuery) (*lookup.LookupAnswer, error) {
 	view, err := s.snapshot()
@@ -35,10 +52,9 @@ func (s *IdentityLookupService) lookupIdentityOutputs(ctx context.Context, q top
 		if err != nil {
 			return nil, fmt.Errorf("identity lookup: %w", err)
 		}
-		var body []byte
-		suffix := identityEvidenceSuffix(op.Txid, op.Index)
-		body, err = readIdentityValue(view, identityItemPrefix+suffix)
-		if err == nil && decodeIdentityRecord(body, suffix).kind != identityRecordUnreadable {
+		var rec *identityRecordV2
+		rec, err = readCurrentIdentityRecord(view, op)
+		if rec != nil {
 			ops = []*transaction.Outpoint{op}
 		}
 	}
@@ -99,15 +115,19 @@ func findAllByIdentityHash(ctx context.Context, view identitySnapshot, prefix, h
 		if !ok {
 			return nil
 		}
-		body, err := readIdentityValue(view, identityItemPrefix+identityEvidenceSuffix(op.Txid, op.Index))
+		rec, err := readCurrentIdentityRecord(view, op)
 		if err != nil {
 			return err
 		}
-		var rec identityRecord
-		if err := json.Unmarshal(body, &rec); err != nil {
+		if rec == nil {
 			return nil
 		}
-		if filterCertifier != "" && rec.CertifierKey != filterCertifier {
+		indexedKey := rec.IdentityKey
+		if prefix == identityCertIndexPrefix {
+			indexedKey = rec.CertifierKey
+		}
+		if indexedKey != hashHex || (filterCertifier != "" && rec.CertifierKey != filterCertifier) {
+			identitySelectorMismatchSkipped.Add(1)
 			return nil
 		}
 		candidates = append(candidates, candidate{op: op, at: rec.AdmittedAt})

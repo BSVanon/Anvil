@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -92,8 +93,13 @@ func outpointFromIdentityPayload(t *testing.T, p *engine.OutputAdmittedByTopic) 
 func newReadyIdentityLookup(t *testing.T) *IdentityLookupService {
 	t.Helper()
 	s := newIdentityLookup(t)
-	require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+	bootIdentityLookup(t, s)
 	return s
+}
+
+func bootIdentityLookup(t *testing.T, s *IdentityLookupService) {
+	t.Helper()
+	overlaytest.BootIdentityLookup(t, s)
 }
 
 // TestIdentity_AdmitAndLookupByIdentityKey verifies the primary path: a

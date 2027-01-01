@@ -9,10 +9,12 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
+	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
-// RunIdentitySweeps runs during exclusive boot after a successful evidence pass.
+// RunIdentitySweeps runs after a successful evidence pass, at boot or on retry.
 func (s *IdentityLookupService) RunIdentitySweeps(ctx context.Context) {
 	if !s.IdentityEvidenceReady() {
 		return
@@ -35,7 +37,9 @@ func (s *IdentityLookupService) RunIdentitySweeps(ctx context.Context) {
 		}
 		iter.Release()
 	}
-	s.evidencePass.sweeps.Store(&counts)
+	if ctx.Err() == nil {
+		s.evidencePass.sweeps.Store(&counts)
+	}
 }
 
 func (w *identityWriter) sweepIdentityKey(ctx context.Context, prefix, key string) (bool, error) {
@@ -57,12 +61,32 @@ func (w *identityWriter) sweepIdentityKey(ctx context.Context, prefix, key strin
 		return false, nil
 	}
 	suffix = identityEvidenceSuffix(op.Txid, op.Index)
-	rev, err := w.captureRevision()
-	if err != nil {
-		return false, err
+	if prefix == identityReversePrefix && key != identityReversePrefix+suffix {
+		return false, nil
 	}
+	var removed bool
+	err := w.applyCleanupChange(ctx, func(rev storage.TopicRevision) error {
+		var state storage.OutputState
+		if prefix == identityReversePrefix {
+			var err error
+			state, err = w.store.OutputState(topics.IdentityTopicName, op)
+			if err != nil && !errors.Is(err, storage.ErrUnreadableOutput) {
+				return err
+			}
+		}
+		var err error
+		removed, err = w.commitIdentitySweep(ctx, prefix, key, suffix, op, state, rev)
+		return err
+	})
+	return removed, err
+}
+
+func (w *identityWriter) commitIdentitySweep(ctx context.Context, prefix, key, suffix string, op *transaction.Outpoint, state storage.OutputState, rev storage.TopicRevision) (bool, error) {
 	lookupIndexMu.Lock()
 	defer lookupIndexMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 
 	if prefix != identityReversePrefix {
 		marked, removed, err := w.sweepMarkedIdentityV1(op, key, rev)
@@ -71,8 +95,8 @@ func (w *identityWriter) sweepIdentityKey(ctx context.Context, prefix, key strin
 		}
 		return w.deleteStaleIdentityV1Row(op, key, rev)
 	}
-	if key != identityReversePrefix+suffix {
-		return false, nil
+	if err := w.commitRevision(rev, new(leveldb.Batch)); err != nil {
+		return false, err
 	}
 	row, err := w.get(key)
 	if err != nil || row == nil {
@@ -80,10 +104,6 @@ func (w *identityWriter) sweepIdentityKey(ctx context.Context, prefix, key strin
 	}
 	item, err := w.get(identityItemPrefix + suffix)
 	if err != nil {
-		return false, err
-	}
-	state, err := w.store.OutputState(topics.IdentityTopicName, op)
-	if err != nil && !errors.Is(err, storage.ErrUnreadableOutput) {
 		return false, err
 	}
 	if (state == storage.OutputLive || state == storage.OutputUnknown) &&

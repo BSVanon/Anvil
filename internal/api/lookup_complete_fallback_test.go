@@ -40,8 +40,10 @@ func openCompleteFallbackEngine(t *testing.T, path string, head *headers.Store) 
 	db, err := leveldb.OpenFile(path, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	store := storage.New(db)
 	eng, err := v3engine.New(&v3engine.Config{
-		Storage: storage.New(db), LookupDB: db, HeadersStore: head, LookupIndexMarkerDir: path,
+		Storage: store, LookupDB: db, HeadersStore: head, LookupIndexMarkerDir: path,
+		IdentityLookup: bootTestIdentityLookup(t, store, db),
 	})
 	require.NoError(t, err)
 	return eng, db

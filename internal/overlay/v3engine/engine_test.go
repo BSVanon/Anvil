@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/headers"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
@@ -61,11 +62,27 @@ func newTestEngineWith(t *testing.T, mutate func(*Config)) (*engine.Engine, *lev
 	if mutate != nil {
 		mutate(cfg)
 	}
+	bootTestIdentityLookup(t, cfg)
 	eng, err := New(cfg)
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}
 	return eng, cfg.LookupDB
+}
+
+func bootTestIdentityLookup(t *testing.T, cfg *Config) {
+	t.Helper()
+	if !BuiltinTopicEnabled(cfg.BuiltinTopics, topics.IdentityTopicName) {
+		return
+	}
+	if cfg.IdentityLookup == nil {
+		service, err := lookups.NewIdentityLookupService(cfg.Storage, cfg.LookupDB)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.IdentityLookup = service
+	}
+	overlaytest.BootIdentityLookup(t, cfg.IdentityLookup)
 }
 
 // buildUHRPTaggedBEEF assembles a TaggedBEEF carrying a one-output tx whose

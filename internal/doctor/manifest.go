@@ -175,6 +175,7 @@ var manifest = []Definition{
 	declaredReindexCheck(),
 	lookupIndexIncompleteCheck(),
 	identityEvidenceCheck(),
+	identityIndexCheck(),
 	indexCompletionPendingCheck(),
 	indexCompletionAbandonedCheck(),
 	check("overlay", "overlay.lookup_notify", "overlay runtime state is available", "warn for recent errors; fail when sustained", intField("count")),

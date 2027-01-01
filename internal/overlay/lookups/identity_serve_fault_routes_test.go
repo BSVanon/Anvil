@@ -13,7 +13,7 @@ import (
 
 func TestIdentityServeReadFailure(t *testing.T) {
 	f := lookups.NewIdentityServeFixture(t)
-	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	f.BootLookup(t)
 	tx, subject, _ := lookups.IdentityServeCertificate(t, 16)
 	first := f.Admit(t, tx, false)
 	tx, _, _ = lookups.IdentityServeCertificate(t, 17)

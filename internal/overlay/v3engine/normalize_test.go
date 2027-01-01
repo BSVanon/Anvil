@@ -45,7 +45,9 @@ func normEngine(t *testing.T) (*engine.Engine, *headers.Store, string) {
 	}
 	t.Cleanup(func() { _ = hs.Close() })
 	overlaytest.SeedFundingBlock(t, hs)
-	eng, err := New(&Config{Storage: anvilstorage.New(db), HeadersStore: hs, LookupDB: db, HostingURL: "https://anvil.test"})
+	cfg := &Config{Storage: anvilstorage.New(db), HeadersStore: hs, LookupDB: db, HostingURL: "https://anvil.test"}
+	bootTestIdentityLookup(t, cfg)
+	eng, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

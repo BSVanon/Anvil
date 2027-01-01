@@ -85,9 +85,9 @@ type Inputs struct {
 	SidecarHeld         sidecar.HeldEnvelopeTopics // envelope topics held while the state is unavailable
 	LocalResults        []Result
 	IdentityEvidence    func() health.IdentityEvidenceStatus
+	IdentityIndex       func() health.IdentityIndexStatus
 	RootObservation     []Result
 	KnownSecrets        []string
-
 	// PaymentDiscovery observes whether any route charges and whether discovery covers every charged route.
 	PaymentDiscovery func(context.Context) (configured, present bool)
 }

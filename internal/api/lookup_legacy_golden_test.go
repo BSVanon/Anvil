@@ -17,6 +17,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -31,6 +32,14 @@ import (
 
 const goldenDeclaredService = "ls_test_tagged"
 const goldenDeclaredTopic = "tm_test_tagged"
+
+func bootTestIdentityLookup(t *testing.T, store *storage.Storage, db *leveldb.DB) *lookups.IdentityLookupService {
+	t.Helper()
+	identity, err := lookups.NewIdentityLookupService(store, db)
+	require.NoError(t, err)
+	overlaytest.BootIdentityLookup(t, identity)
+	return identity
+}
 
 func legacyLookupFixtures(t *testing.T) (*Server, func(http.HandlerFunc), func(*routeguard.Guard)) {
 	t.Helper()
@@ -58,12 +67,9 @@ func legacyLookupFixtures(t *testing.T) (*Server, func(http.HandlerFunc), func(*
 
 	reg := sidecar.New(dir, nil)
 	reg.SetBindingCatalog(sidecar.BindingCatalog{LookupServices: map[string]bool{goldenDeclaredService: true}})
-	identity, err := lookups.NewIdentityLookupService(store, index)
-	require.NoError(t, err)
-	require.NoError(t, identity.RunIdentityEvidencePass(t.Context()))
 	eng, err := v3engine.New(&v3engine.Config{
 		Storage: store, LookupDB: index, HeadersStore: headerStore, DeclaredDir: declaredDir, Sidecars: reg,
-		IdentityLookup: identity,
+		IdentityLookup: bootTestIdentityLookup(t, store, index),
 	})
 	require.NoError(t, err)
 	service, ok := eng.GetLookupService(goldenDeclaredService)

@@ -124,7 +124,9 @@ func newSlowReadEngine(t *testing.T, delay time.Duration) (*engine.Engine, *slow
 	db := open("storage-ldb")
 	store := anvilstorage.New(db)
 	slow := &slowReads{Storage: store, delay: delay}
-	eng, err := New(&Config{Storage: store, HeadersStore: hdrStore, LookupDB: db, HostingURL: "https://anvil.test", storageOverride: slow})
+	cfg := &Config{Storage: store, HeadersStore: hdrStore, LookupDB: db, HostingURL: "https://anvil.test", storageOverride: slow}
+	bootTestIdentityLookup(t, cfg)
+	eng, err := New(cfg)
 	if err != nil {
 		t.Fatalf("v3engine.New: %v", err)
 	}

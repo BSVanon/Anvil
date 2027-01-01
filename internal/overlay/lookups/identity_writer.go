@@ -116,11 +116,11 @@ func (w *identityWriter) writeRecord(op *transaction.Outpoint, rec identityRecor
 	if err != nil || state != storage.OutputLive {
 		return newIdentityOutputNotLive(state, err)
 	}
-	return w.writeLiveRecord(op, suffix, rec, rev, keepTime, clearing)
+	return w.writeLiveRecord(op, suffix, rec, rev, keepTime, clearing, nil)
 }
 
-// writeLiveRecord takes a live output already checked under lookupIndexMu.
-func (w *identityWriter) writeLiveRecord(op *transaction.Outpoint, suffix string, rec identityRecordV2, rev storage.TopicRevision, keepTime, clearing bool) error {
+// writeLiveRecord takes a verified live output under lookupIndexMu. A pass supplies the protection read from its captured revision.
+func (w *identityWriter) writeLiveRecord(op *transaction.Outpoint, suffix string, rec identityRecordV2, rev storage.TopicRevision, keepTime, clearing bool, protected *bool) error {
 	raw, old, reverse, err := w.load(suffix)
 	if err != nil {
 		return err
@@ -151,11 +151,14 @@ func (w *identityWriter) writeLiveRecord(op *transaction.Outpoint, suffix string
 	}
 	handle := identityHandleDigest(rec)
 	if handle != "" {
-		protected, err := w.store.IsOutputProtected(topics.IdentityTopicName, op)
-		if err != nil {
-			return err
+		if protected == nil {
+			value, err := w.store.IsOutputProtected(topics.IdentityTopicName, op)
+			if err != nil {
+				return err
+			}
+			protected = &value
 		}
-		if protected {
+		if *protected {
 			handle = ""
 		}
 	}
@@ -238,17 +241,9 @@ func (w *identityWriter) previousKeys(op *transaction.Outpoint, suffix string, o
 	case identityRecordV1Kind:
 		keys.addV1(op, old.v1.IdentityKey, old.v1.CertifierKey)
 	case identityRecordV2Kind:
-		rec := *old.v2
-		rec.Fields = maps.Clone(rec.Fields)
-		for _, name := range rec.FieldsOmitted {
-			side := identitySideKey(name, suffix)
-			value, err := w.get(side)
-			if err != nil {
-				return nil, err
-			}
-			if value != nil {
-				rec.Fields[name] = string(value)
-			}
+		rec, err := w.identityRecordWithSideFields(*old.v2)
+		if err != nil {
+			return nil, err
 		}
 		derived, err := identityIndexKeys(op, rec, nil, identityHandleDigest(rec))
 		if err != nil {
@@ -263,6 +258,20 @@ func (w *identityWriter) previousKeys(op *transaction.Outpoint, suffix string, o
 		keys[key] = nil
 	}
 	return keys, nil
+}
+
+func (w *identityWriter) identityRecordWithSideFields(rec identityRecordV2) (identityRecordV2, error) {
+	rec.Fields = maps.Clone(rec.Fields)
+	for _, name := range rec.FieldsOmitted {
+		value, err := w.get(identitySideKey(name, rec.Tiebreak))
+		if err != nil {
+			return identityRecordV2{}, err
+		}
+		if value != nil {
+			rec.Fields[name] = string(value)
+		}
+	}
+	return rec, nil
 }
 
 func (w *identityWriter) get(key string) ([]byte, error) {

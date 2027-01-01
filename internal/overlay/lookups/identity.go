@@ -57,6 +57,7 @@ type IdentityLookupService struct {
 	meta     *overlay.MetaData
 
 	evidencePass identityEvidenceLatch
+	conversion   identityConversion
 	cleanup      identityCleanup
 }
 
@@ -124,7 +125,7 @@ func (s *IdentityLookupService) selectIdentity(ctx context.Context, question *lo
 	if question.Service != topics.IdentityLookupServiceName {
 		return nil, lookupguard.ErrLookupService
 	}
-	if err := s.checkIdentityEvidence(); err != nil {
+	if err := s.checkIdentityConversion(); err != nil {
 		return nil, err
 	}
 	var q topics.IdentityLookupQuery

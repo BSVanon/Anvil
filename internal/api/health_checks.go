@@ -30,6 +30,7 @@ type publicOverlayHealth struct {
 	DeclaredReindexCount     int                     `json:"declared_reindex_suggested,omitempty"`
 	IndexCompletionAbandoned int                     `json:"index_completion_abandoned,omitempty"`
 	IdentityEvidence         *publicIdentityEvidence `json:"identity_evidence,omitempty"`
+	IdentityIndex            *publicIdentityIndex    `json:"identity_index,omitempty"`
 }
 
 // publicIdentityEvidence carries only the evidence latch state on the public
@@ -38,10 +39,17 @@ type publicIdentityEvidence struct {
 	State string `json:"state"`
 }
 
+type publicIdentityIndex struct {
+	Ready bool `json:"ready"`
+}
+
 func (s *Server) overlayLookupHealth() (publicOverlayHealth, []string) {
 	snapshot := publicOverlayHealth{Snapshot: health.Default.Snapshot()}
 	if s.admin != nil && s.admin.cfg.IdentityEvidenceState != nil {
 		snapshot.IdentityEvidence = &publicIdentityEvidence{State: s.admin.cfg.IdentityEvidenceState()}
+	}
+	if s.admin != nil && s.admin.cfg.IdentityIndexReady != nil {
+		snapshot.IdentityIndex = &publicIdentityIndex{Ready: s.admin.cfg.IdentityIndexReady()}
 	}
 	total, abandoned, available := s.overlayAbandonmentSummary(true)
 	snapshot.DeclaredReindexCount = len(s.declaredReindexSuggestions(snapshot.DeclaredReindexSuggested, abandoned))

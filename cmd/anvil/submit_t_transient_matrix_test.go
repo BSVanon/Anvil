@@ -259,6 +259,8 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 				service, err := lookups.NewIdentityLookupService(cfg.Storage, db)
 				require.NoError(t, err)
 				require.NoError(t, service.RunIdentityEvidencePass(ctx))
+				service.RunIdentitySweeps(ctx)
+				require.NoError(t, service.RunIdentityConversion(ctx))
 				cfg.IdentityLookup = service
 			}
 			eng, err = v3engine.New(cfg)

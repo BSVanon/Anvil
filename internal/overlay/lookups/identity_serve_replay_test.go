@@ -36,7 +36,7 @@ func TestIdentityServeSpendBeforeAdmissionOrBoot(t *testing.T) {
 				require.ErrorIs(t, err, sidecar.ErrLookupUnavailable)
 				require.Nil(t, answer)
 			} else {
-				require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+				bootIdentityLookup(t, f.Service)
 				answer, err := f.Service.selectIdentity(t.Context(), question)
 				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1)
@@ -54,7 +54,7 @@ func TestIdentityServeSpendBeforeAdmissionOrBoot(t *testing.T) {
 				require.Error(t, err, "the held admission never reached its identity callback")
 				assertHidden()
 			}
-			require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+			bootIdentityLookup(t, f.Service)
 			assertHidden()
 		})
 	}

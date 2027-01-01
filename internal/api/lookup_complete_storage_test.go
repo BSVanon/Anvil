@@ -166,7 +166,11 @@ func TestCompleteLookupStoredBEEFFailure(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = head.Close() })
 			overlaytest.SeedFundingBlock(t, head)
-			eng, err := v3engine.New(&v3engine.Config{Storage: storage.New(db), LookupDB: db, HeadersStore: head})
+			store := storage.New(db)
+			eng, err := v3engine.New(&v3engine.Config{
+				Storage: store, LookupDB: db, HeadersStore: head,
+				IdentityLookup: bootTestIdentityLookup(t, store, db),
+			})
 			require.NoError(t, err)
 			tagged, op := completeStoredUMP(t)
 			_, err = eng.Submit(t.Context(), tagged, engine.SubmitModeHistorical, nil)

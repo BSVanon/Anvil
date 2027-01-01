@@ -40,10 +40,7 @@ func (s *IdentityLookupService) OutputAdmittedByTopic(ctx context.Context, paylo
 		return err
 	}
 	checked, verdict := topics.CheckIdentityOutput(ctx, tx, op.Index)
-	var id string
-	if out := tx.Outputs[op.Index]; out != nil && out.LockingScript != nil {
-		id, _ = identityRevelationIDFromScript(*out.LockingScript)
-	}
+	id := identityOutputRevelationID(tx, op.Index)
 	return s.writer.applyEvent(func(rev storage.TopicRevision) error {
 		return s.writer.admit(ctx, op, checked, verdict, id, rev)
 	})
@@ -54,6 +51,10 @@ func (w *identityWriter) admit(ctx context.Context, op *transaction.Outpoint, ch
 	if err != nil || state != storage.OutputLive {
 		return err
 	}
+	return w.admitLive(ctx, op, checked, verdict, id, rev, nil, nil)
+}
+
+func (w *identityWriter) admitLive(ctx context.Context, op *transaction.Outpoint, checked *topics.CheckedIdentity, verdict topics.Verdict, id string, rev storage.TopicRevision, admittedAt *int64, protected *bool) error {
 	suffix := identityEvidenceSuffix(op.Txid, op.Index)
 	code, err := w.replayWithholdCode(suffix, id)
 	if err != nil {
@@ -79,11 +80,11 @@ func (w *identityWriter) admit(ctx context.Context, op *transaction.Outpoint, ch
 			code = identityRefused
 			break
 		}
-		return w.writeLiveRecord(op, suffix, identityRecordV2{
-			IdentityKey: checked.Subject, CertifierKey: checked.Certifier, CertType: checked.Type,
-			SerialNumber: checked.SerialNumber, RevocationOutpoint: checked.RevocationOutpoint,
-			Fields: checked.Revealed,
-		}, rev, false, false)
+		record := checkedIdentityRecord(checked)
+		if admittedAt != nil {
+			record.AdmittedAt = *admittedAt
+		}
+		return w.writeLiveRecord(op, suffix, record, rev, admittedAt != nil, false, protected)
 	case topics.NotIdentity:
 		code = identityNotIdentity
 	case topics.Refused:
@@ -99,6 +100,25 @@ func (w *identityWriter) admit(ctx context.Context, op *transaction.Outpoint, ch
 	}
 	identityIndexRefused.Add(1)
 	return nil
+}
+
+func checkedIdentityRecord(checked *topics.CheckedIdentity) identityRecordV2 {
+	return identityRecordV2{
+		IdentityKey: checked.Subject, CertifierKey: checked.Certifier, CertType: checked.Type,
+		SerialNumber: checked.SerialNumber, RevocationOutpoint: checked.RevocationOutpoint,
+		Fields: checked.Revealed,
+	}
+}
+
+func identityOutputRevelationID(tx *transaction.Transaction, vout uint32) string {
+	if uint64(vout) >= uint64(len(tx.Outputs)) {
+		return ""
+	}
+	if out := tx.Outputs[vout]; out != nil && out.LockingScript != nil {
+		id, _ := identityRevelationIDFromScript(*out.LockingScript)
+		return id
+	}
+	return ""
 }
 
 func (w *identityWriter) replayWithholdCode(suffix, id string) (identityWithholdCode, error) {

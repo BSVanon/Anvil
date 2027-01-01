@@ -56,44 +56,50 @@ func identityTGASPServe(t *testing.T) error {
 	protected := f.tx(t, 33, true)
 	protectedPoint := identityTPoint(protected, 0)
 	dir := t.TempDir()
-	identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: batch, indexes: indexes, callbackFailed: true},
-		identityTLegacyRow{tx: tailTx, noItem: true, score: 1_700_000_002},
-		identityTLegacyRow{tx: protected, protected: true, score: 1_700_000_004})
+	// Seed protected provenance before inserting the two public rows.
+	identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: protected, protected: true, score: 1_700_000_004},
+		identityTLegacyRow{tx: batch, indexes: indexes, callbackFailed: true},
+		identityTLegacyRow{tx: tailTx, noItem: true, score: 1_700_000_002})
 	n := newFaultNode(t, dir, nil, true)
 	identityTAwaitPass(n)
-	view := n.view([]faultQuery{identityTByPoint(t, goodPoint)},
-		[]faultWatch{{identityTTopic, goodPoint}, {identityTTopic, tailPoint}, {identityTTopic, protectedPoint}}, identityTTopic)
-	require.True(t, view.Stored[0].Found)
-	require.True(t, view.Stored[1].Found)
-	require.True(t, view.Stored[2].Found && !view.Stored[2].Spent, "protected conforming row must be live locally")
-	var page gasp.InitialResponse
-	if view.Pages[0].Response.Status == http.StatusOK {
-		require.NoError(t, json.Unmarshal(view.Pages[0].Response.Body, &page))
-	}
-	score := view.Stored[0].Score
-	require.Greater(t, view.Stored[1].Score, score+1)
-	protectedSince := view.Stored[1].Score + 1
-	require.Greater(t, view.Stored[2].Score, protectedSince)
-	member := provenance.WithRequester(t.Context(), provenance.RequesterMember)
-	memberPage, err := n.rt.v3Eng.Storage.FindUTXOsForTopic(member, identityTTopic, protectedSince, 1, false)
-	require.NoError(t, err)
-	memberCanRead := len(memberPage) == 1 && memberPage[0].Outpoint == protectedPoint
-	after := func(since float64, detail string) error {
-		answer := faultRequest(t, n.handler, "/requestSyncResponse",
-			fmt.Appendf(nil, `{"version":1,"since":%v,"limit":%d}`, since, engine.DefaultGASPSyncLimit), []string{identityTTopic})
+	check := func() error {
+		view := n.view([]faultQuery{identityTByPoint(t, goodPoint)},
+			[]faultWatch{{identityTTopic, goodPoint}, {identityTTopic, tailPoint}, {identityTTopic, protectedPoint}}, identityTTopic)
+		require.True(t, view.Stored[0].Found)
+		require.True(t, view.Stored[1].Found)
+		require.True(t, view.Stored[2].Found && !view.Stored[2].Spent, "protected conforming row must be live locally")
 		var page gasp.InitialResponse
-		if answer.Status == http.StatusOK {
-			require.NoError(t, json.Unmarshal(answer.Body, &page))
+		if view.Pages[0].Response.Status == http.StatusOK {
+			require.NoError(t, json.Unmarshal(view.Pages[0].Response.Body, &page))
 		}
-		return faultCheckRule("RR3", detail, answer.Status == http.StatusOK && len(page.UTXOList) == 0)
+		score := view.Stored[0].Score
+		require.Greater(t, view.Stored[1].Score, score+1)
+		protectedSince := view.Stored[1].Score + 1
+		require.Greater(t, view.Stored[2].Score, protectedSince)
+		member := provenance.WithRequester(t.Context(), provenance.RequesterMember)
+		memberPage, err := n.rt.v3Eng.Storage.FindUTXOsForTopic(member, identityTTopic, protectedSince, 1, false)
+		require.NoError(t, err)
+		memberCanRead := len(memberPage) == 1 && memberPage[0].Outpoint == protectedPoint
+		after := func(since float64, detail string) error {
+			answer := faultRequest(t, n.handler, "/requestSyncResponse",
+				fmt.Appendf(nil, `{"version":1,"since":%v,"limit":%d}`, since, engine.DefaultGASPSyncLimit), []string{identityTTopic})
+			var page gasp.InitialResponse
+			if answer.Status == http.StatusOK {
+				require.NoError(t, json.Unmarshal(answer.Body, &page))
+			}
+			return faultCheckRule("RR3", detail, answer.Status == http.StatusOK && len(page.UTXOList) == 0)
+		}
+		return errors.Join(identityTExpectLookup(t, view, 1, "RR3", goodPoint.String()),
+			identityTExpectPage(view, "RR3", goodPoint.String()),
+			faultCheckRule("RR3", "visible GASP item did not carry an advancing score",
+				len(page.UTXOList) == 1 && page.UTXOList[0].Score == score && score > 0 && page.Since > score),
+			faultCheckRule("RR3", "conforming protected row absent from member storage view", memberCanRead),
+			after(protectedSince, "public GASP exposed a conforming protected row"),
+			after(page.Since, "served GASP repeated a visible output or exposed the withheld tail"))
 	}
-	return errors.Join(identityTExpectLookup(t, view, 1, "RR3", goodPoint.String()),
-		identityTExpectPage(view, "RR3", goodPoint.String()),
-		faultCheckRule("RR3", "visible GASP item did not carry an advancing score",
-			len(page.UTXOList) == 1 && page.UTXOList[0].Score == score && score > 0),
-		faultCheckRule("RR3", "conforming protected row absent from member storage view", memberCanRead),
-		after(protectedSince, "public GASP exposed a conforming protected row"),
-		after(score+1, "served GASP exposed the withheld tail"))
+	ready := check()
+	require.NoError(t, n.rt.identityLookup.MarkDirty())
+	return errors.Join(ready, check())
 }
 
 type identityTCursorStorage struct {
@@ -165,7 +171,7 @@ func identityTGASPPull(t *testing.T, subject string) error {
 		identityTLegacyDB(t, dir, f, identityTLegacyRow{tx: existing, noItem: true})
 		n := newFaultNode(t, dir, nil, true)
 		identityTAwaitPass(n)
-		run(t, n)
+		require.Equal(t, 1, run(t, n).completed)
 		require.Positive(t, network.count("gasp-node", tx), "peer did not receive a fetch for the advertised keyring-less transaction")
 		view := n.view(queries, []faultWatch{{identityTTopic, point}}, identityTTopic)
 		active := n.view([]faultQuery{identityTByPoint(t, existingPoint)}, nil)

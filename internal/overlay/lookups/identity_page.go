@@ -18,7 +18,7 @@ func (s *IdentityLookupService) LookupPageCheck() lookupguard.PageCheck {
 }
 
 func (s *IdentityLookupService) checkIdentityPage(ctx context.Context, points []transaction.Outpoint) ([]bool, error) {
-	if err := s.checkIdentityEvidence(); err != nil {
+	if err := s.checkIdentityConversion(); err != nil {
 		return nil, err
 	}
 	view, err := s.snapshot()
@@ -35,5 +35,5 @@ func (s *IdentityLookupService) checkIdentityPage(ctx context.Context, points []
 		}
 		keep[i] = visibility == identityVisible
 	}
-	return keep, s.checkIdentityEvidence()
+	return keep, s.checkIdentityConversion()
 }

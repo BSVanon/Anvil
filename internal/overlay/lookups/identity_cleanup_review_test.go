@@ -26,7 +26,7 @@ func TestReviewDirtyIDWithExtraRVO(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			s := newIdentityLookup(t)
 			if !test.boot {
-				require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+				bootIdentityLookup(t, s)
 			}
 			points, id, unrelated := seedStrayIdentityRVO(t, s, test.rank)
 			stray := identityRVOKey(id, keySuffix(unrelated))
@@ -48,7 +48,7 @@ func TestReviewDirtyIDWithExtraRVO(t *testing.T) {
 				body, err := identityRevelationTombstone(points[0], 1)
 				require.NoError(t, err)
 				putIdentityEventRow(t, s.db, identityGonePrefix+id, body)
-				require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+				bootIdentityLookup(t, s)
 				assertServing()
 				assertIdentityCleanupSiblings(t, s, points, id)
 				require.Equal(t, 200, s.IdentityEvidenceStatus().SiblingsWithheld)

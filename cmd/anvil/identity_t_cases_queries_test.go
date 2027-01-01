@@ -257,6 +257,9 @@ func identityTDuplicates(t *testing.T, subject string) error {
 					faultAdmitted(steak, identityTTopic, 0) == variant.want))
 			}
 			view := n.view([]faultQuery{identityTByPoint(t, point)}, nil, identityTTopic)
+			if subject == "conversion" && variant.want {
+				bootIdentityRecord(t, n.rt.overlayDir.DB(), point)
+			}
 			result = errors.Join(result, identityTExpectLookup(t, view, 1, "RR8", want...))
 			if subject != "index" {
 				result = errors.Join(result, identityTExpectPage(view, "RR8", want...))
@@ -274,10 +277,15 @@ func identityTThreeSurfaces(t *testing.T, _ string) error {
 	n := newFaultNode(t, dir, nil, true)
 	identityTAwaitPass(n)
 	good, bad := identityTPoint(live, 0), identityTPoint(refused, 0)
-	view := n.view([]faultQuery{identityTByPoint(t, good), identityTByPoint(t, bad)},
-		[]faultWatch{{identityTTopic, good}, {identityTTopic, bad}}, identityTTopic)
-	require.Len(t, view.Lookup, 2*len(identityTLookups))
-	return errors.Join(identityTExpectLookup(t, faultView{Lookup: view.Lookup[:2]}, 1, "RR3", good.String()),
-		identityTExpectLookup(t, faultView{Lookup: view.Lookup[2:]}, 1, "RR1"),
-		identityTExpectPage(view, "RR1", good.String()))
+	check := func() error {
+		view := n.view([]faultQuery{identityTByPoint(t, good), identityTByPoint(t, bad)},
+			[]faultWatch{{identityTTopic, good}, {identityTTopic, bad}}, identityTTopic)
+		require.Len(t, view.Lookup, 2*len(identityTLookups))
+		return errors.Join(identityTExpectLookup(t, faultView{Lookup: view.Lookup[:2]}, 1, "RR3", good.String()),
+			identityTExpectLookup(t, faultView{Lookup: view.Lookup[2:]}, 1, "RR1"),
+			identityTExpectPage(view, "RR1", good.String()))
+	}
+	ready := check()
+	require.NoError(t, n.rt.identityLookup.MarkDirty())
+	return errors.Join(ready, check())
 }

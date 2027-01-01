@@ -21,21 +21,27 @@ func identityTRecoveryCuts(t *testing.T, kind faultKind, goodRule, badRule strin
 	f := newIdentityTFixture(t)
 	conforming := f.tx(t, 11, true)
 	refused := f.tx(t, 12, false)
+	converted := f.tx(t, 37, true)
 	good := identityTPoint(conforming, 0)
 	bad := identityTPoint(refused, 0)
+	kept := identityTPoint(converted, 0)
+	absentTx := f.tx(t, 36, true)
+	absent := identityTPoint(absentTx, 0)
 	dir := t.TempDir()
 	identityTLegacyDB(t, dir, f,
 		identityTLegacyRow{tx: conforming, noItem: true},
-		identityTLegacyRow{tx: refused})
-	// The applied conforming output is missing its identity row. Keep this
-	// fixture on the identity verify pass and trace every boot write.
+		identityTLegacyRow{tx: refused}, identityTLegacyRow{tx: absentTx}, identityTLegacyRow{tx: converted})
+	db := openIdentityEvidenceBootDB(t, dir)
+	require.NoError(t, db.Delete([]byte("ovl3:"+identityTTopic+":"+bootIdentitySuffix(absent)), nil))
+	require.NoError(t, db.Close())
+	// Trace every boot write, including cleanup, reindexing and marker creation.
 	checkBoot := func(t *testing.T, view faultView) error {
 		t.Helper()
 		require.Len(t, view.Lookup, 2*len(identityTLookups))
 		return errors.Join(
 			identityTExpectLookup(t, faultView{Lookup: view.Lookup[:2]}, 1, goodRule, good.String()),
 			identityTExpectLookup(t, faultView{Lookup: view.Lookup[2:]}, 1, badRule),
-			identityTExpectPage(view, badRule, good.String()),
+			identityTExpectPage(view, badRule, good.String(), kept.String()),
 			faultCheckRule(goodRule, "conversion lost a conforming engine output", view.Stored[0].Found && !view.Stored[0].Spent),
 			faultCheckRule(badRule, "conversion deleted a nonconforming engine output", view.Stored[1].Found && !view.Stored[1].Spent))
 	}
@@ -47,6 +53,12 @@ func identityTRecoveryCuts(t *testing.T, kind faultKind, goodRule, badRule strin
 			n := newFaultNode(t, dir, nil, true)
 			defer n.close()
 			identityTAwaitPass(n)
+			rows := bootIdentityRows(t, n.rt.overlayDir.DB())
+			require.NotEmpty(t, rows[bootIdentityMarker])
+			require.Contains(t, rows[bootIdentityMarker], `"rules":1`)
+			require.NotContains(t, rows, string(identityTLegacyItemKey(absent)))
+			require.NotContains(t, rows, "lk_identity:v2:wth:"+bootIdentitySuffix(good))
+			bootIdentityRecord(t, n.rt.overlayDir.DB(), kept)
 			return n.view([]faultQuery{identityTByPoint(t, good), identityTByPoint(t, bad)},
 				[]faultWatch{{identityTTopic, good}, {identityTTopic, bad}}, identityTTopic)
 		},

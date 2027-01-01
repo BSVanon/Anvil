@@ -106,6 +106,7 @@ func (s *Server) prepareAdminDoctor(ctx context.Context, scoped bool) (doctor.Re
 	inputs.SidecarStateCode = ""
 	if scoped {
 		inputs.IdentityEvidence = nil
+		inputs.IdentityIndex = nil
 	} else {
 		inputs.Sidecars = sidecarDiagnostics(s.sidecars)
 		inputs.SidecarStateCode = s.sidecars.StateCode()

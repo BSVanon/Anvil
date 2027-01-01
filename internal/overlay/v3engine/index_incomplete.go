@@ -2,13 +2,16 @@ package v3engine
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 )
 
 type builtinIndexState struct {
+	mu          sync.Mutex
 	store       *storage.Storage
 	fallbackDir string
 	topics      map[string]*atomic.Bool
@@ -43,10 +46,26 @@ func (s *builtinIndexState) mark(topic string, registry *health.Registry) error 
 	if s == nil {
 		return nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if marker := s.topics[topic]; marker != nil {
 		marker.Store(true)
 		registry.SetLookupIndexIncomplete(true)
 		return s.store.MarkLookupIndexIncomplete(topic, s.fallbackDir)
 	}
 	return nil
+}
+
+func (s *builtinIndexState) clearIdentity(registry *health.Registry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if marker := s.topics[topics.IdentityTopicName]; marker != nil {
+		marker.Store(false)
+	}
+	for _, marker := range s.topics {
+		if marker.Load() {
+			return
+		}
+	}
+	registry.SetLookupIndexIncomplete(false)
 }

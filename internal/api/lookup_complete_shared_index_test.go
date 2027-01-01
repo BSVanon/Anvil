@@ -49,7 +49,10 @@ func TestCompleteLookupReadOnlySharedIndexAcrossRestart(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = db.Close() })
 			store := storage.New(db)
-			eng, err := v3engine.New(&v3engine.Config{Storage: store, LookupDB: db, HeadersStore: head, LookupIndexMarkerDir: dbPath})
+			eng, err := v3engine.New(&v3engine.Config{
+				Storage: store, LookupDB: db, HeadersStore: head, LookupIndexMarkerDir: dbPath,
+				IdentityLookup: bootTestIdentityLookup(t, store, db),
+			})
 			require.NoError(t, err)
 			if phase == "failed admission" {
 				name := topics.UMPLookupServiceName

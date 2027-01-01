@@ -125,7 +125,7 @@ func TestIdentityRIDAdmission(t *testing.T) {
 				require.Contains(t, rows, identityItemPrefix+suffix)
 				require.NotContains(t, rows, identityWithheldPrefix+suffix)
 				require.Empty(t, answer.Formulas, "the live primary's evidence pair is broken")
-				require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+				bootIdentityLookup(t, s)
 				answer, err = s.selectIdentity(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
 				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1)

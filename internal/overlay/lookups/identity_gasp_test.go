@@ -290,26 +290,43 @@ func TestIdentityGASPHiddenPagination(t *testing.T) {
 	defer func() { storage.MemberScanBound = oldBound }()
 
 	h := v3engine.NewHandlers(gaspEngine(t, f, true))
+	// Drop the item after the engine's boot replay has run.
+	require.NoError(t, f.DB.Delete(fmt.Appendf(nil, "lk_identity:item:%s:%d", visible.Txid.String(), visible.Index), nil))
+	f.CloseEvidenceLatch()
 	for _, member := range []bool{false, true} {
-		var cursor identityGASPCursor
-		var got []*transaction.Outpoint
-		for i := 0; ; i++ {
-			require.Less(t, i, 8, "pagination must terminate")
-			page := gaspPage(t, h, gaspIdentity, member, cursor, 1)
-			for _, output := range page.UTXOList {
-				got = append(got, output.Outpoint())
-				require.Equal(t, visible, output.Outpoint())
-			}
-			if page.Resume != nil {
-				cursor = *page.Resume
-			} else if len(page.UTXOList) != 0 {
-				cursor = page.identityGASPCursor
-			} else {
-				break
-			}
-		}
-		require.Equal(t, []*transaction.Outpoint{visible}, got)
+		require.Empty(t, gaspPage(t, h, gaspIdentity, member, identityGASPCursor{}, 1).UTXOList)
 	}
+	require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
+	check := func() {
+		for _, member := range []bool{false, true} {
+			var cursor identityGASPCursor
+			var got []*transaction.Outpoint
+			for i := 0; ; i++ {
+				require.Less(t, i, 8, "pagination must terminate")
+				page := gaspPage(t, h, gaspIdentity, member, cursor, 1)
+				for _, output := range page.UTXOList {
+					got = append(got, output.Outpoint())
+					require.Equal(t, visible, output.Outpoint())
+				}
+				if page.Resume != nil {
+					cursor = *page.Resume
+				} else if len(page.UTXOList) != 0 {
+					cursor = page.identityGASPCursor
+				} else {
+					break
+				}
+			}
+			require.Equal(t, []*transaction.Outpoint{visible}, got)
+		}
+	}
+	check()
+	converting := false
+	f.ConvertLookup(t, func() {
+		converting = true
+		check()
+	})
+	require.True(t, converting)
+	check()
 }
 
 type gaspBufferedStore struct {
