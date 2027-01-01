@@ -61,7 +61,12 @@ func (h *Handlers) memberRequestSyncResponse(w http.ResponseWriter, r *http.Requ
 	if !ok {
 		return
 	}
-	defer ticket.Close()
+	deferred := false
+	defer func() {
+		if !deferred {
+			ticket.Close()
+		}
+	}()
 	var request memberSyncRequest
 	if err := json.Unmarshal(body, &request); err != nil {
 		writePublicError(w, http.StatusBadRequest, "invalid JSON", err)
@@ -91,16 +96,43 @@ func (h *Handlers) memberRequestSyncResponse(w http.ResponseWriter, r *http.Requ
 		writePublicError(w, http.StatusInternalServerError, "sync response failed", err)
 		return
 	}
-	response := memberSyncResponse{UTXOList: make([]*gasp.Output, 0, len(outputs)), Since: request.Since}
+	deferred = renderGASPAnswer(r.Context(), w, topic, ticket, func() {
+		ctx, cancel := context.WithDeadline(requesterCtx, deadline)
+		defer cancel()
+		writeMemberGASPPage(ctx, w, h.Engine.Storage, topic, request.Since, outputs, resume, deadline)
+	})
+}
+
+func writeMemberGASPPage(ctx context.Context, w http.ResponseWriter, store engine.Storage, topic string, since float64, outputs []*engine.Output, resume *anvilstorage.MemberScanResume, deadline time.Time) {
+	response := memberSyncResponse{UTXOList: make([]*gasp.Output, 0, len(outputs)), Since: since}
+	var selectedTail *engine.Output
+	if len(outputs) > 0 {
+		selectedTail = outputs[len(outputs)-1]
+	}
+	outputs, err := keepGASPOutputs(ctx, store, topic, outputs, func(output *engine.Output) *transaction.Outpoint {
+		return &output.Outpoint
+	})
+	if err != nil {
+		writePublicError(w, http.StatusInternalServerError, "sync response failed", err)
+		return
+	}
+	if outputs == nil && selectedTail != nil {
+		// A closed terminal filter has no eligible page or position.
+		selectedTail, resume = nil, nil
+	}
 	for _, output := range outputs {
 		response.UTXOList = append(response.UTXOList, &gasp.Output{
 			Txid: output.Outpoint.Txid, OutputIndex: output.Outpoint.Index, Score: output.Score,
 		})
 	}
-	if len(response.UTXOList) > 0 {
-		last := response.UTXOList[len(response.UTXOList)-1]
-		response.Since = last.Score
-		response.After = last.Outpoint()
+	var servedTail *engine.Output
+	if len(outputs) > 0 {
+		servedTail = outputs[len(outputs)-1]
+		response.Since = servedTail.Score
+		response.After = &servedTail.Outpoint
+	}
+	if resume == nil && selectedTail != servedTail {
+		resume = &anvilstorage.MemberScanResume{Score: selectedTail.Score, After: selectedTail.Outpoint}
 	}
 	if resume != nil {
 		response.Resume = &memberSyncResume{Since: resume.Score, After: resume.After}

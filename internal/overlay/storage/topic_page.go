@@ -14,7 +14,8 @@ import (
 const MaxTopicOutputPage = 256
 
 // FindTopicOutputsPage reads primary output records, including spent ones, in
-// key order. after is the opaque last key returned by the previous page.
+// key order. after is the opaque last key examined by the previous page.
+// The limit counts visible outputs, with at most MaxTopicOutputPage records scanned.
 // Unreadable records are omitted and counted; store and context errors fail.
 func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after []byte, limit int) ([]*engine.Output, []byte, int, error) {
 	if err := ctx.Err(); err != nil {
@@ -26,6 +27,11 @@ func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after 
 	prefix := []byte(prefixOutput + topic + ":")
 	iter := s.db.NewIterator(util.BytesPrefix(prefix), nil)
 	defer iter.Release()
+	check, release, err := s.OpenTopicOutputFilter(ctx, topic)
+	defer release()
+	if err != nil || check == nil {
+		return nil, nil, 0, err
+	}
 	valid := iter.First()
 	if len(after) != 0 {
 		valid = iter.Seek(after)
@@ -36,7 +42,7 @@ func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after 
 	outputs := make([]*engine.Output, 0, limit)
 	var cursor []byte
 	skipped, scanned := 0, 0
-	for valid && scanned < limit {
+	for valid && scanned < MaxTopicOutputPage && len(outputs) < limit {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, skipped, err
 		}
@@ -52,6 +58,14 @@ func (s *Storage) FindTopicOutputsPage(ctx context.Context, topic string, after 
 		if record.Topic != topic || record.TxidHex != output.Outpoint.Txid.String() ||
 			!bytes.Equal(iter.Key(), outputKey(topic, &output.Outpoint)) {
 			skipped++
+			valid = iter.Next()
+			continue
+		}
+		visible, err := check(&output.Outpoint)
+		if err != nil {
+			return nil, nil, skipped, err
+		}
+		if !visible {
 			valid = iter.Next()
 			continue
 		}

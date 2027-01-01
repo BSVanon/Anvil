@@ -83,6 +83,12 @@ func identitySpendEngine(t *testing.T, s *IdentityLookupService, store engine.St
 }
 
 func TestIdentitySpendHistoricalReplay(t *testing.T) {
+	ExerciseIdentityGASPReplay(t, func(*engine.Engine, *transaction.Outpoint) {})
+}
+
+// ExerciseIdentityGASPReplay lets the HTTP fixtures observe the spent and
+// withheld primary on the same engine as the held historical replay.
+func ExerciseIdentityGASPReplay(t *testing.T, check func(*engine.Engine, *transaction.Outpoint)) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	s := newReadyIdentityLookup(t)
@@ -124,6 +130,7 @@ func TestIdentitySpendHistoricalReplay(t *testing.T) {
 	state, err := store.OutputState(writerIdentityTopic, op)
 	require.NoError(t, err)
 	require.Equal(t, storage.OutputAbsent, state)
+	check(eng, op)
 
 	// Model a historical primary from before the atomic applied fence existed.
 	require.NoError(t, s.db.Delete([]byte("appl3:"+writerIdentityTopic+":"+op.Txid.String()), nil))
@@ -145,6 +152,7 @@ func TestIdentitySpendHistoricalReplay(t *testing.T) {
 	answer, err := s.selectIdentity(ctx, &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
 	require.NoError(t, err)
 	require.Empty(t, answer.Formulas)
+	check(eng, op)
 }
 
 type identitySpendFaultDB struct {

@@ -16,6 +16,13 @@ type ResponseWriterWrapper struct {
 	headersWritten bool
 	statusCode     int
 	body           []byte
+	beforeSigning  func()
+}
+
+// BeforeSigning defers rendering an answer until the handler has returned
+// and the response is ready to sign.
+func (r *ResponseWriterWrapper) BeforeSigning(render func()) {
+	r.beforeSigning = render
 }
 
 // WriteHeader implements http.ResponseWriter, but prevents the response from being written until it is flushed.

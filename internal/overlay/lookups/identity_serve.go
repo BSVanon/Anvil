@@ -54,6 +54,25 @@ func (s *IdentityLookupService) checkIdentityEvidence() error {
 	return nil
 }
 
+// openIdentityOutputFilter uses P1 for listing and graph visibility, with
+// empty-topic semantics while the same boot latch is closed.
+func (s *IdentityLookupService) openIdentityOutputFilter(ctx context.Context) (storage.TopicOutputCheck, func(), error) {
+	if !s.IdentityEvidenceReady() {
+		return nil, func() {}, nil
+	}
+	view, err := s.snapshot()
+	if err != nil {
+		return nil, func() {}, storage.WrapReadError(err)
+	}
+	return func(op *transaction.Outpoint) (bool, error) {
+		visibility, err := s.identityVisibility(ctx, view, op)
+		if errors.Is(err, errIdentityEvidenceUnavailable) {
+			return false, nil
+		}
+		return visibility == identityVisible, err
+	}, view.Release, nil
+}
+
 // identityVisibility checks an outpoint in the request's snapshot without loading BEEF.
 func (s *IdentityLookupService) identityVisibility(ctx context.Context, view identitySnapshot, op *transaction.Outpoint) (identityVisibility, error) {
 	if err := s.checkIdentityEvidence(); err != nil {

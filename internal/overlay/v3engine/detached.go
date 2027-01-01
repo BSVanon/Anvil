@@ -110,6 +110,16 @@ func (s detachedStorage) enforceFinalBEEFCaps(ctx context.Context, topic string,
 // calls it from deleteUTXODeep.
 func (s detachedStorage) FindOutput(ctx context.Context, outpoint *transaction.Outpoint, topic *string, spent *bool, includeBEEF bool) (*engine.Output, error) {
 	defer s.outpointPanic(ctx, outpoint)
+	// The pinned engine's graph provider hydrates topic-scoped outputs
+	// without a spent selector. Submit's history reads do not load BEEF.
+	// The SDK can resolve a dependency from this BEEF without a storage read
+	// for the target outpoint. Identity node callers must apply
+	// checkGASPIdentityNode to the returned node before serving it.
+	if topic != nil && *topic == identityGASPTopic && spent == nil && includeBEEF {
+		if err := checkGASPIdentityRoot(reading(ctx), s, outpoint); err != nil {
+			return nil, err
+		}
+	}
 	output, err := s.inner.FindOutput(reading(ctx), outpoint, topic, spent, includeBEEF)
 	return output, s.outpointError(ctx, err, outpoint)
 }

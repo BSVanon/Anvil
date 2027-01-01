@@ -9,6 +9,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/gasp"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -33,13 +34,9 @@ const (
 //     Body: gasp.NodeRequest JSON     ({graphID, txid, outputIndex, metadata})
 //     200:  gasp.Node JSON
 //
-// Both routes use the canonical gasp.* types from
-// bsv-blockchain/go-overlay-services/pkg/core/gasp directly — the
-// upstream OverlayGASPRemote client (pkg/core/engine/gasp-remote.go)
-// marshals / unmarshals the same types end-to-end, so consuming them
-// here keeps Anvil's GASP wire surface bit-identical with the canonical
-// reference implementation. Anvil-bespoke wrapper DTOs would only
-// invite drift.
+// Both routes use the canonical gasp.* types from the pinned overlay SDK.
+// Identity sync also accepts Anvil's member-style after cursor when a
+// score tie spans pages.
 
 // RequestSyncResponse handles POST /requestSyncResponse. A federation
 // peer asks us for our state of a topic so it can run its half of a
@@ -75,10 +72,17 @@ func (h *Handlers) requestSyncResponse(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	defer t.Close()
-	var req gasp.InitialRequest
-	if err := json.Unmarshal(body, &req); err != nil {
+	var initial gasp.InitialRequest
+	if err := json.Unmarshal(body, &initial); err != nil {
 		writePublicError(w, http.StatusBadRequest, "invalid JSON", err)
 		return
+	}
+	req := memberSyncRequest{Version: initial.Version, Since: initial.Since, Limit: initial.Limit}
+	if topic == identityGASPTopic {
+		if err := json.Unmarshal(body, &req); err != nil {
+			writePublicError(w, http.StatusBadRequest, "invalid JSON", err)
+			return
+		}
 	}
 	if req.Limit == 0 || req.Limit > maxGASPSyncOutputs {
 		req.Limit = maxGASPSyncOutputs
@@ -87,21 +91,14 @@ func (h *Handlers) requestSyncResponse(w http.ResponseWriter, r *http.Request, r
 	requesterCtx := provenance.WithRequester(readOnly(r), requester)
 	ctx, cancel := context.WithDeadline(requesterCtx, deadline)
 	defer cancel()
-	resp, err := h.Engine.ProvideForeignSyncResponse(ctx, &req, topic)
+	resp, err := h.publicGASPPage(ctx, req, topic)
+	if errors.Is(err, sidecar.ErrLookupUnavailable) {
+		writeLookupError(w, err)
+		return
+	}
 	if err != nil {
 		writePublicError(w, http.StatusInternalServerError, "sync response failed", err)
 		return
-	}
-	// Canonical: gasp.InitialResponse has UTXOList []*gasp.Output and
-	// Since float64 — both JSON-marshal exactly per the upstream wire
-	// contract. Initialize UTXOList to an empty slice (not nil) so the
-	// JSON encodes as "[]" not "null", matching the canonical
-	// OverlayGASPRemote.GetInitialResponse decoder expectations.
-	if resp == nil {
-		resp = &gasp.InitialResponse{}
-	}
-	if resp.UTXOList == nil {
-		resp.UTXOList = []*gasp.Output{}
 	}
 	encoded, err := json.Marshal(resp)
 	if err != nil {
@@ -151,7 +148,12 @@ func (h *Handlers) requestForeignGASPNode(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	defer t.Close()
+	deferred := false
+	defer func() {
+		if !deferred {
+			t.Close()
+		}
+	}()
 	var req gasp.NodeRequest
 	if err := json.Unmarshal(body, &req); err != nil {
 		writePublicError(w, http.StatusBadRequest, "invalid JSON", err)
@@ -167,6 +169,12 @@ func (h *Handlers) requestForeignGASPNode(w http.ResponseWriter, r *http.Request
 	}
 	outpoint := &transaction.Outpoint{Txid: *req.Txid, Index: req.OutputIndex}
 	requesterCtx := provenance.WithRequester(readOnly(r), requester)
+	if topic == identityGASPTopic {
+		if err := checkGASPIdentityRoot(requesterCtx, h.Engine.Storage, req.GraphID); err != nil {
+			writeGASPNodeError(w, err)
+			return
+		}
+	}
 	memberReservation := int64(0)
 	if requester == provenance.RequesterPublic && gaspNodePermanentlyUnavailable(r.Context(), h.Engine.Storage, req.Txid) {
 		writeError(w, GASPNodePermanentlyUnavailableStatus, "node permanently unavailable")
@@ -184,30 +192,32 @@ func (h *Handlers) requestForeignGASPNode(w http.ResponseWriter, r *http.Request
 	}
 	node, err := h.Engine.ProvideForeignGASPNode(requesterCtx, req.GraphID, outpoint, topic)
 	if err != nil {
-		// Canonical contract: missing-output / not-found is a 404, not
-		// a 500. Two upstream sentinels can surface here:
-		//   - engine.ErrMissingOutput ("missing-output") returned by
-		//     ProvideForeignGASPNode at engine.go:1273/1297/1309 when
-		//     the output is nil or the hydrator hits its depth limit.
-		//   - engine.ErrNotFound ("not-found") returned by the storage
-		//     layer (Anvil's anvilstorage.FindOutput, upstream
-		//     engine.go:1259) when the outpoint isn't present at all.
-		// Both mean "this node doesn't have it" → 404. Returning 500 would classify
-		// absent state as a server failure.
-		if errors.Is(err, engine.ErrMissingOutput) || errors.Is(err, engine.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "node not found")
-			return
-		}
-		writePublicError(w, http.StatusInternalServerError, "node lookup failed", err)
+		writeGASPNodeError(w, err)
 		return
 	}
 	if node == nil {
 		writeError(w, http.StatusNotFound, "node not found")
 		return
 	}
-	if requester == provenance.RequesterMember && writeSignedMemberGASPNode(w, r, node, memberReservation) {
+	deferred = renderGASPAnswer(r.Context(), w, topic, t, func() {
+		if topic == identityGASPTopic {
+			if err := checkGASPIdentityNode(requesterCtx, h.Engine.Storage, req.GraphID, outpoint, node); err != nil {
+				writeGASPNodeError(w, err)
+				return
+			}
+		}
+		if requester == provenance.RequesterMember && writeSignedMemberGASPNode(w, r, node, memberReservation) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(node)
+	})
+}
+
+func writeGASPNodeError(w http.ResponseWriter, err error) {
+	if errors.Is(err, engine.ErrMissingOutput) || errors.Is(err, engine.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "node not found")
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(node)
+	writePublicError(w, http.StatusInternalServerError, "node lookup failed", err)
 }

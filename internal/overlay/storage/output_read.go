@@ -159,8 +159,20 @@ func (s *Storage) findUTXOsInScoreIndex(ctx context.Context, topic string, since
 	if publicIndex {
 		lo, hi = publicScoreLowerBound(topic, since), publicScoreUpperBound(topic)
 	}
+	if after, _ := ctx.Value(scoreAfterKey{}).(*transaction.Outpoint); after != nil {
+		key := topicIndexKey(topic, since, after)
+		if publicIndex {
+			key = publicScoreKey(topic, since, after)
+		}
+		lo = keyAfter(key)
+	}
 	iter := s.db.NewIterator(&util.Range{Start: lo, Limit: hi}, nil)
 	defer iter.Release()
+	check, release, err := s.OpenTopicOutputFilter(ctx, topic)
+	defer release()
+	if err != nil || check == nil {
+		return nil, err
+	}
 	out := make([]*engine.Output, 0)
 	for iter.Next() {
 		if limit > 0 && uint32(len(out)) >= limit {
@@ -175,6 +187,13 @@ func (s *Storage) findUTXOsInScoreIndex(ctx context.Context, topic string, since
 		}
 		op, err := outpointFromHex(txidHex, vout)
 		if err != nil {
+			continue
+		}
+		visible, err := check(op)
+		if err != nil {
+			return nil, err
+		}
+		if !visible {
 			continue
 		}
 		if filterProtected {

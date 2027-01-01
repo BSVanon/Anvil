@@ -20,7 +20,8 @@ import (
 // Storage implements engine.Storage. Multi-key mutations use one LevelDB
 // batch; reads spanning several families are not snapshot-consistent.
 type Storage struct {
-	sidecarEvents atomic.Pointer[func(topic string, txid fmt.Stringer, outputs []uint32)]
+	sidecarEvents        atomic.Pointer[func(topic string, txid fmt.Stringer, outputs []uint32)]
+	identityOutputFilter atomic.Pointer[OpenOutputFilter]
 
 	db database
 

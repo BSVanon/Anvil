@@ -19,14 +19,12 @@ type identityTPendingPair struct {
 // Entries are removed as their owning changes satisfy the corresponding rules.
 var identityTPending = map[faultPair]identityTPendingPair{
 	{"RT-2", "index"}:                      {"3.0c", []string{"RR4"}},
-	{"RT-3", "index"}:                      {"3.0c", []string{"RR3", "RR6"}},
-	{"RT-4", "index"}:                      {"3.0c", []string{"RR6"}},
-	{"RT-5", "index"}:                      {"3.0c", []string{"RR3", "RR5"}},
+	{"RT-3", "index"}:                      {"3.0c", []string{"RR3"}},
+	{"RT-5", "index"}:                      {"3.0c", []string{"RR3"}},
 	{"RT-6", "index"}:                      {"3.0c", []string{"RR5"}},
 	{"RT-10", "index"}:                     {"3.2a", []string{"RR7"}},
 	{"RT-11", "index"}:                     {"3.2b", []string{"RR1"}},
-	{"RT-12", "conversion"}:                {"3.0c", []string{"RR8"}},
-	{"RT-14", "index"}:                     {"3.0c", []string{"RR1", "RR3"}},
+	{"RT-14", "index"}:                     {"3.0c", []string{"RR3"}},
 	{"RT-15", "serving"}:                   {"3.0c", []string{"RR3"}},
 	{"RT-15", "requesting"}:                {"3.0c", []string{"RR3"}},
 	{"RT-15", "round"}:                     {"3.1c", []string{"RR4"}},

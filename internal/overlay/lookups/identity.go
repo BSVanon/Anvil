@@ -66,7 +66,7 @@ func NewIdentityLookupService(store *storage.Storage, db *leveldb.DB) (*Identity
 	if err != nil {
 		return nil, err
 	}
-	return &IdentityLookupService{
+	service := &IdentityLookupService{
 		db: db,
 		snapshot: func() (identitySnapshot, error) {
 			return db.GetSnapshot()
@@ -81,7 +81,9 @@ func NewIdentityLookupService(store *storage.Storage, db *leveldb.DB) (*Identity
 			Description: "BRC-52 verifiable identity certificate resolution",
 			Version:     "1.0.0",
 		},
-	}, nil
+	}
+	store.SetIdentityOutputFilter(service.openIdentityOutputFilter)
+	return service, nil
 }
 
 // ValidateDatabase checks that the service can be registered in this engine.

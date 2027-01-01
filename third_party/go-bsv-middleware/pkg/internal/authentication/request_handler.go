@@ -144,6 +144,11 @@ func (h *GeneralRequestHandler) Handle(ctx context.Context, httpResponse http.Re
 
 	h.nextHandler.ServeHTTP(response, request)
 
+	render := response.beforeSigning
+	response.beforeSigning = nil
+	if status := response.GetStatusCode(); render != nil && status >= 200 && status < 300 {
+		render()
+	}
 	h.log.DebugContext(ctx, "Preparing payload from response for signing")
 	responsePayload, err := authpayload.FromResponse(
 		authMessage.RequestIDBytes,

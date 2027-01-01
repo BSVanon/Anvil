@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb/util"
@@ -36,8 +37,15 @@ type MemberScanResume struct {
 // FindMemberUTXOsForTopic is ScanMemberUTXOsForTopic without the resume
 // position.
 func (s *Storage) FindMemberUTXOsForTopic(ctx context.Context, topic string, since float64, after *transaction.Outpoint, limit uint32, includeBEEF bool) ([]*engine.Output, error) {
-	out, _, err := s.ScanMemberUTXOsForTopic(ctx, topic, since, after, limit, includeBEEF)
-	return out, err
+	for {
+		out, resume, err := s.ScanMemberUTXOsForTopic(ctx, topic, since, after, limit, includeBEEF)
+		if err != nil || topic != topics.IdentityTopicName || len(out) != 0 || resume == nil {
+			return out, err
+		}
+		// The listing without a wire resume must cross empty scan windows
+		// itself, or a run of hidden identity outputs would look like EOF.
+		since, after = resume.Score, &resume.After
+	}
 }
 
 // ScanMemberUTXOsForTopic scans the ordinary score index from (since, after),
@@ -55,6 +63,11 @@ func (s *Storage) ScanMemberUTXOsForTopic(ctx context.Context, topic string, sin
 	}
 	iter := s.db.NewIterator(&util.Range{Start: lo, Limit: topicIndexUpperBound(topic)}, nil)
 	defer iter.Release()
+	check, release, err := s.OpenTopicOutputFilter(ctx, topic)
+	defer release()
+	if err != nil || check == nil {
+		return nil, nil, err
+	}
 	out := make([]*engine.Output, 0)
 	var resume *MemberScanResume
 	scanned := 0
@@ -81,6 +94,13 @@ func (s *Storage) ScanMemberUTXOsForTopic(ctx context.Context, topic string, sin
 		}
 		if score, scoreOK := parseTopicIndexScore(iter.Key(), topic); scoreOK {
 			resume = &MemberScanResume{Score: score, After: *op}
+		}
+		visible, err := check(op)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !visible {
+			continue
 		}
 		rec, err := s.loadRecord(op, &topic)
 		if err != nil {
