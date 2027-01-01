@@ -22,6 +22,7 @@ type Config struct {
 	Overlay        OverlayConfig        `toml:"overlay"`
 	Envelopes      EnvelopeConfig       `toml:"envelopes"`
 	Messaging      MessagingConfig      `toml:"messaging"`
+	Handles        HandlesConfig        `toml:"handles"`
 	Mempool        MempoolConfig        `toml:"mempool"`
 	API            APIConfig            `toml:"api"`
 	Capabilities   CapabilitiesConfig   `toml:"capabilities"`

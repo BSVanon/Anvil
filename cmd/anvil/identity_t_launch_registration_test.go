@@ -15,14 +15,14 @@ import (
 
 func TestIdentityTLaunchRegistration(t *testing.T) {
 	launch, route := identityTLaunchInProcessResolve, identityT3_1dRoute
-	process, anchor := identityTInProcessResolve, identityT3_1aAnchor
+	process := identityTInProcessResolve
 	codec, request := identityTWriteExactPeer, identityTBuildExactPeerRequest
 	t.Cleanup(func() {
 		identityTLaunchInProcessResolve, identityT3_1dRoute = launch, route
-		identityTInProcessResolve, identityT3_1aAnchor = process, anchor
+		identityTInProcessResolve = process
 		identityTWriteExactPeer, identityTBuildExactPeerRequest = codec, request
 	})
-	identityTInProcessResolve, identityT3_1aAnchor = nil, nil
+	identityTInProcessResolve = nil
 	identityTWriteExactPeer, identityTBuildExactPeerRequest = nil, nil
 
 	factory := identityTRegistrationFactory()
@@ -33,18 +33,17 @@ func TestIdentityTLaunchRegistration(t *testing.T) {
 	identityT3_1dRoute = func(f *identityTResolveFixture) {
 		f.n.handler = identityTRegistrationHandler(f, factory(f))
 	}
-	// Direct adapters for RT-16 and RT-17 are absent. The shared route
-	// satisfies their HTTP arms and the launch arms. Every future pair is
-	// still registered with its original expectation.
+	// RT-16 uses the registered anchor adapter. The shared route satisfies
+	// both HTTP arms and the launch arms, with RT-17 in-process still pending.
 	pending := make(map[faultPair]faultExpectation)
 	for _, tc := range identityTResolveCases {
 		for pair, owner := range identityTPendingBaseline {
-			if pair.caseID == tc.id && (owner == identityTFutureRelease || pair.subject == "in-process" && (tc.id == "RT-16" || tc.id == "RT-17")) {
+			if pair.caseID == tc.id && (owner == identityTFutureRelease || pair.subject == "in-process" && tc.id == "RT-17") {
 				pending[pair] = identityTFaultExpectation(pair, identityTPendingPair{owner, tc.rules})
 			}
 		}
 	}
-	require.Len(t, pending, 29)
+	require.Len(t, pending, 28)
 	identityTRunResolveCases(newFaultSuite(t, pending))
 }
 

@@ -8,12 +8,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/handles"
 	"github.com/stretchr/testify/require"
 )
 
 // 3.1a registers a fresh adapter to Anchors.Lookup for each discovery arm.
 // The adapter maps AnchorOK to Found and AnchorUnavailable to Unavailable.
-var identityT3_1aAnchor func(*identityTResolveFixture) func(context.Context, string, time.Duration) (certifier string, outcome identityTOutcome)
+var identityT3_1aAnchor = func(f *identityTResolveFixture) func(context.Context, string, time.Duration) (certifier string, outcome identityTOutcome) {
+	reader, err := handles.NewAnchorReader(handles.AnchorOptions{Transport: f.hosts})
+	require.NoError(f.t, err)
+	return func(ctx context.Context, domain string, maxAge time.Duration) (string, identityTOutcome) {
+		d, err := handles.ParseDomain(domain)
+		require.NoError(f.t, err)
+		anchor, outcome := reader.Lookup(ctx, d, maxAge)
+		if outcome == handles.AnchorOK {
+			return anchor.CertifierKey, identityTFound
+		}
+		return "", identityTUnavailable
+	}
+}
 
 // 3.1d mounts the real route and wires the resolver dependencies that inject a
 // hold, candidate enumeration failure, clock or anchor change. RT-27

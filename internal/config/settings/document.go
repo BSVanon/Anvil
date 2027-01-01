@@ -47,7 +47,12 @@ func (e SiteConfigDecodeError) Error() string {
 	return "gateway." + e.key + " has an invalid TOML value"
 }
 
-// WatchDecodeRefusal replaces TOML errors for watch and site config settings
+// HandlesDecodeError identifies a handles config decode refusal.
+type HandlesDecodeError struct{ key string }
+
+func (e HandlesDecodeError) Error() string { return "handles." + e.key + " has an invalid TOML value" }
+
+// WatchDecodeRefusal replaces TOML errors for watch, site and handles settings
 // with fixed refusals naming only the canonical top-level key.
 func WatchDecodeRefusal(err error) error {
 	var detail toml.ParseError
@@ -56,6 +61,9 @@ func WatchDecodeRefusal(err error) error {
 		key, _, _ := strings.Cut(suffix, ".")
 		if section == "gateway" && (key == "site_config" || key == "site_config_sites") {
 			return SiteConfigDecodeError{key: key}
+		}
+		if section == "handles" && (key == "manifest_cache_secs" || key == "manifest_timeout_secs" || key == "trust_pins") {
+			return HandlesDecodeError{key: key}
 		}
 		if section == "ops" {
 			switch key {

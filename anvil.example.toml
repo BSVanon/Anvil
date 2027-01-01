@@ -648,6 +648,14 @@ max_topic_bytes = 256              # refuse an envelope whose topic is longer th
 # request_timeout = "15s"         # bounds: 1s–2m
 # unconfirmed_ttl = "60s"         # bounds: 5s–1h
 
+[handles]
+# Domain trust anchors for handle resolution (BRC-169 section 5.1): the node reads a domain's certifier key from
+# https://<domain>/manifest.json only for callers that already have that domain's consent; the public resolve route
+# never fetches a manifest. Applies after restart.
+# manifest_cache_secs = 300        # how long an accepted anchor is reused; 30 to 3600
+# manifest_timeout_secs = 5        # one manifest fetch; 1 to 10
+# trust_pins = ["example.org=02..."] # optional "domain=certifier key" pins (compressed public key, hex), at most 256; a pinned domain's manifest must still name that key. Empty by default
+
 [api]
 # auth_token is auto-derived from identity.wif — you don't need to set it.
 # If you want a custom token, set it here (overrides the derived one).

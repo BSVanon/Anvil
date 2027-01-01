@@ -313,6 +313,12 @@ func qualifyAndNormalise(raw string) (string, bool) {
 	return "https://" + host + path, true
 }
 
+// QualifyHost reports whether raw passes the MessageBox client host filter.
+func QualifyHost(raw string) bool {
+	_, ok := qualifyAndNormalise(raw)
+	return ok
+}
+
 // normalisedPort returns u's port, or "" when it's absent or equal to
 // the default https port (443) once parsed AS A NUMBER (":0443" is
 // the default port written with a leading zero, and must drop exactly

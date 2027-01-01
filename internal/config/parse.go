@@ -87,6 +87,9 @@ func parse(data []byte, configPath string, finalizeARC bool) (*Config, error) {
 	if err := finalizeOperational(cfg); err != nil {
 		return nil, err
 	}
+	if err := finalizeHandles(cfg.Handles); err != nil {
+		return nil, err
+	}
 	if err := finalizeTopicRules(cfg); err != nil {
 		return nil, err
 	}
@@ -355,6 +358,7 @@ func defaultConfig() *Config {
 		GoodNeighbour: GoodNeighbourConfig{AdvertMintsPerDay: 200, SendsPerHostPerMinute: 300, RefusalAlertPercent: 50},
 		Monitor:       MonitorConfig{PingInterval: "10m", DiskFloorBytes: 1 << 30},
 		Ops:           defaultOpsConfig(),
+		Handles:       defaultHandlesConfig(),
 		Capbox:        defaultCapboxConfig(),
 		Feeds:         defaultFeedsConfig(),
 		Push:          defaultPushConfig(),

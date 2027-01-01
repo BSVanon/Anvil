@@ -182,6 +182,9 @@ gateway.txt_stale_grace
 good_neighbour.advert_mints_per_day
 good_neighbour.refusal_alert_percent
 good_neighbour.sends_per_host_per_minute
+handles.manifest_cache_secs
+handles.manifest_timeout_secs
+handles.trust_pins
 junglebus.enabled
 junglebus.subscriptions
 junglebus.url

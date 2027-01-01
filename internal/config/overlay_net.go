@@ -15,6 +15,7 @@ import (
 func invalidOverlayWarning(overlay []byte, err error) string {
 	var watchErr settings.WatchDecodeError
 	var siteErr settings.SiteConfigDecodeError
+	var handlesErr settings.HandlesDecodeError
 	var unknownKey settings.UnknownKeyError
 	var rootOnly settings.RootOnlyKeyError
 	// These typed refusals name only a canonical key. A lexical scan of
@@ -24,6 +25,9 @@ func invalidOverlayWarning(overlay []byte, err error) string {
 	}
 	if errors.As(err, &siteErr) {
 		return fmt.Sprintf("settings: ignored invalid %s: parse settings overlay: %s", settings.OverlayFileName, siteErr.Error())
+	}
+	if errors.As(err, &handlesErr) {
+		return fmt.Sprintf("settings: ignored invalid %s: parse settings overlay: %s", settings.OverlayFileName, handlesErr.Error())
 	}
 	if errors.As(err, &rootOnly) {
 		return fmt.Sprintf("settings: ignored invalid %s: %s", settings.OverlayFileName, rootOnly.Error())
