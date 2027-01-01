@@ -8,6 +8,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
 type OutputState uint8
@@ -23,10 +24,17 @@ var ErrUnreadableOutput = &errclass.FixedClass{Class: "storage_unreadable_output
 
 // OutputState reads only the primary and checks that its identity matches the key.
 func (s *Storage) OutputState(topic string, op *transaction.Outpoint) (OutputState, error) {
+	return ReadOutputState(s.db, topic, op)
+}
+
+// ReadOutputState reads the primary from the caller's read view, without BEEF.
+func ReadOutputState(view interface {
+	Get([]byte, *opt.ReadOptions) ([]byte, error)
+}, topic string, op *transaction.Outpoint) (OutputState, error) {
 	if op == nil {
 		return OutputUnknown, errors.New("storage: nil outpoint")
 	}
-	body, err := s.db.Get(outputKey(topic, op), nil)
+	body, err := view.Get(outputKey(topic, op), nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
 		return OutputAbsent, nil
 	}

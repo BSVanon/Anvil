@@ -34,7 +34,11 @@ func decodeIdentityTombstone(body []byte) (identityTombstone, bool) {
 // A present mark with an invalid value still withholds the output. Its empty
 // code lets callers distinguish it from a valid mark.
 func (w *identityWriter) readWithheld(suffix string) (code identityWithholdCode, present bool, err error) {
-	body, err := w.get(identityWithheldPrefix + suffix)
+	return readIdentityWithheld(w.get, suffix)
+}
+
+func readIdentityWithheld(get func(string) ([]byte, error), suffix string) (code identityWithholdCode, present bool, err error) {
+	body, err := get(identityWithheldPrefix + suffix)
 	if err != nil || body == nil {
 		return "", false, err
 	}

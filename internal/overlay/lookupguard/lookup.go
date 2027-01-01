@@ -113,7 +113,7 @@ func (p *Pager) Take() (take, stop bool) {
 	}
 	if p.state != nil {
 		p.state.truncated = true
-		p.state.next = p.cursor + p.accepted
+		p.state.next = p.Position()
 	}
 	return false, true
 }

@@ -69,15 +69,19 @@ func identityHandleDigest(rec identityRecordV2) string {
 	if rec.CertType != identityHandleType {
 		return ""
 	}
-	handle, err := handles.ParseHandle(rec.Fields["handle"])
+	return identityHandleLookupDigest(rec.CertifierKey, rec.Fields["domain"], rec.Fields["handle"])
+}
+
+func identityHandleLookupDigest(certifier, rawDomain, rawHandle string) string {
+	handle, err := handles.ParseHandle(rawHandle)
 	if err != nil {
 		return ""
 	}
-	domain, err := handles.ParseDomain(rec.Fields["domain"])
+	domain, err := handles.ParseDomain(rawDomain)
 	if err != nil {
 		return ""
 	}
-	return identityDigest(rec.CertifierKey + "\x00" + rec.CertType + "\x00" + string(handle) + "\x00" + string(domain))
+	return identityDigest(certifier + "\x00" + identityHandleType + "\x00" + string(handle) + "\x00" + string(domain))
 }
 
 type identityReverse struct {

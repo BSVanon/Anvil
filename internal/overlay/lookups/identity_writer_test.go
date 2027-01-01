@@ -203,6 +203,7 @@ func TestIdentityWriterLegacyLookup(t *testing.T) {
 	legacy, err := NewIdentityLookupService(w.store, w.db)
 	require.NoError(t, err)
 	require.Same(t, w, legacy.writer)
+	require.NoError(t, legacy.RunIdentityEvidencePass(t.Context()))
 	for _, query := range []topics.IdentityLookupQuery{
 		{IdentityKey: rec.IdentityKey},
 		{CertifierKey: rec.CertifierKey},

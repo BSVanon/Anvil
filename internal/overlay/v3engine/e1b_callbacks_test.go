@@ -8,6 +8,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/peerhygiene"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -260,7 +261,12 @@ func TestLookupHandlerErrorClasses(t *testing.T) {
 		t.Run(pair[0], func(t *testing.T) {
 			eng := fixture.eng
 			if pair[0] == topics.IdentityLookupServiceName {
-				eng, _ = newTestEngine(t)
+				eng, _ = newTestEngineWith(t, func(cfg *Config) {
+					service, err := lookups.NewIdentityLookupService(cfg.Storage, cfg.LookupDB)
+					require.NoError(t, err)
+					require.NoError(t, service.RunIdentityEvidencePass(t.Context()))
+					cfg.IdentityLookup = service
+				})
 			}
 			raw, ok := eng.GetLookupService(pair[0])
 			require.True(t, ok)

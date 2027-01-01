@@ -195,7 +195,7 @@ func TestIdentityEventTransientCheck(t *testing.T) {
 }
 
 func TestIdentityEventWithheldReplay(t *testing.T) {
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	tx, rec := writerCertificate(t, identityHandleType, 47)
 	event, op := identityEventPayload(t, tx)
 	beef, _ := writerBEEF(t, tx)

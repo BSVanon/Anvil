@@ -85,7 +85,7 @@ func identitySpendEngine(t *testing.T, s *IdentityLookupService, store engine.St
 func TestIdentitySpendHistoricalReplay(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	tx, _ := writerCertificate(t, identityHandleType, 61)
 	event, op := identityEventPayload(t, tx)
 	entered, release := make(chan struct{}), make(chan struct{})

@@ -16,6 +16,7 @@ import (
 
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -57,8 +58,12 @@ func legacyLookupFixtures(t *testing.T) (*Server, func(http.HandlerFunc), func(*
 
 	reg := sidecar.New(dir, nil)
 	reg.SetBindingCatalog(sidecar.BindingCatalog{LookupServices: map[string]bool{goldenDeclaredService: true}})
+	identity, err := lookups.NewIdentityLookupService(store, index)
+	require.NoError(t, err)
+	require.NoError(t, identity.RunIdentityEvidencePass(t.Context()))
 	eng, err := v3engine.New(&v3engine.Config{
 		Storage: store, LookupDB: index, HeadersStore: headerStore, DeclaredDir: declaredDir, Sidecars: reg,
+		IdentityLookup: identity,
 	})
 	require.NoError(t, err)
 	service, ok := eng.GetLookupService(goldenDeclaredService)

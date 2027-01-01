@@ -89,12 +89,19 @@ func outpointFromIdentityPayload(t *testing.T, p *engine.OutputAdmittedByTopic) 
 	return &transaction.Outpoint{Txid: *txid, Index: p.OutputIndex}
 }
 
+func newReadyIdentityLookup(t *testing.T) *IdentityLookupService {
+	t.Helper()
+	s := newIdentityLookup(t)
+	require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+	return s
+}
+
 // TestIdentity_AdmitAndLookupByIdentityKey verifies the primary path: a
 // signed identity cert is admitted, then a lookup by
 // identityKey (hex of subject compressed pubkey) returns the outpoint.
 func TestIdentity_AdmitAndLookupByIdentityKey(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
 	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x10, 0x20)
@@ -130,7 +137,7 @@ func TestIdentity_AdmitAndLookupByIdentityKey(t *testing.T) {
 // have a whitelist of trusted issuers.
 func TestIdentity_LookupByCertifierKey(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
 	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x11, 0x21)
@@ -157,7 +164,7 @@ func TestIdentity_LookupByCertifierKey(t *testing.T) {
 // scoped to a specific issuer.
 func TestIdentity_LookupByIdentityAndCertifierFilters(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	cert1, _ := ec.NewPrivateKey()
 	cert2, _ := ec.NewPrivateKey()
@@ -198,7 +205,7 @@ func TestIdentity_LookupByIdentityAndCertifierFilters(t *testing.T) {
 // to use the supported identityKey path instead.
 func TestIdentity_AttributesQueryReturnsDeferred(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	q, _ := json.Marshal(topics.IdentityLookupQuery{
 		Attributes: map[string]string{"handle": "alice", "domain": "sendbsv.com"},
 	})
@@ -233,7 +240,7 @@ func TestIdentity_AttributesQueryReturnsDeferred(t *testing.T) {
 // resolvers to stop returning stale cert pointers.
 func TestIdentity_OutputSpent_RemovesEntry(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
 	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x14, 0x24)
@@ -265,7 +272,7 @@ func TestIdentity_OutputSpent_RemovesEntry(t *testing.T) {
 // present.
 func TestIdentity_LookupRequiresSelector(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	q, _ := json.Marshal(topics.IdentityLookupQuery{})
 	_, err := s.Lookup(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
@@ -281,7 +288,7 @@ func TestIdentity_LookupRequiresSelector(t *testing.T) {
 // skipped (matches IdentityLookupService.ts admission-mode filter).
 func TestIdentity_NonIdentityTopicIgnored(t *testing.T) {
 	ctx := context.Background()
-	s := newIdentityLookup(t)
+	s := newReadyIdentityLookup(t)
 	subject, _ := ec.NewPrivateKey()
 	certifier, _ := ec.NewPrivateKey()
 	payload := buildIdentityAdmitPayload(t, s, subject, certifier, 0x15, 0x25)

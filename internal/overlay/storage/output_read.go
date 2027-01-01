@@ -178,7 +178,7 @@ func (s *Storage) findUTXOsInScoreIndex(ctx context.Context, topic string, since
 			continue
 		}
 		if filterProtected {
-			protected, err := s.db.Has(protectedKey(topic, op), nil)
+			protected, err := s.IsOutputProtected(topic, op)
 			if err != nil {
 				return nil, fmt.Errorf("storage: check protected output: %w", err)
 			}

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
@@ -253,6 +254,12 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 				cfg.LookupDB = open(lookupPath)
 			}
 			cfg.Storage = storage.NewForBoot(db)
+			if cell.service == identityTService {
+				service, err := lookups.NewIdentityLookupService(cfg.Storage, db)
+				require.NoError(t, err)
+				require.NoError(t, service.RunIdentityEvidencePass(ctx))
+				cfg.IdentityLookup = service
+			}
 			eng, err = v3engine.New(cfg)
 			require.NoError(t, err)
 			owed, err := cfg.Storage.HasOwed(pair.Topic, &pair.Txid)

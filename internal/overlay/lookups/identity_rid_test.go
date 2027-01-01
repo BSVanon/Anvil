@@ -65,7 +65,7 @@ func TestIdentityRIDAdmission(t *testing.T) {
 		{name: "unrelated_tombstone", otherCert: true, mismatch: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := newIdentityLookup(t)
+			s := newReadyIdentityLookup(t)
 			tx, rec := writerCertificate(t, identityHandleType, 71)
 			firstEvent, first := insertIdentityRIDOutput(t, s, tx)
 			require.NoError(t, s.OutputAdmittedByTopic(t.Context(), firstEvent))
@@ -124,6 +124,10 @@ func TestIdentityRIDAdmission(t *testing.T) {
 			if tc.otherCert {
 				require.Contains(t, rows, identityItemPrefix+suffix)
 				require.NotContains(t, rows, identityWithheldPrefix+suffix)
+				require.Empty(t, answer.Formulas, "the live primary's evidence pair is broken")
+				require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+				answer, err = s.Lookup(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
+				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1)
 				return
 			}

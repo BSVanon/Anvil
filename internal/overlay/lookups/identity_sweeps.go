@@ -18,7 +18,7 @@ func (s *IdentityLookupService) RunIdentitySweeps(ctx context.Context) {
 		return
 	}
 	var counts health.IdentitySweepCounts
-	for _, prefix := range []string{identityReversePrefix, identityKeyIndexPrefix, identityCertIndexPrefix} {
+	for _, prefix := range []string{identityReversePrefix, identityKeyIndexPrefix, identityCertIndexPrefix, identityItemPrefix} {
 		iter := s.db.NewIterator(util.BytesPrefix([]byte(prefix)), nil)
 		for ctx.Err() == nil && iter.Next() {
 			counts.Examined++
@@ -46,7 +46,7 @@ func (w *identityWriter) sweepIdentityKey(ctx context.Context, prefix, key strin
 	if !ok {
 		return false, nil
 	}
-	if prefix != identityReversePrefix {
+	if prefix == identityKeyIndexPrefix || prefix == identityCertIndexPrefix {
 		_, suffix, ok = strings.Cut(suffix, ":")
 		if !ok {
 			return false, nil
@@ -65,6 +65,10 @@ func (w *identityWriter) sweepIdentityKey(ctx context.Context, prefix, key strin
 	defer lookupIndexMu.Unlock()
 
 	if prefix != identityReversePrefix {
+		marked, removed, err := w.sweepMarkedIdentityV1(op, key, rev)
+		if err != nil || marked || prefix == identityItemPrefix {
+			return removed, err
+		}
 		return w.deleteStaleIdentityV1Row(op, key, rev)
 	}
 	if key != identityReversePrefix+suffix {

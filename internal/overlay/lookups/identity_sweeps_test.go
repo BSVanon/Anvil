@@ -165,6 +165,6 @@ func TestIdentityBootSweepsCost(t *testing.T) {
 	elapsed := time.Since(start)
 	runtime.ReadMemStats(&after)
 	counts := s.IdentityEvidenceStatus().IdentitySweepCounts
-	require.Equal(t, health.IdentitySweepCounts{Examined: 29_100, Removed: 600}, counts)
+	require.Equal(t, health.IdentitySweepCounts{Examined: 38_600, Removed: 600}, counts)
 	t.Logf("%d records swept in %v, %d bytes allocated, heap %d -> %d bytes", records, elapsed, after.TotalAlloc-before.TotalAlloc, before.HeapAlloc, after.HeapAlloc)
 }

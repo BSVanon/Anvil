@@ -266,14 +266,7 @@ func (w *identityWriter) previousKeys(op *transaction.Outpoint, suffix string, o
 }
 
 func (w *identityWriter) get(key string) ([]byte, error) {
-	value, err := w.db.Get([]byte(key), nil)
-	if errors.Is(err, leveldb.ErrNotFound) {
-		return nil, nil
-	}
-	if err == nil && value == nil {
-		return []byte{}, nil
-	}
-	return storage.ReadResult(value, err)
+	return readIdentityValue(w.db, key)
 }
 
 func (w *identityWriter) sameSideValues(omitted []identityOmittedField, suffix string) (bool, error) {
@@ -371,14 +364,7 @@ func (w *identityWriter) deleteStaleIdentityV1Row(op *transaction.Outpoint, key 
 	if err != nil {
 		return false, err
 	}
-	decoded := decodeIdentityRecord(item, suffix)
-	keys := make(identityKeySet, 2)
-	switch decoded.kind {
-	case identityRecordV1Kind:
-		keys.addV1(op, decoded.v1.IdentityKey, decoded.v1.CertifierKey)
-	case identityRecordV2Kind:
-		keys.addV1(op, decoded.v2.IdentityKey, decoded.v2.CertifierKey)
-	}
+	keys := identityV1Keys(op, decodeIdentityRecord(item, suffix))
 	if _, matches := keys[key]; matches {
 		return false, nil
 	}
@@ -386,4 +372,15 @@ func (w *identityWriter) deleteStaleIdentityV1Row(op *transaction.Outpoint, key 
 	batch.Delete([]byte(key))
 	err = w.commit(rev, batch)
 	return err == nil, err
+}
+
+func identityV1Keys(op *transaction.Outpoint, decoded identityRecordRead) identityKeySet {
+	keys := make(identityKeySet, 2)
+	switch decoded.kind {
+	case identityRecordV1Kind:
+		keys.addV1(op, decoded.v1.IdentityKey, decoded.v1.CertifierKey)
+	case identityRecordV2Kind:
+		keys.addV1(op, decoded.v2.IdentityKey, decoded.v2.CertifierKey)
+	}
+	return keys
 }

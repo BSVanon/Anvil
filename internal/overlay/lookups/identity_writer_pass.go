@@ -3,6 +3,7 @@ package lookups
 import (
 	"context"
 	"math"
+	"strings"
 
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -148,4 +149,54 @@ func (w *identityWriter) commitPassRestoredWithhold(rev storage.TopicRevision, o
 		batch.Delete([]byte(key))
 	}
 	return w.commit(rev, batch)
+}
+
+// sweepMarkedIdentityV1 removes rows restored by an older writer beside a mark.
+// The caller holds lookupIndexMu.
+func (w *identityWriter) sweepMarkedIdentityV1(op *transaction.Outpoint, key string, rev storage.TopicRevision) (marked, removed bool, err error) {
+	suffix := identityEvidenceSuffix(op.Txid, op.Index)
+	_, marked, err = w.readWithheld(suffix)
+	if err != nil {
+		return false, false, err
+	}
+	if !marked {
+		gone, err := w.get(identityTombstonePrefix + suffix)
+		if err != nil || gone == nil {
+			return false, false, err
+		}
+	}
+	itemName := identityItemPrefix + suffix
+	if key != itemName && !(strings.HasPrefix(key, identityKeyIndexPrefix) || strings.HasPrefix(key, identityCertIndexPrefix)) {
+		return true, false, nil
+	}
+	if !isIdentityServingKey(key, suffix) {
+		return true, false, nil
+	}
+	row, err := w.get(key)
+	if err != nil || row == nil {
+		return true, false, err
+	}
+	item := row
+	if key != itemName {
+		item, err = w.get(itemName)
+		if err != nil {
+			return true, false, err
+		}
+	}
+	batch := new(leveldb.Batch)
+	if item != nil {
+		batch.Delete([]byte(itemName))
+	}
+	if key != itemName {
+		batch.Delete([]byte(key))
+	}
+	// A readable item lets us remove both of its v1 rows in the same batch.
+	// The index sweep also finds stray rows that cannot be derived from it.
+	for other := range identityV1Keys(op, decodeIdentityRecord(item, suffix)) {
+		if other != key {
+			batch.Delete([]byte(other))
+		}
+	}
+	err = w.commit(rev, batch)
+	return true, err == nil, err
 }

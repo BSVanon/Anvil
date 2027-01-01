@@ -25,6 +25,9 @@ func TestReviewDirtyIDWithExtraRVO(t *testing.T) {
 	}{{"worker", 89, false}, {"boot", 89, true}, {"spend", 15, false}} {
 		t.Run(test.name, func(t *testing.T) {
 			s := newIdentityLookup(t)
+			if !test.boot {
+				require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
+			}
 			points, id, unrelated := seedStrayIdentityRVO(t, s, test.rank)
 			stray := identityRVOKey(id, keySuffix(unrelated))
 			assertServing := func() {

@@ -26,7 +26,6 @@ var identityTPending = map[faultPair]identityTPendingPair{
 	{"RT-10", "index"}:                     {"3.2a", []string{"RR7"}},
 	{"RT-11", "index"}:                     {"3.2b", []string{"RR1"}},
 	{"RT-12", "conversion"}:                {"3.0c", []string{"RR8"}},
-	{"RT-13", "index"}:                     {"3.0c", []string{"RR2"}},
 	{"RT-14", "index"}:                     {"3.0c", []string{"RR1", "RR3"}},
 	{"RT-15", "serving"}:                   {"3.0c", []string{"RR3"}},
 	{"RT-15", "requesting"}:                {"3.0c", []string{"RR3"}},

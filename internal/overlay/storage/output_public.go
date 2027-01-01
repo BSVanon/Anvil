@@ -7,11 +7,19 @@ import (
 
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
 // IsOutputProtected reads the persisted first-seen marker for one output.
 func (s *Storage) IsOutputProtected(topic string, outpoint *transaction.Outpoint) (bool, error) {
-	return s.db.Has(protectedKey(topic, outpoint), nil)
+	return ReadOutputProtected(s.db, topic, outpoint)
+}
+
+// ReadOutputProtected checks the persisted marker in the caller's read view.
+func ReadOutputProtected(view interface {
+	Has([]byte, *opt.ReadOptions) (bool, error)
+}, topic string, outpoint *transaction.Outpoint) (bool, error) {
+	return view.Has(protectedKey(topic, outpoint), nil)
 }
 
 // MakeOutputsPublic removes first-seen protection from the given outputs. On
