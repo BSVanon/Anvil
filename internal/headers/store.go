@@ -66,6 +66,7 @@ type Store struct {
 	// the rule window and the checkpoint check read it.
 	failHeaderRead func(height uint32) error
 
+	gen       chainGen
 	tipFeed   *broadcaster[uint32]
 	reorgFeed *broadcaster[ReorgNotice]
 }

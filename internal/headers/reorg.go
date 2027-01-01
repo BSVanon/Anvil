@@ -58,6 +58,7 @@ func (s *Store) Rollback(toHeight uint32) error {
 
 	s.tip = toHeight
 	s.work = newWork
+	s.gen.n++
 	return nil
 }
 
@@ -203,6 +204,7 @@ func (s *Store) ReorgTo(headers []*wire.BlockHeader) (adopted bool, forkHeight u
 	}
 	s.tip = newTip
 	s.work = newWork
+	s.gen.n++
 	rc.committed = true
 	s.reorgFeed.publish(ReorgNotice{ForkHeight: forkHeight, NewTip: newTip, OrphanedHashes: orphaned})
 	s.tipFeed.publish(newTip)
