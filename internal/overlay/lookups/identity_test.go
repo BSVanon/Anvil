@@ -205,42 +205,6 @@ func TestIdentity_LookupByIdentityAndCertifierFilters(t *testing.T) {
 	}
 }
 
-// TestIdentity_AttributesQueryReturnsDeferred pins the deferred
-// contract: an attributes-based query must NOT silently return empty
-// — it returns a Freeform answer with a deferred flag so callers know
-// to use the supported identityKey path instead.
-func TestIdentity_AttributesQueryReturnsDeferred(t *testing.T) {
-	ctx := context.Background()
-	s := newReadyIdentityLookup(t)
-	q, _ := json.Marshal(topics.IdentityLookupQuery{
-		Attributes: map[string]string{"handle": "alice", "domain": "sendbsv.com"},
-	})
-	answer, err := s.selectIdentity(ctx, &lookup.LookupQuestion{
-		Service: topics.IdentityLookupServiceName,
-		Query:   q,
-	})
-	if err != nil {
-		t.Fatalf("attributes query returned error (expected deferred answer): %v", err)
-	}
-	if answer.Type != lookup.AnswerTypeFreeform {
-		t.Fatalf("expected freeform answer for attributes deferral, got %s", answer.Type)
-	}
-	body, _ := json.Marshal(answer.Result)
-	var probe struct {
-		Deferred bool   `json:"deferred"`
-		Use      string `json:"use"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil {
-		t.Fatalf("decode deferred result: %v", err)
-	}
-	if !probe.Deferred {
-		t.Fatal("expected deferred=true flag in attributes-query result")
-	}
-	if probe.Use != "identityKey" {
-		t.Fatalf("expected 'use': identityKey hint, got %q", probe.Use)
-	}
-}
-
 // TestIdentity_OutputSpent_RemovesEntry pins that rotating an identity
 // cert (spend old, admit new) drops the old entry. Required for paymail
 // resolvers to stop returning stale cert pointers.

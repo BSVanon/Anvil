@@ -221,7 +221,7 @@ func TestIdentityServeLargeRevelation(t *testing.T) {
 	}
 }
 
-func TestIdentityServeSkipBudget(t *testing.T) {
+func TestIdentityServeFiltersBeforeWindow(t *testing.T) {
 	for _, protected := range []bool{false, true} {
 		t.Run(fmt.Sprintf("protected=%t", protected), func(t *testing.T) {
 			f := lookups.NewIdentityServeFixture(t)
@@ -238,18 +238,9 @@ func TestIdentityServeSkipBudget(t *testing.T) {
 			mux := identityRoutes(f)
 			query := topics.IdentityLookupQuery{IdentityKey: subject}
 			for _, wire := range identityWires {
-				first := identityRequest(t, mux, wire, identityService, query, "", true)
-				if protected {
-					require.Equal(t, []string{live.String()}, identityPoints(t, wire, first), wire)
-					require.Empty(t, first.Header().Get(lookupguard.TruncatedHeader), wire)
-					continue
-				}
-				require.Empty(t, identityPoints(t, wire, first), wire)
-				require.Equal(t, "true", first.Header().Get(lookupguard.TruncatedHeader), wire)
-				require.Equal(t, "256", first.Header().Get(lookupguard.CursorHeader), wire)
-				next := identityRequest(t, mux, wire, identityService, query, "256", true)
-				require.Equal(t, []string{live.String()}, identityPoints(t, wire, next), wire)
-				require.Empty(t, next.Header().Get(lookupguard.TruncatedHeader), wire)
+				first := identityRequest(t, mux, wire, identityService, topics.IdentityLookupQuery{IdentityKey: subject, Limit: 1}, "", true)
+				require.Equal(t, []string{live.String()}, identityPoints(t, wire, first), wire)
+				require.Empty(t, first.Header().Get(lookupguard.TruncatedHeader), wire)
 			}
 			if protected {
 				public := provenance.WithRequester(t.Context(), provenance.RequesterPublic)

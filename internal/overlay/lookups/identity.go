@@ -8,15 +8,9 @@ package lookups
 // primitives. Port source:
 // `bsv-blockchain/overlay-express-examples/src/services/identity/IdentityLookupServiceFactory.ts`.
 //
-// Queries support identityKey, certifierKey, and outpoint. The
-// attributes-based query (paymail handle resolution) requires keyring
-// + public-attribute decryption which is deferred per the identity.go
-// lookup contract below. The primary path (resolve by
-// identityKey) is fully supported.
-
 import (
 	"context"
-	"fmt"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -74,9 +68,8 @@ func NewIdentityLookupService(store *storage.Storage, db *leveldb.DB) (*Identity
 		},
 		writer: writer,
 		docs: "Identity Lookup Service (BRC-52): resolve verifiable identity certificates by " +
-			"identityKey (subject pubkey hex), certifierKey (issuer pubkey hex), or outpoint. " +
-			"Attribute-based lookup (paymail handle → identity) is a planned follow-up that " +
-			"requires keyring extraction support.",
+			"serialNumber, identityKey (subject pubkey hex), certifiers (issuer pubkey hex), or outpoint. " +
+			"Subject lookups can filter by certificateTypes and certifiers. Results support offset and limit.",
 		meta: &overlay.MetaData{
 			Name:        topics.IdentityLookupServiceName,
 			Description: "BRC-52 verifiable identity certificate resolution",
@@ -125,37 +118,24 @@ func (s *IdentityLookupService) selectIdentity(ctx context.Context, question *lo
 	if question.Service != topics.IdentityLookupServiceName {
 		return nil, lookupguard.ErrLookupService
 	}
+	var members identityQueryMembers
+	if err := json.Unmarshal(question.Query, &members); err != nil {
+		members = nil
+	}
+	if members["exactVersion"] != nil {
+		return nil, errIdentityBadExact
+	}
 	if err := s.checkIdentityConversion(); err != nil {
 		return nil, err
 	}
-	var q topics.IdentityLookupQuery
-	if err := jsonUnmarshalQuery(question.Query, &q); err != nil {
-		return nil, fmt.Errorf("identity lookup: %w", err)
+	q, err := decodeIdentityQuery(members)
+	if err != nil {
+		return nil, err
 	}
-
-	switch {
-	case q.IdentityKey != "" || q.CertifierKey != "" || q.Outpoint != "":
-		return s.lookupIdentityOutputs(ctx, q)
-
-	case len(q.Attributes) > 0:
-		// Attribute-based resolution (paymail handle → identityKey) is not
-		// supported because the canonical TS implementation decrypts
-		// publicly-revealed attribute fields via
-		// VerifiableCertificate.decryptFields(anyoneWallet), but the
-		// on-chain PushDrop wire format publishes a plain Certificate
-		// without the verifier-specific keyring needed for that decode.
-		// Returning an explicit Freeform answer with a deferred
-		// flag (rather than silent-empty) so callers know to fall back
-		// to the supported identityKey path instead of guessing why
-		// the result list is empty.
-		return &lookup.LookupAnswer{
-			Type:   lookup.AnswerTypeFreeform,
-			Result: map[string]interface{}{"deferred": true, "use": "identityKey", "since": "v3.0.0"},
-		}, nil
-
-	default:
-		return nil, lookupguard.ErrLookupQuery
+	if q.selector == identitySelectNone {
+		return formulaList(nil), nil
 	}
+	return s.lookupIdentityOutputs(ctx, q)
 }
 
 // GetDocumentation returns the human-readable description.

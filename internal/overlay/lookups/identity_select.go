@@ -1,20 +1,20 @@
 package lookups
 
 import (
+	"bytes"
 	"context"
-	"fmt"
-	"sort"
-	"strings"
+	"slices"
 	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
-	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
+	"github.com/syndtr/goleveldb/leveldb/iterator"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
-const identityCountedSkipLimit = 256
+const identityExaminationLimit = 50_000
 
 var identityNonCurrentSkipped atomic.Uint64       // identity_non_current_skipped
 var identitySelectorMismatchSkipped atomic.Uint64 // identity_selector_mismatch_skipped
@@ -33,114 +33,168 @@ func readCurrentIdentityRecord(view identityGetter, op *transaction.Outpoint) (*
 	return rec, nil
 }
 
-func (s *IdentityLookupService) lookupIdentityOutputs(ctx context.Context, q topics.IdentityLookupQuery) (*lookup.LookupAnswer, error) {
+func (s *IdentityLookupService) lookupIdentityOutputs(ctx context.Context, q identityQuery) (*lookup.LookupAnswer, error) {
 	view, err := s.snapshot()
 	if err != nil {
 		return nil, storage.WrapReadError(err)
 	}
 	defer view.Release()
 
-	var ops []*transaction.Outpoint
-	switch {
-	case q.IdentityKey != "":
-		ops, err = findAllByIdentityHash(ctx, view, identityKeyIndexPrefix, strings.ToLower(q.IdentityKey), strings.ToLower(q.CertifierKey))
-	case q.CertifierKey != "":
-		ops, err = findAllByIdentityHash(ctx, view, identityCertIndexPrefix, strings.ToLower(q.CertifierKey), "")
-	default:
-		var op *transaction.Outpoint
-		op, err = parseOutpointString(q.Outpoint)
-		if err != nil {
-			return nil, fmt.Errorf("identity lookup: %w", err)
-		}
-		var rec *identityRecordV2
-		rec, err = readCurrentIdentityRecord(view, op)
-		if rec != nil {
-			ops = []*transaction.Outpoint{op}
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	return s.pageIdentityOutputs(ctx, view, ops)
-}
-
-func (s *IdentityLookupService) pageIdentityOutputs(ctx context.Context, view identitySnapshot, ops []*transaction.Outpoint) (*lookup.LookupAnswer, error) {
 	pager := lookupguard.NewPager(ctx)
 	var selected []*transaction.Outpoint
-	counted := 0
-	for _, op := range ops {
-		if pager.SkipBeforeCursor() {
-			continue
+	var matched int64
+	take := func(op *transaction.Outpoint) bool {
+		matched++
+		if matched <= q.offset {
+			return false
 		}
-		visibility, err := s.identityVisibility(ctx, view, op)
-		if err != nil {
-			return nil, err
-		}
-		if visibility != identityVisible {
-			pager.Skip()
-			if visibility == identityHidden {
-				counted++
-				if counted == identityCountedSkipLimit {
-					pager.Cut()
-					break
-				}
-			}
-			continue
-		}
-		take, stop := pager.Take()
-		if stop {
-			break
-		}
-		if take {
+		if accepted, _ := pager.Take(); accepted {
 			selected = append(selected, op)
 			lookupguard.RecordPosition(ctx, pager.Position())
 		}
+		return q.limit > 0 && matched-q.offset == q.limit
+	}
+
+	if q.selector == identitySelectOutpoint {
+		visible, err := s.matchIdentityCandidate(ctx, view, q, opRow{op: q.outpoint})
+		if err != nil {
+			return nil, err
+		}
+		if visible {
+			take(q.outpoint)
+		}
+		return formulaList(selected), nil
+	}
+
+	err = s.scanIdentityQuery(ctx, view, q, pager, take)
+	if err != nil {
+		return nil, err
 	}
 	return formulaList(selected), nil
 }
 
-// findAllByIdentityHash preserves the v1 selectors' most-recent-first order.
-func findAllByIdentityHash(ctx context.Context, view identitySnapshot, prefix, hashHex, filterCertifier string) ([]*transaction.Outpoint, error) {
-	fullPrefix := []byte(prefix + hashHex + ":")
-	type candidate struct {
-		op *transaction.Outpoint
-		at int64
+type identityQueryScan struct {
+	iter      iterator.Iterator
+	prefix    string
+	certifier string
+}
+
+func (q identityQuery) scans(view identitySnapshot) []identityQueryScan {
+	var scans []identityQueryScan
+	add := func(prefix, certifier string) {
+		scans = append(scans, identityQueryScan{view.NewIterator(util.BytesPrefix([]byte(prefix)), nil), prefix, certifier})
 	}
-	var candidates []candidate
-	err := scanPrefix(view, fullPrefix, func(key, _ []byte) error {
+	switch q.selector {
+	case identitySelectSerial:
+		add(identityV2Prefix+"ser:"+identityDigest(q.serial)+":", "")
+	case identitySelectSubject:
+		add(identityV2Prefix+"sub:"+q.subject+":", "")
+	case identitySelectCertifiers:
+		seen := make(map[string]bool, len(q.certifiers))
+		for _, key := range q.certifiers {
+			if isIdentityRecordKey(key) && !seen[key] {
+				add(identityV2Prefix+"crt:"+key+":", key)
+				seen[key] = true
+			}
+		}
+	}
+	return scans
+}
+
+// Each index already orders by descending admitted time and then lexical
+// outpoint (including vout 10 before vout 2). Merge by that common suffix.
+func (s *IdentityLookupService) scanIdentityQuery(ctx context.Context, view identitySnapshot, q identityQuery, pager *lookupguard.Pager, take func(*transaction.Outpoint) bool) error {
+	scans := q.scans(view)
+	defer func() {
+		for _, scan := range scans {
+			scan.iter.Release()
+		}
+	}()
+	for _, scan := range scans {
+		scan.iter.Next()
+	}
+	seen := make(map[transaction.Outpoint]bool)
+	for examined := 0; ; examined++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		op, ok := decodeIdentityHashKey(key, len(fullPrefix))
+		var first *identityQueryScan
+		var order []byte
+		for i := range scans {
+			scan := &scans[i]
+			if err := scan.iter.Error(); err != nil {
+				return storage.WrapReadError(err)
+			}
+			if scan.iter.Valid() {
+				suffix := scan.iter.Key()[len(scan.prefix):]
+				if first == nil || bytes.Compare(suffix, order) < 0 {
+					first, order = scan, suffix
+				}
+			}
+		}
+		if first == nil {
+			return nil
+		}
+		if examined == identityExaminationLimit {
+			if pager.Full() {
+				// The iterator still has a candidate, so exhaustion is unproven.
+				pager.Cut()
+				return nil
+			}
+			return errIdentityQueryTooBroad
+		}
+
+		op, ok := decodeIdentityHashKey(order, 17)
 		if !ok {
-			return nil
-		}
-		rec, err := readCurrentIdentityRecord(view, op)
-		if err != nil {
-			return err
-		}
-		if rec == nil {
-			return nil
-		}
-		indexedKey := rec.IdentityKey
-		if prefix == identityCertIndexPrefix {
-			indexedKey = rec.CertifierKey
-		}
-		if indexedKey != hashHex || (filterCertifier != "" && rec.CertifierKey != filterCertifier) {
 			identitySelectorMismatchSkipped.Add(1)
-			return nil
+		} else {
+			matches, err := s.matchIdentityCandidate(ctx, view, q, opRow{op, string(order), first.certifier})
+			if err != nil {
+				return err
+			}
+			if matches && !seen[*op] {
+				if pager.Full() {
+					// Only a servable row can extend a full page within the bound.
+					pager.Cut()
+					return nil
+				}
+				if q.selector == identitySelectCertifiers {
+					seen[*op] = true
+				}
+				if take(op) {
+					return nil
+				}
+			}
 		}
-		candidates = append(candidates, candidate{op: op, at: rec.AdmittedAt})
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("identity lookup: scan %s: %w", prefix, err)
+		first.iter.Next()
 	}
-	// Ties retain LevelDB's lexical outpoint order.
-	sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].at > candidates[j].at })
-	out := make([]*transaction.Outpoint, 0, len(candidates))
-	for _, c := range candidates {
-		out = append(out, c.op)
+}
+
+type opRow struct {
+	op        *transaction.Outpoint
+	order     string
+	certifier string
+}
+
+func (s *IdentityLookupService) matchIdentityCandidate(ctx context.Context, view identitySnapshot, q identityQuery, row opRow) (bool, error) {
+	rec, err := readCurrentIdentityRecord(view, row.op)
+	if err != nil || rec == nil {
+		return false, err
 	}
-	return out, nil
+	if q.selector != identitySelectOutpoint {
+		order, err := identityOrderKey(rec.AdmittedAt, row.op)
+		if err != nil || string(order) != row.order ||
+			q.selector == identitySelectSerial && rec.SerialNumber != q.serial ||
+			q.selector == identitySelectSubject && rec.IdentityKey != q.subject ||
+			q.selector == identitySelectCertifiers && rec.CertifierKey != row.certifier {
+			identitySelectorMismatchSkipped.Add(1)
+			return false, nil
+		}
+	}
+	if q.selector == identitySelectSubject && (len(q.types) > 0 && !slices.Contains(q.types, rec.CertType) ||
+		len(q.certifiers) > 0 && !slices.Contains(q.certifiers, rec.CertifierKey)) {
+		return false, nil
+	}
+	visibility, err := s.identityVisibility(ctx, view, row.op)
+	return visibility == identityVisible, err
 }

@@ -183,29 +183,7 @@ func TestIdentityTerminalPageRoutes(t *testing.T) {
 			t.Run(wire+"/empty="+strconv.FormatBool(empty), func(t *testing.T) {
 				f := lookups.NewIdentityServeFixture(t)
 				f.BootLookup(t)
-				tx, subject, certifier := lookups.IdentityServeCertificate(t, 40)
-				later := f.Admit(t, tx, false)
-				// Keep the later record's evidence and give its selector row
-				// an older admission time than the indeterminate rows.
-				laterKey := []byte("lk_identity:item:" + later.Txid.String() + ":0")
-				body, err := f.DB.Get(laterKey, nil)
-				require.NoError(t, err)
-				var item map[string]json.RawMessage
-				require.NoError(t, json.Unmarshal(body, &item))
-				item["admitted_at"] = json.RawMessage("0")
-				body, err = json.Marshal(item)
-				require.NoError(t, err)
-				require.NoError(t, f.DB.Put(laterKey, body, nil))
-				for i := range 256 {
-					ghost := &transaction.Outpoint{Txid: chainhash.Hash{byte(i), 41}}
-					f.LegacyRows(t, ghost, subject, certifier, true)
-					suffix := ghost.Txid.String() + ":0"
-					item["tiebreak"] = json.RawMessage(fmt.Sprintf("%q", suffix))
-					body, err := json.Marshal(item)
-					require.NoError(t, err)
-					require.NoError(t, f.DB.Put([]byte("lk_identity:item:"+suffix), body, nil))
-				}
-				tx, _, _ = lookups.IdentityServeCertificate(t, 42)
+				tx, subject, _ := lookups.IdentityServeCertificate(t, 42)
 				survivor := f.Admit(t, tx, false)
 				tx, _, _ = lookups.IdentityServeCertificate(t, 43)
 				removed := f.Admit(t, tx, false)
@@ -226,14 +204,10 @@ func TestIdentityTerminalPageRoutes(t *testing.T) {
 				first := identityRequest(t, mux, wire, identityService, q, "", false)
 				require.Equal(t, want, identityPoints(t, wire, first))
 				require.Equal(t, 2, opens, "the page uses one additional snapshot")
-				require.Equal(t, "true", first.Header().Get(lookupguard.TruncatedHeader))
-				require.Equal(t, "258", first.Header().Get(lookupguard.CursorHeader))
+				require.Empty(t, first.Header().Get(lookupguard.TruncatedHeader))
 				if wire == "binary" || wire == "legacy-complete" || wire == "json-complete" {
 					require.Equal(t, "false", first.Header().Get(lookupguard.CompleteHeader))
 				}
-				second := identityRequest(t, mux, wire, identityService, q, "258", false)
-				require.Equal(t, []string{later.String()}, identityPoints(t, wire, second))
-				require.Empty(t, second.Header().Get(lookupguard.TruncatedHeader))
 			})
 		}
 	}

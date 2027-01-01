@@ -71,3 +71,8 @@ func failIdentitySnapshot(t *testing.T, s *IdentityLookupService, key string, af
 		return identityFaultSnapshot{identitySnapshot: view, failKey: key, failAfter: after}, nil
 	}
 }
+
+func (f IdentityServeFixture) FailSnapshotScan(t *testing.T, after int) {
+	t.Helper()
+	failIdentitySnapshot(t, f.Service, "", after)
+}

@@ -147,3 +147,17 @@ func TestPagerStopsDuringIndexIteration(t *testing.T) {
 		t.Fatalf("kept %d records, want %d", kept, peerhygiene.MaxLookupOutputs)
 	}
 }
+
+func TestLookupRejectsMismatchedFormulaPositions(t *testing.T) {
+	for _, count := range []int{1, 3} {
+		state := &queryState{applied: true, positions: make([]OutputPosition, count)}
+		_, err := hydrate(make([]lookup.LookupFormula, 2), state, newOutputPage(true),
+			func(*lookup.LookupFormula) (*lookup.OutputListItem, error) {
+				t.Fatal("invalid position count reached hydration")
+				return nil, nil
+			})
+		if err != ErrLookupEncoding {
+			t.Fatalf("positions %d: got %v", count, err)
+		}
+	}
+}

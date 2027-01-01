@@ -27,10 +27,16 @@ func identityTTies(t *testing.T, _ string) error {
 	var rows []identityTLegacyRow
 	var points []string
 	var watches []faultWatch
-	for _, seed := range []byte{13, 14, 15} {
-		tx := f.tx(t, seed, true)
-		rows = append(rows, identityTLegacyRow{tx: tx, at: 42})
-		point := identityTPoint(tx, 0)
+	tx := f.tx(t, 13, true)
+	filler := script.Script{script.OpTRUE}
+	for len(tx.Outputs) <= 10 {
+		tx.AddOutput(&transaction.TransactionOutput{LockingScript: &filler})
+	}
+	tx.Outputs[2] = f.tx(t, 14, true).Outputs[0]
+	tx.Outputs[10] = f.tx(t, 15, true).Outputs[0]
+	rows = append(rows, identityTLegacyRow{tx: tx, at: 42, indexes: []uint32{0, 2, 10}})
+	for _, vout := range []uint32{0, 2, 10} {
+		point := identityTPoint(tx, vout)
 		points = append(points, point.String())
 		watches = append(watches, faultWatch{identityTTopic, point})
 	}
@@ -46,14 +52,26 @@ func identityTTies(t *testing.T, _ string) error {
 	return errors.Join(check(), identityTAfterRestart(n, check))
 }
 
+// RT-10 (B7). Open-ended window (no limit), full continuation, stable
+// order and no deletions: every pre-insert match that stays live appears
+// at least once. Repeats are at most the number of matching inserts made
+// during the traversal.
+//
+// A finite window larger than one transport page is recomputed for each
+// page. A matching insert ahead of the window shifts it, and a live match
+// at its tail can fall out (D-3.2-11). With page size 2 over [A,B,C,D] and
+// limit 4, page 1 is [A,B]. Prepending X makes page 2 [B,C] and terminal.
+// D is absent. Adding offset 1 and one record before A loses the same match.
+// Use a limit that fits one transport page or page an open-ended window.
+//
+// Deletions keep the positional skip behavior (D-3.2-10): after [A,B],
+// delete A. Skip 2 over [B,C,D] returns D and skips the live C. A rescan
+// that reaches the examination bound may return query_too_broad.
 func identityTPages(t *testing.T, _ string) error {
 	var result error
-	for _, mode := range []string{"offset", "cursor"} {
+	for _, mode := range []string{"open", "finite", "finite-offset", "delete"} {
 		t.Run(mode, func(t *testing.T) {
-			if err := identityTPageMode(t, mode); err != nil {
-				t.Log(err)
-				result = errors.Join(result, err)
-			}
+			result = errors.Join(result, identityTPageMode(t, mode))
 		})
 	}
 	return result
@@ -65,61 +83,73 @@ func identityTPageMode(t *testing.T, mode string) error {
 	incoming := f.tx(t, 18, true)
 	var rows []identityTLegacyRow
 	var prior []string
-	for i := range 3 {
+	args := map[string]any{"identityKey": hex.EncodeToString(f.subjectKey.Compressed())}
+	if mode == "finite" || mode == "finite-offset" {
+		args["limit"] = 4
+	}
+	if mode == "finite-offset" {
+		args["offset"] = 1
+		rows = append(rows, identityTLegacyRow{tx: f.tx(t, 19, true), at: 5})
+	}
+	for i := range 4 {
 		tx := f.tx(t, byte(16+i*20), true)
-		if mode == "cursor" {
-			// The JSON BEEF budget admits two of these answers, then truncates.
-			// Keep the padding in an unrelated output of the legacy transaction.
-			padding := script.Script{script.OpFALSE, script.OpRETURN}
-			require.NoError(t, padding.AppendPushData(make([]byte, 9<<18)))
-			tx.AddOutput(&transaction.TransactionOutput{LockingScript: &padding})
-		}
-		rows = append(rows, identityTLegacyRow{tx: tx, at: int64(3 - i)})
+		// Both wire byte caps admit two. The padding is outside
+		// the identity output, so it does not affect selector validity.
+		padding := script.Script{script.OpFALSE, script.OpRETURN}
+		require.NoError(t, padding.AppendPushData(make([]byte, 9<<18)))
+		tx.AddOutput(&transaction.TransactionOutput{LockingScript: &padding})
+		rows = append(rows, identityTLegacyRow{tx: tx, at: int64(4 - i)})
 		prior = append(prior, identityTPoint(tx, 0).String())
 	}
-	query := func(offset int) faultQuery {
-		args := map[string]any{"identityKey": hex.EncodeToString(f.subjectKey.Compressed())}
-		if mode == "offset" {
-			args["limit"], args["offset"] = 2, offset
-		}
-		return identityTQuery(t, args)
-	}
+	query := identityTQuery(t, args)
 	dir := t.TempDir()
 	identityTLegacyDB(t, dir, f, rows...)
 	n := newFaultNode(t, dir, nil, true)
 	identityTAwaitPass(n)
-	first := n.view([]faultQuery{query(0)}, nil)
-	require.Len(t, first.Lookup, len(identityTLookups))
-	identityTAdmit(t, n, incoming)
+	first := n.view([]faultQuery{query}, nil)
+	if mode == "delete" {
+		identityTSpend(t, n, identityTPoint(rows[0].tx, 0), true)
+	} else {
+		identityTAdmit(t, n, incoming)
+	}
 
 	result := identityTExpectLookup(t, first, 1, "RR7", prior[:2]...)
 	for i, route := range identityTLookups {
-		cursor := ""
-		if mode == "cursor" {
-			cursor = first.Lookup[i].Cursor
-			result = errors.Join(result, faultCheckRule("RR7", route+" did not report a truncated page with a cursor",
-				first.Lookup[i].Truncated == "true" && cursor != ""))
-			if cursor == "" {
-				continue
-			}
-		}
-		second := n.lookupWithCursor(route, query(2), cursor)
+		start := first.Lookup[i]
 		detail := fmt.Sprintf("%s %s continuation", route, mode)
+		result = errors.Join(result, faultCheckRule("RR7", detail+" first page must truncate at 2",
+			start.Truncated == "true" && start.Cursor == "2"))
+		if start.Status != http.StatusOK || start.Cursor != "2" {
+			continue
+		}
+		second := n.lookupWithCursor(route, query, start.Cursor)
 		if second.Status != http.StatusOK {
 			result = errors.Join(result, faultCheckRule("RR7", detail+" failed", false))
 			continue
 		}
-		var answer struct{ Type string }
-		require.NoError(t, json.Unmarshal(second.Body, &answer))
-		result = errors.Join(result, faultCheckRule("RR7", detail+" did not return an output list", answer.Type == "output-list"))
-		if first.Lookup[i].Status == http.StatusOK {
-			secondPoints := identityTLookupPoints(t, route, second)
-			if mode == "offset" {
-				result = errors.Join(result, faultCheckRule("RR7", detail+" exceeded the page limit", len(secondPoints) <= 2))
-			}
-			combined := append(identityTLookupPoints(t, route, first.Lookup[i]), secondPoints...)
-			result = errors.Join(result, identityTCheckContinuation(detail, combined, prior, identityTPoint(incoming, 0).String()))
+		points := identityTLookupPoints(t, route, second)
+		want := prior[1:3]
+		if mode == "delete" {
+			want = prior[3:]
 		}
+		result = errors.Join(result, faultCheckRule("RR7", detail+" shifted page differs", slices.Equal(points, want)))
+		if mode != "open" {
+			result = errors.Join(result, faultCheckRule("RR7", detail+" shifted page must be terminal",
+				second.Truncated == "" && second.Cursor == ""))
+			continue
+		}
+		result = errors.Join(result, faultCheckRule("RR7", detail+" second page must truncate at 4",
+			second.Truncated == "true" && second.Cursor == "4"))
+		third := n.lookupWithCursor(route, query, second.Cursor)
+		if third.Status != http.StatusOK {
+			result = errors.Join(result, faultCheckRule("RR7", detail+" final page failed", false))
+			continue
+		}
+		result = errors.Join(result, faultCheckRule("RR7", detail+" final page must be terminal",
+			third.Truncated == "" && third.Cursor == ""))
+		combined := append(identityTLookupPoints(t, route, start), points...)
+		combined = append(combined, identityTLookupPoints(t, route, third)...)
+		result = errors.Join(result, identityTCheckContinuation(detail, combined, prior, identityTPoint(incoming, 0).String()))
 	}
 	return result
 }

@@ -1448,6 +1448,18 @@ A lookup service can return a fixed error code with its HTTP status.
 `POST /overlay/query` uses `{"error":"…","code":"…"}`. These shapes also
 apply with `X-Overlay-Want-Complete: 1`.
 
+For `ls_identity`, `offset` skips eligible matches and `limit` defines the
+window before transport paging. The cursor is a position within that window.
+To page across concurrent inserts, omit `limit` and follow the cursor through
+the terminal page, or choose a limit whose results fit in one transport page.
+With stable order and no deletions, an open-ended traversal may repeat up to
+one match per matching insert and includes each still-live pre-insert match.
+With a finite window spanning multiple pages, a matching insert ahead of the
+window can push a live tail match out. A deletion can also shift a live match
+before the cursor. For example, after a first page of `[A,B]`, deleting A
+makes cursor 2 resume at D in `[B,C,D]`. A rescan that needs to examine more
+than 50,000 candidates can return `400 query_too_broad`.
+
 ### Complete lookup answers
 
 Send `X-Overlay-Want-Complete: 1` on `POST /lookup` or

@@ -27,12 +27,12 @@ func TestIdentityServeReadFailure(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, res.Code, wire)
 		assertIdentityRouteError(t, wire, res, "lookup failed")
 		require.Empty(t, res.Header().Get(lookupguard.TruncatedHeader), wire)
+		res = identityRequest(t, mux, wire, identityService, query, "2", false)
+		require.Equal(t, http.StatusBadRequest, res.Code, wire)
 	}
-	// The row ahead of a cursor need not be eligibility-checked again.
+	// A more specific selector only reads the requested record.
 	for _, wire := range []string{"json", "legacy", "aggregate"} {
-		res := identityRequest(t, mux, wire, identityService, query, "2", false)
-		require.Empty(t, identityPoints(t, wire, res), wire)
-		res = identityRequest(t, mux, wire, identityService, topics.IdentityLookupQuery{Outpoint: newer.String()}, "", false)
+		res := identityRequest(t, mux, wire, identityService, topics.IdentityLookupQuery{Outpoint: newer.String()}, "", false)
 		require.Equal(t, []string{newer.String()}, identityPoints(t, wire, res), wire)
 	}
 }

@@ -109,7 +109,7 @@ func (p *Pager) Take() (take, stop bool) {
 	if p.seen <= p.cursor {
 		return false, false
 	}
-	if p.accepted < peerhygiene.MaxLookupOutputs {
+	if !p.Full() {
 		p.accepted++
 		return true, false
 	}
@@ -119,6 +119,9 @@ func (p *Pager) Take() (take, stop bool) {
 	}
 	return false, true
 }
+
+// Full reports whether the pager accepted its full count allowance.
+func (p *Pager) Full() bool { return p.accepted == peerhygiene.MaxLookupOutputs }
 
 // LimitHydratedBEEF applies the service's byte budget to actual hydrated
 // formulas. A formula exceeding the remaining budget is omitted.
@@ -179,6 +182,9 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 }
 
 func hydrate(formulas []lookup.LookupFormula, state *queryState, page *outputPage, load func(*lookup.LookupFormula) (*lookup.OutputListItem, error)) (Result, error) {
+	if len(state.positions) != 0 && len(state.positions) != len(formulas) {
+		return Result{}, ErrLookupEncoding
+	}
 	outputs := make([]*lookup.OutputListItem, 0, min(len(formulas), peerhygiene.MaxLookupOutputs))
 	var result Result
 	remaining := state.hydrationBytes
