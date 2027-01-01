@@ -3,6 +3,7 @@ package passlife
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -25,27 +26,29 @@ func TestPassLifecycleBackoff(t *testing.T) {
 				defer cancel()
 				life := new(Lifecycle)
 				start := time.Now()
-				attempts, fail := 0, true
+				var attempts atomic.Int64
+				var fail atomic.Bool
+				fail.Store(true)
 				go life.Run(ctx, test.backoff, true, func(ctx context.Context, epoch uint64) error {
-					attempts++
-					if fail {
+					attempts.Add(1)
+					if fail.Load() {
 						return errors.New("read failed")
 					}
 					return life.Publish(ctx, epoch, func() error { return nil })
 				})
 				for i, delay := range test.delays {
 					synctest.Wait()
-					require.Equal(t, i, attempts)
+					require.EqualValues(t, i, attempts.Load())
 					require.Equal(t, delay, life.Snapshot().RetryAt.Sub(start))
 					time.Sleep(delay)
 					start = start.Add(delay)
 				}
 				synctest.Wait()
-				fail = false
+				fail.Store(false)
 				time.Sleep(test.delays[len(test.delays)-1])
 				synctest.Wait()
 				require.True(t, life.Snapshot().Verified)
-				fail = true
+				fail.Store(true)
 				life.MarkDirty()
 				synctest.Wait()
 				require.Equal(t, test.delays[0], time.Until(life.Snapshot().RetryAt))
@@ -99,18 +102,18 @@ func TestPassLifecycleKeepsVerifiedBoot(t *testing.T) {
 		defer cancel()
 		life := new(Lifecycle)
 		require.NoError(t, life.Publish(ctx, 0, func() error { return nil }))
-		attempts := 0
+		var attempts atomic.Int64
 		go life.Run(ctx, Backoff{}, true, func(ctx context.Context, epoch uint64) error {
-			attempts++
+			attempts.Add(1)
 			return life.Publish(ctx, epoch, func() error { return nil })
 		})
 		synctest.Wait()
-		require.Zero(t, attempts)
+		require.Zero(t, attempts.Load())
 		require.True(t, life.Snapshot().Verified)
 		require.True(t, life.Snapshot().RetryAt.IsZero())
 		life.MarkDirty()
 		synctest.Wait()
-		require.Equal(t, 1, attempts)
+		require.EqualValues(t, 1, attempts.Load())
 		require.True(t, life.Snapshot().Verified)
 	})
 }
