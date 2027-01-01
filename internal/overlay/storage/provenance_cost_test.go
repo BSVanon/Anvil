@@ -88,9 +88,9 @@ func TestInactiveNodeDayToDayCost(t *testing.T) {
 	if err := store.InsertOutputs(ingress(provenance.IngressPublic), topicA, txid, []uint32{0}, nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	// Four output keys, the applied fence, the owed record, and the sequence.
-	if len(counter.writes) != 1 || counter.writes[0] != 7 {
-		t.Fatalf("inactive public insert batch sizes=%v want [7]", counter.writes)
+	// Four output keys, the applied fence, the owed record, and two sequences.
+	if len(counter.writes) != 1 || counter.writes[0] != 8 {
+		t.Fatalf("inactive public insert batch sizes=%v want [8]", counter.writes)
 	}
 	if reads := counter.provenanceDataReads(); reads != 0 {
 		t.Fatalf("inactive public insert touched provenance data prefixes %d times", reads)

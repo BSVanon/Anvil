@@ -139,6 +139,11 @@ func (s *Storage) InsertOutputs(
 	var addedTopics []string
 	if len(newVouts) != 0 {
 		addedTopics = []string{topic}
+		if !protected {
+			if err := s.addPublicAdmissions(&batch.Batch, topic, uint64(len(newVouts))); err != nil {
+				return err
+			}
+		}
 	}
 	if len(addedTopics) != 0 || beef != nil || len(outpointsConsumed) != 0 || len(ancillaryTxids) != 0 {
 		if err := s.bumpTxidSequences(batch, txid, addedTopics...); err != nil {

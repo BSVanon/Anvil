@@ -72,6 +72,9 @@ func (s *Storage) makeOutputPublic(topic string, outpoint *transaction.Outpoint)
 	batch := new(sequenceBatch)
 	if protected {
 		batch.Delete(protectedKey(topic, outpoint))
+		if err := s.addPublicAdmissions(&batch.Batch, topic, 1); err != nil {
+			return err
+		}
 		if err := s.bumpTxidSequences(batch, &outpoint.Txid, topic); err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/errclass"
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
@@ -19,7 +20,23 @@ var ErrMalformedTopicSequence = &errclass.FixedClass{Class: "storage_malformed_t
 
 // TopicSequence reads the topic's durable engine revision. A fresh topic starts at zero.
 func (s *Storage) TopicSequence(topic string) (uint64, error) {
-	body, err := s.db.Get([]byte(prefixTopicSequence+topic), nil)
+	return readTopicSequence(s.db, prefixTopicSequence+topic)
+}
+
+// PublicAdmissionSeq reads the topic's public admission sequence on a snapshot.
+// Databases without the sequence start at zero. On intact data, equality
+// between snapshots proves there was no public admission through the storage
+// write paths. On inconsistent data, such as an orphan protected marker or a
+// record without an index, the focus class can change independently of the
+// sequence. Callers also compare the focus result itself.
+func PublicAdmissionSeq(view FocusView, topic string) (uint64, error) {
+	return readTopicSequence(view, prefixPublicAdmissionSeq+topic)
+}
+
+func readTopicSequence(view interface {
+	Get([]byte, *opt.ReadOptions) ([]byte, error)
+}, key string) (uint64, error) {
+	body, err := view.Get([]byte(key), nil)
 	if errors.Is(err, leveldb.ErrNotFound) {
 		return 0, nil
 	}
@@ -30,6 +47,21 @@ func (s *Storage) TopicSequence(topic string) (uint64, error) {
 		return 0, ErrMalformedTopicSequence
 	}
 	return binary.BigEndian.Uint64(body), nil
+}
+
+// addPublicAdmissions stages the new sequence in the batch that admits outputs.
+// Live writes hold insertMu. Offline migration has exclusive write access.
+func (s *Storage) addPublicAdmissions(batch *leveldb.Batch, topic string, count uint64) error {
+	key := prefixPublicAdmissionSeq + topic
+	seq, err := readTopicSequence(s.db, key)
+	if err != nil {
+		return fmt.Errorf("storage: read public admission sequence: %w", err)
+	}
+	if count > math.MaxUint64-seq {
+		return errors.New("storage: public admission sequence exhausted")
+	}
+	batch.Put([]byte(key), binary.BigEndian.AppendUint64(nil, seq+count))
+	return nil
 }
 
 // TopicSequenceRepairs counts repairs committed by this storage instance.

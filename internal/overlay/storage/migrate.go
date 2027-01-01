@@ -142,7 +142,8 @@ func Migrate(ctx context.Context, db *leveldb.DB, opts MigrateOptions) (MigrateS
 
 	var stats MigrateStats
 	migrationScore := float64(clock().Unix())
-	state, err := newStorage(db).readProvenanceState()
+	store := newStorage(db)
+	state, err := store.readProvenanceState()
 	if err != nil {
 		return stats, fmt.Errorf("storage: migrate: read provenance state: %w", err)
 	}
@@ -222,11 +223,15 @@ func Migrate(ctx context.Context, db *leveldb.DB, opts MigrateOptions) (MigrateS
 				batch.Put(topicIndexKey(topic, migrationScore, op), nil)
 			}
 			batch.Put(merkleIndexKey(topic, uint8(engine.MerkleStateUnmined), op), nil)
-			switch {
-			case opts.Closed:
+			if opts.Closed {
 				batch.Put(protectedKey(topic, op), nil)
-			case provenanceActive && !legacy.Spent:
-				batch.Put(publicScoreKey(topic, migrationScore, op), nil)
+			} else {
+				if err := store.addPublicAdmissions(batch, topic, 1); err != nil {
+					return stats, fmt.Errorf("storage: migrate: %w", err)
+				}
+				if provenanceActive && !legacy.Spent {
+					batch.Put(publicScoreKey(topic, migrationScore, op), nil)
+				}
 			}
 
 			if err := db.Write(batch, nil); err != nil {

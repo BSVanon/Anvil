@@ -39,6 +39,7 @@ import (
 //	pub3:<topic>:<score-hex16>:<txid-hex>:<vout>                public unspent sentinel
 //	tsz3:<topic>                                                16-byte BE output count + BEEF bytes
 //	seq:<topic>                                                8-byte BE engine revision
+//	pubseq3:<topic>                                            8-byte BE public admission sequence
 //	tso3:<topic>                                                8-byte BE allowance bytes (absent: none)
 //	opv3:<name>                                                  provenance boot state
 //
@@ -64,6 +65,8 @@ const (
 	prefixTopicSize     = "tsz3:"
 	prefixTopicOverhead = "tso3:"
 	prefixTopicSequence = "seq:"
+
+	prefixPublicAdmissionSeq = "pubseq3:"
 )
 
 const prefixIndexIncomplete = "lk_incomplete3:"
@@ -75,7 +78,7 @@ func KeyPrefixes() []string {
 		prefixBEEF, prefixGASPNodeSize, prefixAncillary, prefixTxConsumed, prefixConsumer,
 		prefixApplied, prefixPeer, prefixMemberCursor,
 		prefixProtected, prefixPublicScore, prefixProvState, prefixTopicSize, prefixTopicOverhead,
-		prefixIndexIncomplete, owedPrefix, prefixTopicSequence,
+		prefixIndexIncomplete, owedPrefix, prefixTopicSequence, prefixPublicAdmissionSeq,
 	}
 }
 
