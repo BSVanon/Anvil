@@ -1,12 +1,14 @@
 package lookups
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
 	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
 	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/bsv-blockchain/go-sdk/overlay/lookup"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/stretchr/testify/require"
 	"github.com/syndtr/goleveldb/leveldb"
@@ -71,5 +73,22 @@ func (f IdentityServeFixture) LegacyRows(t *testing.T, op *transaction.Outpoint,
 		for key := range rows {
 			putIdentityEventRow(t, f.DB, key, nil)
 		}
+	}
+}
+
+func (f IdentityServeFixture) SelectIdentity(ctx context.Context, question *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
+	return f.Service.selectIdentity(ctx, question)
+}
+
+func (f IdentityServeFixture) CloseEvidenceLatch() { f.Service.evidencePass.outcome.Store(nil) }
+
+func (f IdentityServeFixture) ObserveSnapshots(t *testing.T, opened func()) {
+	t.Helper()
+	snapshot := f.Service.snapshot
+	t.Cleanup(func() { f.Service.snapshot = snapshot })
+	f.Service.snapshot = func() (identitySnapshot, error) {
+		view, err := snapshot()
+		opened()
+		return view, err
 	}
 }

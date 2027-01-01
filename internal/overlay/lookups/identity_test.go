@@ -112,7 +112,7 @@ func TestIdentity_AdmitAndLookupByIdentityKey(t *testing.T) {
 
 	idKey := hex.EncodeToString(subject.PubKey().Compressed())
 	q, _ := json.Marshal(topics.IdentityLookupQuery{IdentityKey: idKey})
-	answer, err := s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, err := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -147,7 +147,7 @@ func TestIdentity_LookupByCertifierKey(t *testing.T) {
 
 	certKey := hex.EncodeToString(certifier.PubKey().Compressed())
 	q, _ := json.Marshal(topics.IdentityLookupQuery{CertifierKey: certKey})
-	answer, err := s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, err := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -179,7 +179,7 @@ func TestIdentity_LookupByIdentityAndCertifierFilters(t *testing.T) {
 	// Lookup by identityKey alone should return both.
 	idKey := hex.EncodeToString(subject.PubKey().Compressed())
 	q, _ := json.Marshal(topics.IdentityLookupQuery{IdentityKey: idKey})
-	answer, _ := s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, _ := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -190,7 +190,7 @@ func TestIdentity_LookupByIdentityAndCertifierFilters(t *testing.T) {
 	// Combined filter should return only the cert1-issued entry.
 	certKey1 := hex.EncodeToString(cert1.PubKey().Compressed())
 	q, _ = json.Marshal(topics.IdentityLookupQuery{IdentityKey: idKey, CertifierKey: certKey1})
-	answer, _ = s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, _ = s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -209,7 +209,7 @@ func TestIdentity_AttributesQueryReturnsDeferred(t *testing.T) {
 	q, _ := json.Marshal(topics.IdentityLookupQuery{
 		Attributes: map[string]string{"handle": "alice", "domain": "sendbsv.com"},
 	})
-	answer, err := s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, err := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -258,7 +258,7 @@ func TestIdentity_OutputSpent_RemovesEntry(t *testing.T) {
 
 	idKey := hex.EncodeToString(subject.PubKey().Compressed())
 	q, _ := json.Marshal(topics.IdentityLookupQuery{IdentityKey: idKey})
-	answer, _ := s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, _ := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -274,7 +274,7 @@ func TestIdentity_LookupRequiresSelector(t *testing.T) {
 	ctx := context.Background()
 	s := newReadyIdentityLookup(t)
 	q, _ := json.Marshal(topics.IdentityLookupQuery{})
-	_, err := s.Lookup(ctx, &lookup.LookupQuestion{
+	_, err := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})
@@ -298,7 +298,7 @@ func TestIdentity_NonIdentityTopicIgnored(t *testing.T) {
 	}
 	idKey := hex.EncodeToString(subject.PubKey().Compressed())
 	q, _ := json.Marshal(topics.IdentityLookupQuery{IdentityKey: idKey})
-	answer, _ := s.Lookup(ctx, &lookup.LookupQuestion{
+	answer, _ := s.selectIdentity(ctx, &lookup.LookupQuestion{
 		Service: topics.IdentityLookupServiceName,
 		Query:   q,
 	})

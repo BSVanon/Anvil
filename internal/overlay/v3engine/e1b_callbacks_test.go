@@ -270,7 +270,7 @@ func TestLookupHandlerErrorClasses(t *testing.T) {
 			}
 			raw, ok := eng.GetLookupService(pair[0])
 			require.True(t, ok)
-			_, err := raw.Lookup(t.Context(), &lookup.LookupQuestion{Service: pair[0], Query: []byte("{")})
+			_, err := lookupguard.Lookup(t.Context(), eng, &lookup.LookupQuestion{Service: pair[0], Query: []byte("{")}, 0)
 			wantQuery, wantEvent := "lookup_query", "lookup_admission_beef"
 			if pair[0] == commitDeclaredService {
 				wantQuery, wantEvent = "invalid_query", "bad_declared_event"

@@ -35,6 +35,7 @@ type queryState struct {
 	limitJSON      bool
 	hydrationBytes int64
 	positions      []OutputPosition
+	hydrator       formulaHydrator
 }
 
 // Result carries a bounded answer and its pagination state.
@@ -45,6 +46,7 @@ type Result struct {
 	Omitted   int
 	// Positions gives the absolute selection position of each retained output.
 	Positions []OutputPosition
+	Terminal  PageCheck
 }
 
 type OutputPosition struct {
@@ -138,7 +140,7 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 	if !ok {
 		return Result{}, engine.ErrUnknownTopic
 	}
-	state := &queryState{cursor: cursor, limitJSON: !binary}
+	state := &queryState{cursor: cursor, limitJSON: !binary, hydrator: newFormulaHydrator(HydrationFor(service))}
 	ctx = context.WithValue(ctx, stateKey{}, state)
 	answer, err := service.Lookup(ctx, question)
 	if err != nil {
@@ -154,7 +156,7 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 		switch answer.Type {
 		case lookup.AnswerTypeFormula:
 			result, err = hydrate(answer.Formulas, state, newOutputPage(!binary), func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
-				return hydrateOne(ctx, eng, formula)
+				return state.hydrator.hydrateOne(ctx, eng, formula)
 			})
 		case lookup.AnswerTypeOutputList:
 			result, err = capOutputs(answer.Outputs, state, !binary)
@@ -172,6 +174,7 @@ func LookupForWire(ctx context.Context, eng *engine.Engine, question *lookup.Loo
 		result.Truncated = true
 		result.Next = state.next
 	}
+	result.Terminal = PageCheckFor(service)
 	return result, nil
 }
 
@@ -214,30 +217,6 @@ func hydrate(formulas []lookup.LookupFormula, state *queryState, page *outputPag
 	}
 	result.Answer = outputAnswer(outputs)
 	return result, nil
-}
-
-func hydrateOne(ctx context.Context, eng *engine.Engine, formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
-	output, err := eng.Storage.FindOutput(ctx, formula.Outpoint, nil, nil, true)
-	if errors.Is(err, engine.ErrNotFound) {
-		// A formula whose output is not stored drops out of the answer, as
-		// in the canonical engine; it does not fail the whole answer.
-		return nil, nil
-	}
-	if err != nil || output == nil || output.Beef == nil {
-		return nil, err
-	}
-	if err := eng.Storage.LoadAncillaryBeef(ctx, output); err != nil {
-		return nil, err
-	}
-	hydrated, err := eng.GetUTXOHistory(ctx, output, formula.History, 0)
-	if err != nil || hydrated == nil || hydrated.Beef == nil {
-		return nil, err
-	}
-	beef, err := hydrated.Beef.AtomicBytes(&hydrated.Outpoint.Txid)
-	if err != nil {
-		return nil, err
-	}
-	return &lookup.OutputListItem{Beef: beef, OutputIndex: hydrated.Outpoint.Index}, nil
 }
 
 func capOutputs(source []*lookup.OutputListItem, state *queryState, limitJSON bool) (Result, error) {

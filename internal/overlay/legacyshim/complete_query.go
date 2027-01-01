@@ -31,7 +31,8 @@ func (s *Shim) writeCompleteLookup(w http.ResponseWriter, r *http.Request, t *ro
 	parser := s.Parsers[service]
 	encodingOK := true
 	var encodeErr error
-	err := selection.Hydrate(ctx, eng, func(item *lookup.OutputListItem, _ *transaction.Outpoint) bool {
+	var points []transaction.Outpoint
+	err := selection.Hydrate(ctx, eng, func(item *lookup.OutputListItem, op *transaction.Outpoint) bool {
 		if selection.Limit() == routeguard.LookupAllowance && !lookupguard.FitsLegacyJSON(item) {
 			return true
 		}
@@ -44,7 +45,7 @@ func (s *Shim) writeCompleteLookup(w http.ResponseWriter, r *http.Request, t *ro
 		}
 		var encoded []byte
 		encoded, encodeErr = json.Marshal(output)
-		return encodeErr == nil && page.Take(encoded)
+		return encodeErr == nil && page.TakeOutput(encoded, op, selection.Terminal, &points)
 	})
 	if errors.Is(err, lookupguard.ErrIncomplete) {
 		writeCompleteRefusal(w, v3engine.CompleteLookupRefusal(err, true))
@@ -54,6 +55,12 @@ func (s *Shim) writeCompleteLookup(w http.ResponseWriter, r *http.Request, t *ro
 		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
 		return
 	}
+	keep, err := selection.Terminal.Mask(ctx, points)
+	if err != nil {
+		writeQueryError(w, r, err, true)
+		return
+	}
+	page.Outputs = lookupguard.KeepPage(page.Outputs, keep)
 	encoded, err := json.Marshal(page)
 	if err != nil {
 		writeLegacyError(w, http.StatusInternalServerError, "lookup failed")

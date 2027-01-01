@@ -54,7 +54,7 @@ func identityRequest(t *testing.T, mux http.Handler, wire, service string, query
 	if wire == "binary" || wire == "aggregate" {
 		req.Header.Set("x-aggregation", "yes")
 	}
-	if (wire == "binary" || wire == "legacy-complete") && cursor == "" {
+	if (wire == "binary" || wire == "legacy-complete" || wire == "json-complete") && cursor == "" {
 		req.Header.Set(lookupguard.WantCompleteHeader, "1")
 	}
 	if cursor != "" {
@@ -255,7 +255,7 @@ func TestIdentityServeSkipBudget(t *testing.T) {
 				public := provenance.WithRequester(t.Context(), provenance.RequesterPublic)
 				body, err := json.Marshal(query)
 				require.NoError(t, err)
-				answer, err := f.Service.Lookup(public, &lookup.LookupQuestion{Service: identityService, Query: body})
+				answer, err := f.SelectIdentity(public, &lookup.LookupQuestion{Service: identityService, Query: body})
 				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1, "provenance is checked before hydration")
 				unmarked := identityRequest(t, mux, "json", identityService, query, "", false)

@@ -76,6 +76,8 @@ type Selection struct {
 	total    int
 	settled  bool
 	limit    int64
+	hydrator formulaHydrator
+	Terminal PageCheck
 }
 
 func SelectComplete(ctx context.Context, eng *engine.Engine, question *lookup.LookupQuestion) (*Selection, error) {
@@ -105,7 +107,8 @@ func SelectComplete(ctx context.Context, eng *engine.Engine, question *lookup.Lo
 	}); ok && exact.CompleteExact(question) {
 		limit = routeguard.LookupAllowance
 	}
-	return &Selection{formulas: formulas, total: total, settled: settled, limit: limit}, nil
+	return &Selection{formulas: formulas, total: total, settled: settled, limit: limit,
+		hydrator: newFormulaHydrator(HydrationFor(service)), Terminal: PageCheckFor(service)}, nil
 }
 
 func (s *Selection) Limit() int64 { return s.limit }
@@ -124,7 +127,7 @@ func (s *Selection) WriteCompleteHeaders(w http.ResponseWriter, written int, enc
 func (s *Selection) Hydrate(ctx context.Context, eng *engine.Engine, take func(*lookup.OutputListItem, *transaction.Outpoint) bool) error {
 	ctx = overlayctx.WithRequiredAncillaryBEEF(ctx)
 	return s.hydrate(ctx, func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
-		return hydrateOne(ctx, eng, formula)
+		return s.hydrator.hydrateOne(ctx, eng, formula)
 	}, take)
 }
 
@@ -196,6 +199,16 @@ func (p *JSONPage) Take(encoded []byte) bool {
 	p.Outputs = append(p.Outputs, encoded)
 	p.size += size
 	return true
+}
+
+// TakeOutput records an outpoint only when its encoded entry fit this page.
+func (p *JSONPage) TakeOutput(encoded []byte, op *transaction.Outpoint, check PageCheck, points *[]transaction.Outpoint) bool {
+	before := len(p.Outputs)
+	more := p.Take(encoded)
+	if check != nil && len(p.Outputs) > before {
+		*points = append(*points, *op)
+	}
+	return more
 }
 
 // FitsLegacyJSON applies the shim's existing intermediate limit for exact

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/routeguard"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
 	"github.com/BSVanon/Anvil/internal/sidecar"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -77,25 +78,7 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := s.lookup(lookupRequest, question, cursor)
 	if err != nil {
-		if errors.Is(err, routeguard.ErrBusy) {
-			writeLegacyGuardError(w, r, err)
-			return
-		}
-		if errors.Is(err, sidecar.ErrLookupUnavailable) {
-			w.Header().Set("Retry-After", "3")
-			writeLegacyError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
-			return
-		}
-		if refusal, ok := v3engine.PublicLookupRefusal(err); ok {
-			writeCompleteRefusal(w, refusal)
-			return
-		}
-		if complete {
-			writeCompleteRefusal(w, v3engine.CompleteLookupRefusal(err, false))
-			return
-		}
-		logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay lookup failed", err)
-		writeLegacyError(w, http.StatusBadRequest, "lookup failed")
+		writeQueryError(w, r, err, complete)
 		return
 	}
 	if r.Context().Err() != nil {
@@ -106,6 +89,12 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 		var page boundLegacyPage
 		page, err = s.convertBoundLegacyPage(r.Context(), q.Service, &result)
 		if err == nil {
+			keep, checkErr := result.Terminal.Mask(overlayctx.ReadOnly(lookupRequest.Context()), page.points)
+			if checkErr != nil {
+				writeQueryError(w, r, checkErr, complete)
+				return
+			}
+			page.Outputs = lookupguard.KeepPage(page.Outputs, keep)
 			encoded, err = json.Marshal(page)
 		}
 	} else {
@@ -116,6 +105,11 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 				logLegacyErrorDetail(http.StatusInternalServerError, "legacy overlay answer conversion failed", err)
 			}
 			writeLegacyError(w, http.StatusInternalServerError, "lookup failed")
+			return
+		}
+		// An empty bounded page still checks the serving latch.
+		if _, err := result.Terminal.Mask(overlayctx.ReadOnly(lookupRequest.Context()), nil); err != nil {
+			writeQueryError(w, r, err, complete)
 			return
 		}
 		encoded, err = capLegacyAnswer(legacy, &result, cursor)
@@ -140,10 +134,35 @@ func (s *Shim) Query(w http.ResponseWriter, r *http.Request) {
 	writeJSONBytes(w, http.StatusOK, encoded)
 }
 
+func writeQueryError(w http.ResponseWriter, r *http.Request, err error, complete bool) {
+	if errors.Is(err, routeguard.ErrBusy) {
+		writeLegacyGuardError(w, r, err)
+		return
+	}
+	if errors.Is(err, sidecar.ErrLookupUnavailable) {
+		w.Header().Set("Retry-After", "3")
+		writeLegacyError(w, http.StatusServiceUnavailable, "lookup service temporarily unavailable")
+		return
+	}
+	if refusal, ok := v3engine.PublicLookupRefusal(err); ok {
+		writeCompleteRefusal(w, refusal)
+		return
+	}
+	if complete {
+		writeCompleteRefusal(w, v3engine.CompleteLookupRefusal(err, false))
+		return
+	}
+	logLegacyErrorDetail(http.StatusBadRequest, "legacy overlay lookup failed", err)
+	writeLegacyError(w, http.StatusBadRequest, "lookup failed")
+}
+
 func (s *Shim) lookup(r *http.Request, question *lookup.LookupQuestion, cursor int) (lookupguard.Result, error) {
 	ctx := overlayctx.ReadOnly(r.Context())
 	if eng, ok := s.Engine.(*engine.Engine); ok {
 		return lookupguard.Lookup(ctx, eng, question, cursor)
+	}
+	if question.Service == topics.IdentityLookupServiceName {
+		return lookupguard.Result{}, lookupguard.ErrGuardedLookupRequired
 	}
 	answer, err := s.Engine.Lookup(ctx, question)
 	return lookupguard.Result{Answer: answer}, err

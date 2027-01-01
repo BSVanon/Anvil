@@ -86,7 +86,8 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	topicSync := h.TopicSync.HeaderValue(raw.Service)
-	result, err := boundedLookupForWire(r.WithContext(t.LookupContext(r.Context())), h.Engine, &lookup.LookupQuestion{
+	request := r.WithContext(t.LookupContext(r.Context()))
+	result, err := boundedLookupForWire(request, h.Engine, &lookup.LookupQuestion{
 		Service: raw.Service,
 		Query:   raw.Query,
 	}, cursor, r.Header.Get("x-aggregation") == "yes")
@@ -104,6 +105,10 @@ func (h *Handlers) Lookup(w http.ResponseWriter, r *http.Request) {
 			writePublicError(w, http.StatusInternalServerError, "aggregate failed", err)
 			return
 		}
+	}
+	if err := result.CheckPage(readOnly(request)); err != nil {
+		writeLookupError(w, err)
+		return
 	}
 	if topicSync != "" {
 		w.Header().Set(gaspstatus.TopicSyncDoneHeader, topicSync)

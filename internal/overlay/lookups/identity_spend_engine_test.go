@@ -142,7 +142,7 @@ func TestIdentitySpendHistoricalReplay(t *testing.T) {
 	require.NotContains(t, rows, identityReversePrefix+suffix)
 	query, err := json.Marshal(topics.IdentityLookupQuery{Outpoint: op.String()})
 	require.NoError(t, err)
-	answer, err := s.Lookup(ctx, &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
+	answer, err := s.selectIdentity(ctx, &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
 	require.NoError(t, err)
 	require.Empty(t, answer.Formulas)
 }

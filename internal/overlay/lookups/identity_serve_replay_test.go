@@ -25,19 +25,19 @@ func TestIdentityServeSpendBeforeAdmissionOrBoot(t *testing.T) {
 				Query: fmt.Appendf(nil, `{"outpoint":%q}`, copy.String())}
 			assertHidden := func() {
 				t.Helper()
-				answer, err := f.Service.Lookup(t.Context(), question)
+				answer, err := f.Service.selectIdentity(t.Context(), question)
 				require.NoError(t, err)
 				require.Empty(t, answer.Formulas)
 			}
 
 			if legacy {
 				seedPassLegacy(t, f.Service, src, true)
-				answer, err := f.Service.Lookup(t.Context(), question)
+				answer, err := f.Service.selectIdentity(t.Context(), question)
 				require.ErrorIs(t, err, sidecar.ErrLookupUnavailable)
 				require.Nil(t, answer)
 			} else {
 				require.NoError(t, f.Service.RunIdentityEvidencePass(t.Context()))
-				answer, err := f.Service.Lookup(t.Context(), question)
+				answer, err := f.Service.selectIdentity(t.Context(), question)
 				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1)
 				event, held := identityEventPayload(t, src)

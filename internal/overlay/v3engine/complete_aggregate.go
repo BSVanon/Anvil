@@ -127,7 +127,22 @@ func prepareCompleteAggregate(ctx context.Context, eng *engine.Engine, selection
 	}
 	if page.failed {
 		slog.Warn("lookup: aggregate failed, answering with per-output BEEF")
-		return prepareAggregateFallback(fallback.items, page.limit)
+		items, err := checkAggregatePage(ctx, selection.Terminal, fallback.items)
+		if err != nil {
+			return preparedLookup{}, err
+		}
+		return prepareAggregateFallback(items, page.limit)
+	}
+
+	if selection.Terminal != nil {
+		count := len(page.outputs)
+		page.outputs, err = checkAggregatePage(ctx, selection.Terminal, page.outputs)
+		if err != nil {
+			return preparedLookup{}, err
+		}
+		if len(page.outputs) != count {
+			return rebuildCompleteAggregate(page.beef, page.outputs, page.limit)
+		}
 	}
 
 	body := bytes.NewBuffer(make([]byte, 0, len(page.beef)+page.table.Len()+9))
@@ -135,6 +150,52 @@ func prepareCompleteAggregate(ctx context.Context, eng *engine.Engine, selection
 	body.Write(page.table.Bytes())
 	body.Write(page.beef)
 	return binaryLookup(body.Bytes(), page.outputs), nil
+}
+
+func checkAggregatePage(ctx context.Context, check lookupguard.PageCheck, items []answerOutput) ([]answerOutput, error) {
+	if check == nil {
+		return items, nil
+	}
+	points := make([]transaction.Outpoint, len(items))
+	for i, out := range items {
+		points[i] = transaction.Outpoint{Txid: out.txid, Index: out.item.OutputIndex}
+	}
+	keep, err := check.Mask(ctx, points)
+	if err != nil {
+		return nil, err
+	}
+	return lookupguard.KeepPage(items, keep), nil
+}
+
+// Rebuild from the retained subjects and their ancestry so dropped entries do
+// not remain in the aggregate as unrelated transactions.
+func rebuildCompleteAggregate(previous []byte, items []answerOutput, limit int64) (preparedLookup, error) {
+	beef, err := transaction.NewBeefFromBytes(previous)
+	if err != nil {
+		return preparedLookup{}, err
+	}
+	merged := transaction.NewBeef()
+	header := new(bytes.Buffer)
+	writeVarInt(header, uint64(len(items)))
+	for _, item := range items {
+		writeAggregateEntry(header, item)
+		atomic, err := beef.AtomicBytes(&item.txid)
+		if err != nil {
+			return preparedLookup{}, err
+		}
+		if err := mergeOutputBEEF(merged, atomic); err != nil {
+			return preparedLookup{}, err
+		}
+	}
+	encoded, err := aggregatedBytes(merged)
+	if err != nil {
+		return preparedLookup{}, err
+	}
+	if int64(header.Len()+len(encoded)) > limit {
+		return preparedLookup{}, lookupguard.ErrLookupEncoding
+	}
+	header.Write(encoded)
+	return binaryLookup(header.Bytes(), items), nil
 }
 
 // aggregatePage retains an encoded prefix and one batch of per-output BEEFs.

@@ -119,14 +119,14 @@ func TestIdentityRIDAdmission(t *testing.T) {
 			rows := identityDBRows(t, s.db, nil)
 			query, err := json.Marshal(topics.IdentityLookupQuery{IdentityKey: rec.IdentityKey})
 			require.NoError(t, err)
-			answer, err := s.Lookup(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
+			answer, err := s.selectIdentity(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
 			require.NoError(t, err)
 			if tc.otherCert {
 				require.Contains(t, rows, identityItemPrefix+suffix)
 				require.NotContains(t, rows, identityWithheldPrefix+suffix)
 				require.Empty(t, answer.Formulas, "the live primary's evidence pair is broken")
 				require.NoError(t, s.RunIdentityEvidencePass(t.Context()))
-				answer, err = s.Lookup(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
+				answer, err = s.selectIdentity(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: query})
 				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1)
 				return

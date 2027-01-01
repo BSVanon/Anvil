@@ -106,6 +106,13 @@ func (s *IdentityLookupService) OutputBlockHeightUpdated(ctx context.Context, tx
 
 // Lookup answers an Identity query.
 func (s *IdentityLookupService) Lookup(ctx context.Context, question *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
+	if !lookupguard.GuardedSelection(ctx) {
+		return nil, lookupguard.ErrGuardedLookupRequired
+	}
+	return s.selectIdentity(ctx, question)
+}
+
+func (s *IdentityLookupService) selectIdentity(ctx context.Context, question *lookup.LookupQuestion) (*lookup.LookupAnswer, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

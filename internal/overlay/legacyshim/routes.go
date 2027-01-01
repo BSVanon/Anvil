@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bsv-blockchain/go-sdk/overlay"
+	"github.com/bsv-blockchain/go-sdk/transaction"
 
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
@@ -56,6 +57,7 @@ type legacyLookupQuestion struct {
 // fields by parsing each canonical OutputListItem's BEEF + invoking the
 // per-service ScriptParser to recover Metadata.
 type legacyAdmittedOutput struct {
+	outpoint     transaction.Outpoint
 	Txid         string          `json:"txid"`
 	Vout         int             `json:"vout"`
 	Topic        string          `json:"topic"`

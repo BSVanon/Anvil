@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/overlay/declared"
 	declaredlookup "github.com/BSVanon/Anvil/internal/overlay/declared/lookup"
+	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	"github.com/BSVanon/Anvil/internal/overlay/overlayctx"
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
@@ -266,9 +267,10 @@ func TestSubmitTTransientBoundaryMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, owed)
 			assert.True(t, cfg.Storage.BeginCompletionClaim(pair.Topic)())
-			answer, err := eng.Lookup(ctx, &lookup.LookupQuestion{Service: cell.service, Query: input.query.body})
+			result, err := lookupguard.Lookup(ctx, eng, &lookup.LookupQuestion{Service: cell.service, Query: input.query.body}, 0)
 			require.NoError(t, err)
-			assert.NotEmpty(t, answer.Outputs, "completed output must be visible")
+			require.NoError(t, result.CheckPage(ctx))
+			assert.NotEmpty(t, result.Answer.Outputs, "completed output must be visible")
 			if declaredService != nil {
 				pending, err := declaredService.PendingIntentCount()
 				require.NoError(t, err)

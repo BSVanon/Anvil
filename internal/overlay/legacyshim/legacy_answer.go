@@ -66,6 +66,7 @@ func (s *Shim) canonicalToLegacyAnswer(
 }
 
 type boundLegacyPage struct {
+	points  []transaction.Outpoint
 	Type    string            `json:"type"`
 	Outputs []json.RawMessage `json:"outputs,omitempty"`
 }
@@ -108,6 +109,9 @@ func (s *Shim) convertBoundLegacyPage(ctx context.Context, service string, resul
 			break
 		}
 		page.Outputs = append(page.Outputs, encoded)
+		if result.Terminal != nil {
+			page.points = append(page.points, output.outpoint)
+		}
 		size += entrySize
 	}
 	result.Omitted += omitted
@@ -151,6 +155,7 @@ func (s *Shim) reconstructLegacyOutput(
 		topic = topics[0]
 	}
 	legacy := legacyAdmittedOutput{
+		outpoint:     transaction.Outpoint{Txid: *tx.TxID(), Index: item.OutputIndex},
 		Txid:         tx.TxID().String(),
 		Vout:         int(item.OutputIndex),
 		Topic:        topic,

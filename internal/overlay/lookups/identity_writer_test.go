@@ -210,7 +210,7 @@ func TestIdentityWriterLegacyLookup(t *testing.T) {
 	} {
 		body, err := json.Marshal(query)
 		require.NoError(t, err)
-		answer, err := legacy.Lookup(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: body})
+		answer, err := legacy.selectIdentity(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: body})
 		require.NoError(t, err)
 		require.Equal(t, lookup.AnswerTypeFormula, answer.Type)
 		require.Len(t, answer.Formulas, 1)

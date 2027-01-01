@@ -83,7 +83,19 @@ func (h *Handlers) lookupComplete(w http.ResponseWriter, r *http.Request, t *rou
 			writeCompleteRefusal(w, CompleteLookupRefusal(err, false))
 			return
 		}
-		prepared, err = prepareUnwired(&result, binary)
+		if binary {
+			result, err = capAggregate(result, 0, true)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "encode answer failed")
+				return
+			}
+		}
+		if err := result.CheckPage(ctx); err != nil {
+			setLookupRetryAfter(w, err)
+			writeCompleteRefusal(w, CompleteLookupRefusal(err, false))
+			return
+		}
+		prepared, err = prepareUnwired(result.Answer, binary)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "encode answer failed")
 			return
@@ -96,7 +108,8 @@ func (h *Handlers) lookupComplete(w http.ResponseWriter, r *http.Request, t *rou
 			prepared, err = prepareCompleteJSON(ctx, h.Engine, selection)
 		}
 		if err != nil {
-			if errors.Is(err, lookupguard.ErrIncomplete) {
+			if errors.Is(err, lookupguard.ErrIncomplete) || errors.Is(err, sidecar.ErrLookupUnavailable) {
+				setLookupRetryAfter(w, err)
 				writeCompleteRefusal(w, CompleteLookupRefusal(err, true))
 			} else {
 				writeError(w, http.StatusInternalServerError, "encode answer failed")
@@ -123,29 +136,25 @@ type preparedLookup struct {
 	encodingOK bool
 }
 
-func prepareUnwired(result *lookupguard.Result, binary bool) (preparedLookup, error) {
+func prepareUnwired(answer *lookup.LookupAnswer, binary bool) (preparedLookup, error) {
 	if binary {
-		capped, err := capAggregate(*result, 0, true)
-		if err != nil {
-			return preparedLookup{}, err
-		}
-		*result = capped
-		return prepareAggregate(result.Answer, routeguard.LookupAllowance)
+		return prepareAggregate(answer, routeguard.LookupAllowance)
 	}
-	body, err := lookupguard.MarshalAnswer(result.Answer)
+	body, err := lookupguard.MarshalAnswer(answer)
 	return preparedLookup{body: body, mediaType: "application/json"}, err
 }
 
 func prepareCompleteJSON(ctx context.Context, eng *engine.Engine, selection *lookupguard.Selection) (preparedLookup, error) {
 	page := lookupguard.NewJSONPage(selection.Limit())
 	var encodeErr error
-	err := selection.Hydrate(ctx, eng, func(item *lookup.OutputListItem, _ *transaction.Outpoint) bool {
+	var points []transaction.Outpoint
+	err := selection.Hydrate(ctx, eng, func(item *lookup.OutputListItem, op *transaction.Outpoint) bool {
 		if !page.FitsAlone(base64.StdEncoding.EncodedLen(len(item.Beef))) {
 			return true
 		}
 		var encoded []byte
 		encoded, encodeErr = json.Marshal(item)
-		return encodeErr == nil && page.Take(encoded)
+		return encodeErr == nil && page.TakeOutput(encoded, op, selection.Terminal, &points)
 	})
 	if err != nil {
 		return preparedLookup{}, err
@@ -153,6 +162,11 @@ func prepareCompleteJSON(ctx context.Context, eng *engine.Engine, selection *loo
 	if encodeErr != nil {
 		return preparedLookup{}, encodeErr
 	}
+	keep, err := selection.Terminal.Mask(ctx, points)
+	if err != nil {
+		return preparedLookup{}, err
+	}
+	page.Outputs = lookupguard.KeepPage(page.Outputs, keep)
 	body, err := page.MarshalOutputList()
 	return preparedLookup{body: body, mediaType: "application/json", written: len(page.Outputs), encodingOK: true}, err
 }

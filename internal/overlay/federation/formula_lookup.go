@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/overlay/lookupguard"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/shared"
 	"github.com/bsv-blockchain/go-overlay-discovery-services/pkg/types"
 	"github.com/bsv-blockchain/go-overlay-services/pkg/core/engine"
@@ -130,6 +131,9 @@ func (f formulaLookup) Lookup(ctx context.Context, question *lookup.LookupQuesti
 	}
 	if question == nil {
 		return nil, lookupguard.ErrLookupQuestion
+	}
+	if question.Service == topics.IdentityLookupServiceName {
+		return nil, lookupguard.ErrGuardedLookupRequired
 	}
 	answer, err := f.LookupService.Lookup(ctx, question)
 	if err != nil {

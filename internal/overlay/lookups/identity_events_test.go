@@ -208,7 +208,7 @@ func TestIdentityEventWithheldReplay(t *testing.T) {
 	require.Equal(t, before, identityDBRows(t, s.db, nil))
 	q, err := json.Marshal(topics.IdentityLookupQuery{IdentityKey: rec.IdentityKey})
 	require.NoError(t, err)
-	answer, err := s.Lookup(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: q})
+	answer, err := s.selectIdentity(t.Context(), &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName, Query: q})
 	require.NoError(t, err)
 	require.Empty(t, answer.Formulas)
 }

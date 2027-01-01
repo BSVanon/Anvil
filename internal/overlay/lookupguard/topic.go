@@ -39,10 +39,28 @@ func hydrateTopic(ctx context.Context, store engine.Storage, topic string, spent
 	result, err := hydrate(formulas, state, page, func(formula *lookup.LookupFormula) (*lookup.OutputListItem, error) {
 		// Check membership and spent status for every selected outpoint,
 		// even when its transaction's BEEF is already on this page.
-		cached := byTxid[formula.Outpoint.Txid]
-		output, err := store.FindOutput(ctx, formula.Outpoint, &topic, spent, cached == nil)
-		if errors.Is(err, engine.ErrNotFound) {
-			return nil, nil
+		var cached []byte
+		if byTxid != nil && formula.Outpoint != nil {
+			cached = byTxid[formula.Outpoint.Txid]
+		}
+		var output *engine.Output
+		var err error
+		h := state.hydrator
+		if h.topic != nil || h.spent != nil {
+			// Both the caller's topic scope and the service's declaration apply.
+			if h.topic != nil && *h.topic != topic || h.spent != nil && spent != nil && *h.spent != *spent {
+				return nil, nil
+			}
+			h.topic = &topic
+			if h.spent == nil {
+				h.spent = spent
+			}
+			output, err = h.find(ctx, store, formula.Outpoint, true)
+		} else {
+			output, err = store.FindOutput(ctx, formula.Outpoint, &topic, spent, cached == nil)
+			if errors.Is(err, engine.ErrNotFound) {
+				return nil, nil
+			}
 		}
 		if err != nil || output == nil {
 			return nil, err

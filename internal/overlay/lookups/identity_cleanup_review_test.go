@@ -38,7 +38,7 @@ func TestReviewDirtyIDWithExtraRVO(t *testing.T) {
 				require.NoError(t, err, "stray row was removed")
 				query := &lookup.LookupQuestion{Service: topics.IdentityLookupServiceName,
 					Query: fmt.Appendf(nil, `{"outpoint":%q}`, unrelated.String())}
-				answer, err := s.Lookup(t.Context(), query)
+				answer, err := s.selectIdentity(t.Context(), query)
 				require.NoError(t, err)
 				require.Len(t, answer.Formulas, 1)
 				require.Equal(t, unrelated, answer.Formulas[0].Outpoint)
