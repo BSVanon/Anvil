@@ -117,8 +117,9 @@ type Notifier struct {
 	// POST of any kind (test or real) is attempted; guarded by mu.
 	testFailure string
 
-	rows     map[string]*rowState // owned by the webhook loop
-	resumeID string               // next subject after a capped pass, owned by the webhook loop
+	evalMu   sync.Mutex           // serializes timer and producer evaluations
+	rows     map[string]*rowState // guarded by evalMu
+	resumeID string               // next subject after a capped timer pass
 }
 
 // New builds a notifier. Its outbound client is a netguard Trusted client, the

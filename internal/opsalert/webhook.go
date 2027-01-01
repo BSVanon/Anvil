@@ -63,11 +63,30 @@ func summaryFor(status doctor.Status) string {
 }
 
 func (n *Notifier) webhookOnce(ctx context.Context) {
+	n.evalMu.Lock()
+	defer n.evalMu.Unlock()
 	rows, ok := n.collect(ctx)
 	if !ok {
 		return
 	}
 	n.evaluate(ctx, rows)
+}
+
+// EvaluateNow attempts delivery for a producer's newly published row using
+// the timer's receipts and rate limits. Other rows keep their current state.
+func (n *Notifier) EvaluateNow(ctx context.Context, row doctor.Result) {
+	n.EvaluateCurrent(ctx, func() doctor.Result { return row })
+}
+
+// EvaluateCurrent reads a producer row after any ongoing evaluation finishes.
+func (n *Notifier) EvaluateCurrent(ctx context.Context, current func() doctor.Result) {
+	if !n.Enabled() {
+		return
+	}
+	n.evalMu.Lock()
+	defer n.evalMu.Unlock()
+	seen, _ := observe([]doctor.Result{current()})
+	n.sendObservations(ctx, seen, false)
 }
 
 // evaluate takes the rows of one completed doctor collection and posts for each
@@ -93,7 +112,6 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 	if len(rows) == 0 || ctx.Err() != nil {
 		return
 	}
-	now := n.now() // the monotonic reading is kept for the interval maths
 	seen, present := observe(rows)
 	for id, state := range n.rows {
 		if present[id] {
@@ -106,12 +124,17 @@ func (n *Notifier) evaluate(ctx context.Context, rows []doctor.Result) {
 		}
 	}
 	n.recoverReceipts(seen, present)
+	n.sendObservations(ctx, seen, true)
+}
+
+func (n *Notifier) sendObservations(ctx context.Context, seen map[string]observation, full bool) {
+	now := n.now()
 	ids := make([]string, 0, len(seen))
 	for id := range seen {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	if n.resumeID != "" {
+	if full && n.resumeID != "" {
 		start := sort.SearchStrings(ids, n.resumeID)
 		if start < len(ids) {
 			ids = append(ids[start:], ids[:start]...)

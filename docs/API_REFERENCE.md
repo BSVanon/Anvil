@@ -2579,6 +2579,7 @@ unchanged.
 | `version.latest_release` | the release observer is configured | `version:string`, `automatic:boolean`, `eligible_at:timestamp`, `advice:log_template{run: sudo anvil upgrade}` | warn on a failed release check or a newer release requiring manual action |
 | `version.running` | configuration is loaded | `version:string` | ok for the compiled version |
 | `wallet.nodepost` | only when the node advert journal has an alarm | `topic:string`, `txid:string`, `coin:string`, `blocks:integer`, `replacement_txid:string`, `tracker:host` | warn for a pending advert past the configured height threshold and fail for blocked journals or wallet read-back errors |
+| `watch.site_version` | a watched site has an origin | `host:host`, `state:string{baseline,acked,new_version,expired,reset,unavailable}`, `unacked:integer`, `alert_epoch:integer`, `alert_key:string`, `pending:boolean` | warn on a new version or reset, and skip a settled site when the tracker is unavailable |
 | `wallet.balance` | a wallet is configured | `satoshis:integer`, `unconfirmed_satoshis:integer`, `repair_outstanding:integer`, `repair_terminal:integer` | warn at zero balance when storage is enabled or holds unexpired files, or when the SHIP/SLAP publication loop is configured to run |
 | `wallet.funding` | a wallet is configured | `count:integer`, `satoshis:integer` | warn when spendable default-basket outputs are not indexed as fundable |
 | `wallet.outputs` | a wallet is configured | `count:integer` | ok when the output count is readable |

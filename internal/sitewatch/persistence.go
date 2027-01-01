@@ -3,6 +3,7 @@ package sitewatch
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -10,18 +11,30 @@ import (
 	"github.com/BSVanon/Anvil/internal/fsutil"
 )
 
+// The capped site, outpoint and receipt fields fit well below this limit.
+const maxStateBytes = 256 << 10
+
+func readState(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+}
+
 func emptyFile() stateFile {
 	return stateFile{Schema: 1, Sites: make(map[string]siteState), Delivered: make(map[string]receipt)}
 }
 
 func (s *Store) load() {
 	s.file = emptyFile()
-	raw, err := os.ReadFile(s.path)
+	raw, err := readState(s.path)
 	aside := s.path + ".corrupt"
 	switch {
 	case err == nil:
 		var loaded stateFile
-		if json.Unmarshal(raw, &loaded) == nil && loaded.valid() {
+		if len(raw) <= maxStateBytes && json.Unmarshal(raw, &loaded) == nil && loaded.valid() {
 			s.file = s.prune(loaded)
 			s.writtenReceipts = maps.Clone(s.file.Delivered)
 			s.writtenSites, s.writtenDeliveries = len(loaded.Sites), len(loaded.Delivered)
@@ -44,7 +57,7 @@ func (s *Store) load() {
 	epoch := uint64(max(1, s.now().Unix()))
 	for _, name := range s.names {
 		s.file.Sites[name] = siteState{Origin: s.origins[name], Epoch: epoch}
-		s.pendingState[name] = true
+		s.pendingState[name]++
 	}
 	s.dirty = len(s.names) != 0
 }
@@ -90,16 +103,19 @@ func (s *Store) prune(loaded stateFile) stateFile {
 	return active
 }
 
-// persist installs a candidate only when the atomic writer replaced the file.
-func (s *Store) persist(next stateFile) fsutil.Durability {
-	data, err := json.Marshal(next)
-	if err != nil {
-		return fsutil.NotWritten
+// persist is called with writeMu and mu held. Keep observations and receipts
+// made during the write dirty for the next retry.
+func (s *Store) persist() fsutil.Durability {
+	next := s.file
+	next.Sites = maps.Clone(next.Sites)
+	if s.ack != nil {
+		next.Sites[s.ack.name] = s.ack.state
 	}
-	if err = os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-		return fsutil.NotWritten
-	}
-	result := fsutil.Classify(s.write(s.path, data, fsutil.WriteOptions{Perm: 0o600, UID: -1, GID: -1}))
+	next.Delivered = maps.Clone(next.Delivered)
+	pending := maps.Clone(s.pendingState)
+	s.mu.Unlock()
+	result := s.writeState(next)
+	s.mu.Lock()
 	if result == fsutil.NotWritten {
 		return result
 	}
@@ -107,12 +123,31 @@ func (s *Store) persist(next stateFile) fsutil.Durability {
 		s.siteFloor = max(s.siteFloor, s.writtenSites, len(next.Sites))
 		s.receiptFloor = max(s.receiptFloor, s.writtenDeliveries, len(next.Delivered))
 	}
-	s.writtenReceipts = maps.Clone(next.Delivered)
+	s.writtenReceipts = next.Delivered
 	s.writtenSites, s.writtenDeliveries = len(next.Sites), len(next.Delivered)
-	s.file = next
 	s.unsure = result == fsutil.Uncertain
-	s.dirty = s.unsure
-	clear(s.pendingState)
+	for name, revision := range pending {
+		if s.pendingState[name] == revision {
+			delete(s.pendingState, name)
+		}
+	}
 	clear(s.pendingDelivery)
+	for subject, rec := range s.file.Delivered {
+		if written, ok := next.Delivered[subject]; !ok || written != rec {
+			s.pendingDelivery[s.owners[subject]] = true
+		}
+	}
+	s.dirty = s.unsure || len(s.pendingState) != 0 || len(s.pendingDelivery) != 0
 	return result
+}
+
+func (s *Store) writeState(next stateFile) fsutil.Durability {
+	data, err := json.Marshal(next)
+	if err != nil {
+		return fsutil.NotWritten
+	}
+	if err = os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return fsutil.NotWritten
+	}
+	return fsutil.Classify(s.write(s.path, data, fsutil.WriteOptions{Perm: 0o600, UID: -1, GID: -1}))
 }

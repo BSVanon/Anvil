@@ -226,7 +226,8 @@ func validCode(def Definition, status Status, code Code) bool {
 	if code == "" {
 		return true
 	}
-	if status == StatusSkipped && code != CodeNotApplicable && code != CodeNotConfigured && code != CodeUnavailable {
+	if status == StatusSkipped && code != CodeNotApplicable && code != CodeNotConfigured && code != CodeUnavailable &&
+		!(def.ID == WatchSiteVersionID && watchUnavailableCode(code)) {
 		return false
 	}
 	for _, allowed := range def.ReasonCodes {

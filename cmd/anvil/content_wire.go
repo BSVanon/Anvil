@@ -64,10 +64,14 @@ func contentScopeAnyWarning(serve, contentScope string, entries []sitesfile.Entr
 // origins it reads ([content] track_origins, then its policy's): the
 // tracker tracks them and the content index, on a scoped node, covers them
 // after [content] allow_origins. Either may be nil.
-func followSet(tracker *ordtrack.Tracker, index *gateway.ScopeIndex, allow []string) func([]string) {
+func followSet(tracker *ordtrack.Tracker, index *gateway.ScopeIndex, allow []string, watch ...func() []string) func([]string) {
 	return func(origins []string) {
 		if tracker != nil {
-			tracker.SetTracked(origins)
+			if len(watch) != 0 {
+				tracker.SetTrackedWithQuiet(origins, watch[0]())
+			} else {
+				tracker.SetTracked(origins)
+			}
 		}
 		if index != nil {
 			index.SetOrigins(append(slices.Clone(allow), origins...))

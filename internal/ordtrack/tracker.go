@@ -45,6 +45,7 @@ type Config struct {
 	// Publish sends a signed envelope to the mesh; nil publishes nothing.
 	Publish    func(*envelope.Envelope)
 	SigningKey *ec.PrivateKey
+	Quiet      func(origin string) bool
 	// MaxGossipPayload caps a published envelope's payload.
 	MaxGossipPayload    int
 	Logger              *slog.Logger
@@ -79,9 +80,10 @@ type Tracker struct {
 	behind     map[string]bool
 	rolledBack map[string]time.Time
 
-	queue chan candidate
-	kick  chan struct{}
-	hints *hintLimiter
+	queue         chan candidate
+	kick          chan struct{}
+	hints         *hintLimiter
+	publicOrigins atomic.Pointer[map[string]bool]
 
 	rollbacks, gossipApplied, gossipRejected, dropped atomic.Int64
 }

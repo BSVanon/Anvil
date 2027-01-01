@@ -37,13 +37,22 @@ const (
 func (t *Tracker) Active() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return len(t.tips) > 0
+	for _, origin := range t.tips {
+		if !t.quiet(origin) {
+			return true
+		}
+	}
+	return false
 }
 
 // SpendsTip returns the tracked origin, and its current tip, that tx's
 // first input spending any tracked tip spends. It is one map lookup per
 // input.
 func (t *Tracker) SpendsTip(tx *transaction.Transaction) (origin, tip string, ok bool) {
+	return t.spendsTip(tx, false)
+}
+
+func (t *Tracker) spendsTip(tx *transaction.Transaction, watch bool) (origin, tip string, ok bool) {
 	if tx == nil || len(tx.Inputs) > maxInputs {
 		return "", "", false
 	}
@@ -57,7 +66,7 @@ func (t *Tracker) SpendsTip(tx *transaction.Transaction) (origin, tip string, ok
 			continue
 		}
 		key := outpointString(in.SourceTXID.String(), in.SourceTxOutIndex)
-		if o, hit := t.tips[key]; hit && t.reserved[key] == "" {
+		if o, hit := t.tips[key]; hit && t.reserved[key] == "" && (watch || !t.quiet(o)) {
 			return o, key, true
 		}
 	}
@@ -82,7 +91,7 @@ func (t *Tracker) VerifyTipUpdate(ctx context.Context, n *beefnorm.BEEF, origin,
 	}
 	t.mu.Lock()
 	ch := t.chains[origin]
-	if ch == nil || !ch.isOpen() || ch.tip.Outpoint != tip {
+	if ch == nil || !ch.isOpen() || ch.tip.Outpoint != tip || t.quiet(origin) {
 		t.mu.Unlock()
 		return nil, errStaleTip
 	}
@@ -178,7 +187,7 @@ func (t *Tracker) NoteBroadcast(tx *transaction.Transaction, beef []byte) {
 	if len(beef) == 0 || len(beef) > beefCacheEntry {
 		return
 	}
-	if _, _, ok := t.SpendsTip(tx); !ok {
+	if _, _, ok := t.spendsTip(tx, true); !ok {
 		return
 	}
 	raw := append([]byte(nil), beef...)

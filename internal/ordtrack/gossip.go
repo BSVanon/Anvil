@@ -45,7 +45,7 @@ type tipHint struct {
 
 // publish signs and sends a tip envelope for a tip this node verified.
 func (t *Tracker) publish(origin, prevTip, newTip string, beef []byte) {
-	if t.cfg.Publish == nil || t.cfg.SigningKey == nil {
+	if t.cfg.Publish == nil || t.cfg.SigningKey == nil || t.quiet(origin) {
 		return
 	}
 	h := tipHint{Origin: origin, PrevTip: prevTip, NewTip: newTip}
@@ -71,6 +71,13 @@ func (t *Tracker) publish(origin, prevTip, newTip string, beef []byte) {
 	}
 	env.Sign(t.cfg.SigningKey)
 	t.cfg.Publish(env)
+}
+
+func (t *Tracker) quiet(origin string) bool {
+	if origins := t.publicOrigins.Load(); origins != nil && !(*origins)[origin] {
+		return true
+	}
+	return t.cfg.Quiet != nil && t.cfg.Quiet(origin)
 }
 
 // HandleEnvelope takes a peer's tip envelope. A hint for an origin this

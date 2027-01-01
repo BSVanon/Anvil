@@ -16,6 +16,11 @@ func (rt *nodeRuntime) buildOps() {
 		return
 	}
 	ops := rt.cfg.Ops
+	rt.buildWatch()
+	var options []opsalert.Option
+	if rt.watch.store != nil {
+		options = append(options, opsalert.WithDeliveryStore(rt.watch.store))
+	}
 	rt.ops = opsalert.New(opsalert.Config{
 		EvalInterval: rt.opsTestEval,
 		WebhookURL:   ops.AlertWebhookURL,
@@ -26,7 +31,7 @@ func (rt *nodeRuntime) buildOps() {
 			return nil
 		}
 		return rt.srv.DoctorResults(ctx)
-	})
+	}, options...)
 }
 
 // opsDoctor reports the webhook row; nothing while no [ops] URL is set.

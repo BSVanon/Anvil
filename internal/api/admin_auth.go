@@ -68,6 +68,7 @@ type AdminConfig struct {
 	Doctor               doctor.Inputs
 	NodePostDoctor       func() []doctor.Result
 	OpsDoctor            func() []doctor.Result // the [ops] heartbeat and alert webhook rows; nil rows while unset
+	WatchDoctor          func() []doctor.Result // operator-only watched-site snapshot
 	AlertTest            AlertTestConfig        // POST /admin/alerts/test senders; a nil sender means that target is not set
 	PeerWatchWanted      bool                   // ops.watch_peers names a peer other than this node; with no mesh the row is skipped
 	DoctorDefaultPrice   int

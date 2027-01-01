@@ -40,6 +40,7 @@ func prepareGateway(cfg *config.Config, srv *api.Server, logger *slog.Logger, de
 		return prepareGatewayHandler(ctx, cfg, srv, logger, tracker, index, deps.gossip, nil)
 	}
 	rt := runtimes[0]
+	rt.wireWatch(tracker)
 	if cfg.Gateway.Enabled && cfg.Gateway.IPTLS == "acme" {
 		ctx, rt.cancelGateway = context.WithCancel(ctx)
 	}
@@ -131,7 +132,7 @@ func prepareGatewayHandler(ctx context.Context, cfg *config.Config, srv *api.Ser
 	// origin the policy allows, as the content index of a scoped node
 	// covers them.
 	if tracker != nil || index != nil {
-		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins), allow: allow, policy: policy, versions: versionView, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins, kick: make(chan struct{}, 1),
+		f := &policyFollower{set: followSet(tracker, index, cfg.Content.AllowOrigins, func() []string { return watchedOrigins(cfg.Ops) }), allow: allow, policy: policy, versions: versionView, configured: cfg.Content.TrackOrigins, max: cfg.Content.MaxTrackedOrigins, kick: make(chan struct{}, 1),
 			baseLimits: gateway.ScopeLimits{MaxDepth: cfg.Gateway.ScopeMaxDepth, MaxOutpoints: cfg.Gateway.ScopeMaxOutpoints, MaxBytes: cfg.Gateway.ScopeMaxBytes}}
 		if index != nil {
 			f.pins = index.SetPins

@@ -2,7 +2,6 @@ package sitewatch
 
 import (
 	"errors"
-	"maps"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -17,7 +16,7 @@ const (
 	maxSites    = 16
 	maxUnacked  = 16
 	maxReceipts = 160
-	VersionID   = "watch.site_version"
+	VersionID   = doctor.WatchSiteVersionID
 )
 
 var (
@@ -50,6 +49,14 @@ type Latest struct {
 	Outpoint    string // served content outpoint
 	Seq         int
 	Unavailable doctor.Code // fixed tracker failure code, if any
+	Pending     bool
+}
+
+// The zero value is the state before the first read in this process.
+type latestRead struct {
+	available bool
+	failure   doctor.Code
+	pending   bool
 }
 
 type siteState struct {
@@ -69,7 +76,16 @@ type stateFile struct {
 	Delivered map[string]receipt   `json:"delivered"`
 }
 
+type pendingAck struct {
+	name  string
+	state siteState
+}
+
 type Store struct {
+	// Acquire writeMu before mu when both are needed. Disk I/O holds only
+	// writeMu. A pass publishes under mu, releases it, and uses TryLock for
+	// persistence, so an ack or receipt syncing to disk cannot stall it.
+	writeMu                         sync.Mutex
 	mu                              sync.Mutex
 	file                            stateFile
 	writtenReceipts                 map[string]receipt
@@ -83,11 +99,13 @@ type Store struct {
 	hold                            time.Duration
 	alerting                        bool
 
-	dirty, unsure                 bool
-	pendingState, pendingDelivery map[string]bool
-	siteFloor, receiptFloor       int
-	unavailable                   map[string]doctor.Code
-	view                          atomic.Pointer[readView]
+	dirty, unsure           bool
+	pendingState            map[string]uint64
+	pendingDelivery         map[string]bool
+	ack                     *pendingAck
+	siteFloor, receiptFloor int
+	latestReads             map[string]latestRead
+	view                    atomic.Pointer[readView]
 }
 
 // Open loads the watch state for the current configuration. The pass calls Retry
@@ -106,8 +124,8 @@ func Open(dataDir string, cfg Config) (*Store, error) {
 		path:    filepath.Join(dataDir, "sitewatch", "state.json"),
 		origins: make(map[string]string), owners: make(map[string]string),
 		now: cfg.Now, write: cfg.Write, hold: cfg.Hold, alerting: cfg.Alerting,
-		unavailable:  make(map[string]doctor.Code),
-		pendingState: make(map[string]bool), pendingDelivery: make(map[string]bool),
+		latestReads:  make(map[string]latestRead),
+		pendingState: make(map[string]uint64), pendingDelivery: make(map[string]bool),
 	}
 	for name, site := range cfg.Sites {
 		s.origins[name] = site.Origin
@@ -137,37 +155,65 @@ func Open(dataDir string, cfg Config) (*Store, error) {
 // Observe consumes one tracker answer. An unavailable answer leaves the
 // durable state intact. The snapshot is published before any write is tried.
 func (s *Store) Observe(name string, latest Latest) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	changed, err := s.observeLocked(name, latest)
+	if err != nil || !changed {
+		return err
+	}
+	return s.retryLocked()
+}
+
+func (s *Store) observeForPass(name string, latest Latest) error {
+	s.mu.Lock()
+	changed, err := s.observeLocked(name, latest)
+	s.mu.Unlock()
+	if err != nil || !changed {
+		return err
+	}
+	return s.Retry()
+}
+
+func (s *Store) observeLocked(name string, latest Latest) (bool, error) {
 	origin := s.origins[name]
 	if origin == "" {
-		return ErrWatchUnknown
+		return false, ErrWatchUnknown
 	}
 	if latest.Outpoint == "" || latest.Unavailable != "" {
-		s.unavailable[name] = latest.Unavailable
 		if latest.Unavailable == "" {
-			s.unavailable[name] = "tracker_error"
+			latest.Unavailable = "tracker_error"
 		}
+		s.latestReads[name] = latestRead{failure: latest.Unavailable}
 		s.publish()
-		return nil
+		return false, nil
 	}
-	delete(s.unavailable, name)
 	prior, exists := s.file.Sites[name]
+	s.latestReads[name] = latestRead{available: true, pending: latest.Pending}
 	if !exists && max(len(s.file.Sites), s.siteFloor) >= maxSites {
-		return ErrCapacity
+		s.publish()
+		return false, ErrCapacity
 	}
 	now := s.now().Unix()
 	next := advance(prior, origin, latest, now)
 	s.expire(name, &next, now)
 	if next.LastSeen == prior.LastSeen && next.Seq == prior.Seq && next.Expired == prior.Expired {
 		s.publish()
-		return nil
+		return false, nil
+	}
+	// Apply the same observation to an in-flight ack candidate. It becomes
+	// visible only if the ack commits, and still needs a retry for this version.
+	if s.ack != nil && s.ack.name == name {
+		candidate := advance(s.ack.state, origin, latest, now)
+		s.expire(name, &candidate, now)
+		s.ack.state = candidate
 	}
 	s.file.Sites[name] = next
-	s.pendingState[name] = true
+	s.pendingState[name]++
 	s.dirty = true
 	s.publish()
-	return s.retryLocked()
+	return true, nil
 }
 
 // advance is the version reducer. A change back to a previous outpoint is
@@ -200,6 +246,8 @@ type AckResult struct {
 
 // Ack persists the candidate under the same lock as Observe before exposing it.
 func (s *Store) Ack(name, outpoint string) (AckResult, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, known := s.origins[name]; !known {
@@ -210,17 +258,18 @@ func (s *Store) Ack(name, outpoint string) (AckResult, error) {
 		return AckResult{}, ErrWatchAckStale
 	}
 	if state.Acked == outpoint && len(state.Unacked) == 0 &&
-		(state.Epoch != 0 || !s.pendingState[name]) {
+		(state.Epoch != 0 || s.pendingState[name] == 0) {
 		return AckResult{Acked: true, Durable: !s.unsure, Already: true}, nil
 	}
 	state.Acked, state.Unacked, state.Expired = outpoint, nil, false
-	next := s.file
-	next.Sites = maps.Clone(next.Sites)
-	next.Sites[name] = state
-	result := s.persist(next)
+	s.ack = &pendingAck{name: name, state: state}
+	result := s.persist()
+	acked := s.ack.state
+	s.ack = nil
 	if result == fsutil.NotWritten {
 		return AckResult{}, ErrWatchState
 	}
+	s.file.Sites[name] = acked
 	s.publish()
 	return AckResult{Acked: true, Durable: result == fsutil.Committed}, nil
 }

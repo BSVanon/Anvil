@@ -26,6 +26,7 @@ type Version struct {
 	Code                        doctor.Code
 	// AlertKey is empty on a settled version with no previous delivery.
 	AlertKey string
+	read     latestRead
 }
 
 type readView struct {
@@ -36,7 +37,13 @@ type readView struct {
 func (s *Store) Snapshot() []Version {
 	versions := slices.Clone(s.view.Load().versions)
 	for i := range versions {
-		versions[i].Unacked = slices.Clone(versions[i].Unacked)
+		v := &versions[i]
+		v.Unacked = slices.Clone(v.Unacked)
+		// Preserve the Store's unavailable projection for callers of Snapshot.
+		if v.read.failure != "" {
+			v.State, v.Code = Unavailable, v.read.failure
+			v.AlertKey = doctor.AlertKey("site", v.Name)
+		}
 	}
 	return versions
 }
@@ -46,10 +53,10 @@ func (s *Store) publish() {
 	for _, name := range s.names {
 		state := s.file.Sites[name]
 		version := Version{Name: name, Origin: s.origins[name], Latest: state.LastSeen,
-			Acked: state.Acked, Seq: state.Seq, Epoch: state.Epoch, Unacked: state.Unacked}
+			Acked: state.Acked, Seq: state.Seq, Epoch: state.Epoch, Unacked: state.Unacked, read: s.latestReads[name]}
 		switch {
-		case s.unavailable[name] != "" || state.Origin == "":
-			version.State, version.Code = Unavailable, s.unavailable[name]
+		case state.Origin == "":
+			version.State = Unavailable
 		case state.Acked == "":
 			version.State = Reset
 		case state.Expired:
@@ -71,7 +78,7 @@ func (s *Store) publish() {
 			version.Code = "state_unsure"
 		case s.pendingDelivery[name]:
 			version.Code = "delivery_unwritten"
-		case s.pendingState[name] && s.dirty:
+		case s.pendingState[name] != 0 && s.dirty:
 			version.Code = "state_unwritten"
 		case version.State == New && !holdStarted && elapsed(s.now().Unix(), state.NewSince, s.hold):
 			version.Code = "alert_undelivered"

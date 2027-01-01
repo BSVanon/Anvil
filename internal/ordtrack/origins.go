@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -30,6 +31,25 @@ type want struct {
 	nextTry  time.Time
 	attempts int
 	refused  bool // not a valid origin: not retried until it is tracked anew
+}
+
+// SetTrackedWithQuiet appends watched origins behind the public origins and
+// keeps origins exclusive to the watch out of public tracking surfaces.
+func (t *Tracker) SetTrackedWithQuiet(public, watched []string) {
+	t.SetPublicOrigins(public)
+	t.SetTracked(append(slices.Clone(public), watched...))
+}
+
+// SetPublicOrigins limits publication while a gateway restores tracked
+// history and before its follower admits origins from the current policy.
+func (t *Tracker) SetPublicOrigins(origins []string) {
+	public := make(map[string]bool, len(origins))
+	for _, origin := range origins {
+		if normalized, ok := NormalizeOutpoint(origin); ok {
+			public[normalized] = true
+		}
+	}
+	t.publicOrigins.Store(&public)
 }
 
 // SetTracked makes origins, normalized and deduplicated, the tracked set,

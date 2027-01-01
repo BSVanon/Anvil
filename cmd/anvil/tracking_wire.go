@@ -69,7 +69,8 @@ func wireTracking(cfg *config.Config, srv *api.Server, logger *slog.Logger, d tr
 // envelope store, to the mesh and to /data/subscribe, as POST /data
 // publishes one.
 func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, logger *slog.Logger, d trackingDeps, watchCfg spendwatch.Config) (*ordtrack.Tracker, func()) {
-	if len(cfg.Content.TrackOrigins) == 0 && !cfg.Gateway.Enabled {
+	watched := watchedOrigins(cfg.Ops)
+	if len(cfg.Content.TrackOrigins) == 0 && !cfg.Gateway.Enabled && len(watched) == 0 {
 		return nil, func() {}
 	}
 	if d.headers == nil || d.proofs == nil || d.broadcaster == nil || cfg.Node.DataDir == "" {
@@ -108,6 +109,13 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 		logger.Error("version tracking not started", "error_class", netguard.ErrorClass(err), fixedReasonAttr(err))
 		return nil, func() {}
 	}
+	if cfg.Gateway.Enabled {
+		tracker.SetPublicOrigins(cfg.Content.TrackOrigins)
+	} else if len(watched) != 0 {
+		tracker.SetTrackedWithQuiet(cfg.Content.TrackOrigins, watched)
+	} else {
+		tracker.SetTracked(cfg.Content.TrackOrigins)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	var loops sync.WaitGroup
 	loops.Add(2)
@@ -121,11 +129,6 @@ func startTracking(ctx context.Context, cfg *config.Config, srv *api.Server, log
 	srv.ContentServer().SetVersions(tracker, time.Duration(cfg.Gateway.RootMaxAge)*time.Second)
 	srv.SetTipCredential(tracker, tracker.Stats)
 	srv.SetSpendWatchStatus("tracking", watch.StatusCounters)
-	if !cfg.Gateway.Enabled {
-		// A gateway's set, these and its policy's origins, comes from its
-		// policyFollower; until then it keeps the set it had.
-		tracker.SetTracked(cfg.Content.TrackOrigins)
-	}
 	logger.Info("version tracking started", "track_origins", len(cfg.Content.TrackOrigins), "gateway", cfg.Gateway.Enabled)
 
 	var once sync.Once

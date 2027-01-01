@@ -101,6 +101,7 @@ type nodeRuntime struct {
 	restartCh        chan struct{}
 	heartbeat        heartbeatDependencies
 	ops              *opsalert.Notifier
+	watch            watchRuntime
 	// Tests shorten the [ops] timer; zero means the default one.
 	opsTestEval    time.Duration
 	httpServersMu  sync.Mutex

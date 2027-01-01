@@ -52,6 +52,21 @@ func (s *Store) DeliveryReceipts(id string) []opsalert.DeliveryReceipt {
 }
 
 func (s *Store) MarkDelivered(id, key string, status doctor.Status, epoch uint64) error {
+	if err := s.recordDelivery(id, key, status, epoch); err != nil {
+		return err
+	}
+	if !s.writeMu.TryLock() {
+		// An in-flight write can finish independently. The next write
+		// retries the receipt if it was recorded after that write began.
+		return ErrWatchState
+	}
+	defer s.writeMu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.retryLocked()
+}
+
+func (s *Store) recordDelivery(id, key string, status doctor.Status, epoch uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	subject := subjectKey(id, key)
@@ -65,13 +80,18 @@ func (s *Store) MarkDelivered(id, key string, status doctor.Status, epoch uint64
 	s.file.Delivered[subject] = receipt{Status: status, Epoch: epoch, At: s.now().Unix()}
 	s.pendingDelivery[owner] = true
 	s.dirty = true
-	return s.retryLocked()
+	s.publish()
+	return nil
 }
 
 // Retry is the first operation of each watch pass. MarkDelivered also retries
 // immediately, writing the current version and receipt in the same file. A
 // failed retry leaves the snapshot live and the pass can continue observing.
 func (s *Store) Retry() error {
+	if !s.writeMu.TryLock() {
+		return ErrWatchState
+	}
+	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.retryLocked()
@@ -81,7 +101,7 @@ func (s *Store) retryLocked() error {
 	if !s.dirty {
 		return nil
 	}
-	result := s.persist(s.file)
+	result := s.persist()
 	s.publish()
 	if s.unsure || result == fsutil.NotWritten {
 		return ErrWatchState

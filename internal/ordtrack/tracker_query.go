@@ -51,6 +51,15 @@ var (
 // origin or any recorded location in its chain. The returned Seq is always
 // counted from the origin.
 func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.VersionLocation, error) {
+	return t.resolveVersionAt(context.Background(), locator, relativeSeq, false)
+}
+
+// ResolveWatchedVersionAt permits operator-only reads of quiet origins.
+func (t *Tracker) ResolveWatchedVersionAt(ctx context.Context, locator string, relativeSeq int) (content.VersionLocation, error) {
+	return t.resolveVersionAt(ctx, locator, relativeSeq, true)
+}
+
+func (t *Tracker) resolveVersionAt(ctx context.Context, locator string, relativeSeq int, watch bool) (content.VersionLocation, error) {
 	ref, err := t.db.location(locator)
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
@@ -58,7 +67,10 @@ func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.Ver
 		}
 		return content.VersionLocation{}, fmt.Errorf("%w %s: %w", errReadVersionLocator, locator, err)
 	}
-	if err := t.reconcileMined(context.Background(), ref.Origin); err != nil {
+	if !watch && t.quiet(ref.Origin) {
+		return content.VersionLocation{}, content.ErrNotTracked
+	}
+	if err := t.reconcileMined(ctx, ref.Origin); err != nil {
 		return content.VersionLocation{}, fmt.Errorf("%w: %w", errCheckBestChainAnchor, err)
 	}
 	t.mu.Lock()
@@ -90,7 +102,7 @@ func (t *Tracker) ResolveVersionAt(locator string, relativeSeq int) (content.Ver
 	}
 	stable := false
 	if l.Status == statusMined {
-		if best, heightErr := t.cfg.Chain.CurrentHeight(context.Background()); heightErr == nil && best >= l.Height {
+		if best, heightErr := t.cfg.Chain.CurrentHeight(ctx); heightErr == nil && best >= l.Height {
 			stable = best-l.Height+1 >= immutableConfirmations
 		}
 	}
@@ -111,7 +123,7 @@ func (t *Tracker) RecordedOrigin(locator string) (string, error) {
 	ch := t.chains[ref.Origin]
 	tracked := ch != nil && ch.tracked
 	t.mu.Unlock()
-	if !tracked {
+	if !tracked || t.quiet(ref.Origin) {
 		return "", content.ErrNotTracked
 	}
 	return ref.Origin, nil
@@ -119,6 +131,9 @@ func (t *Tracker) RecordedOrigin(locator string) (string, error) {
 
 // History returns every version outpoint of a tracked origin, in order.
 func (t *Tracker) History(origin string) []string {
+	if t.quiet(origin) {
+		return nil
+	}
 	if err := t.reconcileMined(context.Background(), origin); err != nil {
 		t.log.Warn("check version history anchors failed", "error_class", netguard.ErrorClass(err))
 		return nil
