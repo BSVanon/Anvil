@@ -121,11 +121,31 @@ func (w *identityWriter) commitPassRefusal(ctx context.Context, rev storage.Topi
 // in the same batch. The caller checked the primary and the id's tombstone.
 func (w *identityWriter) commitPassOrphan(rev storage.TopicRevision, op *transaction.Outpoint, id string, at int64, revoked bool) error {
 	batch := new(leveldb.Batch)
+	// A rollback can leave a serving index for the deleted primary, even
+	// though this outpoint will no longer be in the sibling walk.
+	suffix := identityEvidenceSuffix(op.Txid, op.Index)
+	if err := w.appendWithhold(batch, op, identityRevelationRevoked, false); err != nil {
+		return err
+	}
+	if err := guardIdentityEvidence(batch); err != nil {
+		return err
+	}
 	if !revoked {
 		if err := appendRevelationTombstone(batch, op, id, at); err != nil {
 			return err
 		}
 	}
-	deleteIdentityEvidence(batch, identityEvidenceSuffix(op.Txid, op.Index), id)
+	deleteIdentityEvidence(batch, suffix, id)
 	return w.commitRevision(rev, batch)
+}
+
+func (w *identityWriter) commitPassRestoredWithhold(rev storage.TopicRevision, op *transaction.Outpoint, rows []string) error {
+	batch := new(leveldb.Batch)
+	if err := w.appendWithhold(batch, op, identityRevelationRevoked, false); err != nil {
+		return err
+	}
+	for _, key := range rows {
+		batch.Delete([]byte(key))
+	}
+	return w.commit(rev, batch)
 }

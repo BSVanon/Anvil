@@ -25,6 +25,7 @@ type identityEvidencePass struct {
 	unresolved    map[string]struct{}
 	pendingChecks map[string]identityPendingCheck
 	refused       []identityPassRefusal
+	restored      map[string]*identityPassRestore
 }
 
 type identityPassRefusal struct {
@@ -43,6 +44,7 @@ func (s *IdentityLookupService) runEvidencePass(ctx context.Context) (identityEv
 	p := identityEvidencePass{
 		ctx: ctx, w: s.writer, at: time.Now().Unix(),
 		unresolved: make(map[string]struct{}), pendingChecks: make(map[string]identityPendingCheck),
+		restored: make(map[string]*identityPassRestore),
 	}
 	if err := p.w.store.ScanTopicPrimaries(ctx, topics.IdentityTopicName, p.primary); err != nil {
 		return p.result, err
@@ -63,6 +65,9 @@ func (s *IdentityLookupService) runEvidencePass(ctx context.Context) (identityEv
 		if err := p.withholdSiblings(id); err != nil {
 			return p.result, err
 		}
+	}
+	if err := p.repairRestoredRows(); err != nil {
+		return p.result, err
 	}
 	err = scanPrefix(p.w.db, []byte(identityUnresolvedPrefix), p.clearResolved)
 	if err != nil {
@@ -215,8 +220,27 @@ func (p *identityEvidencePass) orphans() ([]string, error) {
 			if errors.Is(err, storage.ErrUnreadableOutput) {
 				return nil // The primary scan recorded the unreadable row.
 			}
-			if err != nil || state != storage.OutputAbsent {
+			if err != nil || (!revoked && state != storage.OutputAbsent) {
 				return err
+			}
+			// Revoked ids are checked again by the sibling walk, which
+			// counts their stray rows.
+			matches, err := p.w.matchesIdentitySibling(id, suffix, !revoked)
+			if err != nil || !matches {
+				return err
+			}
+			if revoked {
+				code, _, err := p.w.readWithheld(suffix)
+				if err != nil {
+					return err
+				}
+				if code == identityRevelationRevoked {
+					p.restored[suffix] = &identityPassRestore{op: op}
+					return nil
+				}
+			}
+			if state != storage.OutputAbsent {
+				return nil
 			}
 			if err := p.w.commitPassOrphan(rev, op, id, p.at, revoked); err != nil {
 				return err
@@ -306,4 +330,57 @@ func (p *identityEvidencePass) clearResolved(key, _ []byte) error {
 	return p.step(func(rev storage.TopicRevision) error {
 		return p.w.clearPassUnresolved(rev, suffix)
 	})
+}
+
+type identityPassRestore struct {
+	op   *transaction.Outpoint
+	rows []string
+}
+
+// repairRestoredRows reconciles already-withheld pairs found by the rvo walk.
+// Scan each serving prefix once because a rollback can leave a v1 or serving
+// row without either an item or a reverse row.
+func (p *identityEvidencePass) repairRestoredRows() error {
+	if len(p.restored) == 0 {
+		return nil
+	}
+	for _, prefix := range []string{
+		identityItemPrefix, identityReversePrefix, identityKeyIndexPrefix, identityCertIndexPrefix,
+		identityBigPrefix, identityHandlePrefix, identityV2Prefix + "ord:", identityV2Prefix + "sub:",
+		identityV2Prefix + "crt:", identityV2Prefix + "ser:", identityV2Prefix + "att:",
+	} {
+		if err := scanPrefix(p.w.db, []byte(prefix), p.collectRestoredRow); err != nil {
+			return err
+		}
+	}
+	for _, restore := range p.restored {
+		if len(restore.rows) == 0 {
+			continue
+		}
+		if err := p.step(func(rev storage.TopicRevision) error {
+			return p.w.commitPassRestoredWithhold(rev, restore.op, restore.rows)
+		}); err != nil {
+			return err
+		}
+		p.result.SiblingsWithheld++
+	}
+	return nil
+}
+
+func (p *identityEvidencePass) collectRestoredRow(key, _ []byte) error {
+	if err := p.ctx.Err(); err != nil {
+		return err
+	}
+	row := string(key)
+	// Serving keys end in a 64-character txid, colon and vout.
+	start := strings.LastIndexByte(row, ':') - 64
+	if start <= 0 || row[start-1] != ':' {
+		return nil
+	}
+	suffix := row[start:]
+	if restore := p.restored[suffix]; restore != nil &&
+		(row == identityReversePrefix+suffix || isIdentityServingKey(row, suffix)) {
+		restore.rows = append(restore.rows, row)
+	}
+	return nil
 }

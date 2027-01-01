@@ -258,6 +258,8 @@ func assertIdentityEvidenceBootReports(t *testing.T, rt *nodeRuntime, state stri
 			require.Contains(t, w.Body.String(), `"identity_evidence":{"state":"`+state+`"}`)
 			require.NotContains(t, w.Body.String(), `"identity_rid_mismatch":`)
 			require.NotContains(t, w.Body.String(), `"permanently_unresolved":`)
+			require.NotContains(t, w.Body.String(), `"sweep_examined":`)
+			require.NotContains(t, w.Body.String(), `"cleanup_ids_cleaned":`)
 		}
 		if route == "/admin/doctor" {
 			require.Contains(t, w.Body.String(), `"identity_rid_mismatch":`)

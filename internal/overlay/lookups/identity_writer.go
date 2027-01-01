@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"strings"
+	"sync/atomic"
 
 	"github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
@@ -39,9 +40,12 @@ func newIdentityOutputNotLive(state storage.OutputState, cause error) *identityO
 }
 
 type identityWriter struct {
-	store *storage.Storage
-	db    *leveldb.DB
-	clock *identityClock
+	store               *storage.Storage
+	db                  *leveldb.DB
+	clock               *identityClock
+	cleanupSignal       chan struct{}
+	strayRVO            atomic.Uint64
+	beforeCleanupVerify func() // test hook, installed before starting the worker
 }
 
 // lookupIndexMu protects the registry and each writer's clock.
@@ -60,7 +64,7 @@ func newIdentityWriter(store *storage.Storage, db *leveldb.DB) (*identityWriter,
 	if err != nil {
 		return nil, err
 	}
-	writer := &identityWriter{store: store, db: db, clock: clock}
+	writer := &identityWriter{store: store, db: db, clock: clock, cleanupSignal: make(chan struct{}, 1)}
 	identityWriters[db] = writer
 	return writer, nil
 }
@@ -346,4 +350,40 @@ func (b *identityEvidenceBatch) Delete(key []byte) {
 	name := string(key)
 	b.found = b.found || strings.HasPrefix(name, identityRIDPrefix) || strings.HasPrefix(name, identityRVOPrefix) ||
 		strings.HasPrefix(name, identityGonePrefix) || strings.HasPrefix(name, identityPendingPrefix)
+}
+
+// deleteStaleIdentityV1Row deletes just the specified canonical v1 row. It is
+// called under lookupIndexMu and rechecks the current row and item.
+func (w *identityWriter) deleteStaleIdentityV1Row(op *transaction.Outpoint, key string, rev storage.TopicRevision) (bool, error) {
+	suffix := identityEvidenceSuffix(op.Txid, op.Index)
+	prefix := identityKeyIndexPrefix
+	if strings.HasPrefix(key, identityCertIndexPrefix) {
+		prefix = identityCertIndexPrefix
+	}
+	if !strings.HasPrefix(key, prefix) || !isIdentityServingKey(key, suffix) {
+		return false, nil
+	}
+	row, err := w.get(key)
+	if err != nil || row == nil {
+		return false, err
+	}
+	item, err := w.get(identityItemPrefix + suffix)
+	if err != nil {
+		return false, err
+	}
+	decoded := decodeIdentityRecord(item, suffix)
+	keys := make(identityKeySet, 2)
+	switch decoded.kind {
+	case identityRecordV1Kind:
+		keys.addV1(op, decoded.v1.IdentityKey, decoded.v1.CertifierKey)
+	case identityRecordV2Kind:
+		keys.addV1(op, decoded.v2.IdentityKey, decoded.v2.CertifierKey)
+	}
+	if _, matches := keys[key]; matches {
+		return false, nil
+	}
+	batch := new(leveldb.Batch)
+	batch.Delete([]byte(key))
+	err = w.commit(rev, batch)
+	return err == nil, err
 }

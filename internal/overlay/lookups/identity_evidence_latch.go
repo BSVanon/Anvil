@@ -9,12 +9,14 @@ import (
 
 type identityEvidenceLatch struct {
 	outcome atomic.Pointer[health.IdentityEvidenceStatus]
+	sweeps  atomic.Pointer[health.IdentitySweepCounts]
 }
 
 // RunIdentityEvidencePass reconciles evidence during exclusive daemon boot.
 // The caller must run it before making the engine available for writes.
 func (s *IdentityLookupService) RunIdentityEvidencePass(ctx context.Context) error {
 	s.evidencePass.outcome.Store(nil)
+	s.evidencePass.sweeps.Store(nil)
 	result, err := s.runEvidencePass(ctx)
 	state := health.IdentityEvidenceComplete
 	if err != nil {
@@ -48,7 +50,15 @@ func (s *IdentityLookupService) IdentityEvidenceStatus() health.IdentityEvidence
 	if outcome := s.evidencePass.outcome.Load(); outcome != nil {
 		status = *outcome
 	}
+	if counts := s.evidencePass.sweeps.Load(); counts != nil {
+		status.IdentitySweepCounts = *counts
+	}
+	status.CleanupIDsCleaned = s.cleanup.idsCleaned.Load()
+	status.CleanupSiblingsWithheld = s.cleanup.siblingsWithheld.Load()
+	status.CleanupTransient = s.cleanup.transient.Load()
+	status.CleanupMissingRevocation = s.cleanup.missingRevocation.Load()
 	status.RIDMismatch = identityRIDMismatch.Load()
+	status.StrayRVO = s.writer.strayRVO.Load()
 	snapshot, err := s.db.GetSnapshot()
 	if err != nil {
 		return status

@@ -42,6 +42,7 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 	}
 
 	var revoked []byte
+	var dirty bool
 	if id != "" && pending == nil {
 		revoked, err = w.get(identityGonePrefix + id)
 		if err != nil {
@@ -55,6 +56,7 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 		}
 		if next != nil {
 			batch.Put([]byte(identityDirtyPrefix+id), nil)
+			dirty = true
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -62,18 +64,19 @@ func (w *identityWriter) cleanupSpend(ctx context.Context, op *transaction.Outpo
 	}
 	switch {
 	case pending != nil && (id != "" || refused):
-		return w.commitResolvedSpend(rev, batch, op, id, at, false)
+		err = w.commitResolvedSpend(rev, batch, op, id, at, false)
 	case revoked != nil:
-		return w.commitWithEvidenceCleanup(rev, batch, op, true)
+		err = w.commitWithEvidenceCleanup(rev, batch, op, true)
 	default:
-		if err := w.commit(rev, batch); err != nil {
-			return err
-		}
-		if pending != nil {
+		err = w.commit(rev, batch)
+		if err == nil && pending != nil {
 			identitySpendUnresolved.Add(1)
 		}
-		return nil
 	}
+	if err == nil && dirty {
+		w.signalIdentityCleanup()
+	}
+	return err
 }
 
 // commitResolvedSpend extends a guarded batch only for one resolved pending
@@ -102,13 +105,16 @@ func (w *identityWriter) commitResolvedSpend(rev storage.TopicRevision, batch *l
 }
 
 // appendRevokedSiblings returns the first unprocessed key when another batch
-// is needed. Boot resumes there. The spend callback hands it to the worker.
+// is needed. A nil batch only finds the first sibling that needs withholding.
 func (w *identityWriter) appendRevokedSiblings(ctx context.Context, batch *leveldb.Batch, id, spentSuffix string, start []byte, liveOnly bool) ([]byte, int, error) {
 	prefix := identityRVOKey(id, "")
 	iter := w.db.NewIterator(util.BytesPrefix([]byte(prefix)), nil)
 	defer iter.Release()
 	withheld := 0
 	valid := iter.First()
+	if batch == nil && valid && w.beforeCleanupVerify != nil {
+		w.beforeCleanupVerify()
+	}
 	if start != nil {
 		valid = iter.Seek(start)
 	}
@@ -124,29 +130,89 @@ func (w *identityWriter) appendRevokedSiblings(ctx context.Context, batch *level
 		if !ok || identityEvidenceSuffix(op.Txid, op.Index) != suffix {
 			continue
 		}
-		if liveOnly {
-			state, err := w.store.OutputState(topics.IdentityTopicName, op)
-			if err != nil && !errors.Is(err, storage.ErrUnreadableOutput) {
-				return nil, 0, err
-			}
-			if state != storage.OutputLive {
-				continue
-			}
+		target := batch
+		if withheld == identitySpendSiblingLimit {
+			target = nil
 		}
-		code, _, err := w.readWithheld(suffix)
+		needed, err := w.appendRevokedSibling(target, op, id, suffix, liveOnly, batch != nil)
 		if err != nil {
 			return nil, 0, err
 		}
-		if code == identityRevelationRevoked {
+		if !needed {
 			continue
 		}
-		if withheld == identitySpendSiblingLimit {
+		if target == nil {
 			return append([]byte(nil), iter.Key()...), withheld, storage.WrapReadError(iter.Error())
-		}
-		if err := w.appendWithhold(batch, op, identityRevelationRevoked, false); err != nil {
-			return nil, 0, err
 		}
 		withheld++
 	}
 	return nil, withheld, storage.WrapReadError(iter.Error())
+}
+
+// appendRevokedSibling is shared by spend, boot and the runtime worker.
+func (w *identityWriter) appendRevokedSibling(batch *leveldb.Batch, op *transaction.Outpoint, id, suffix string, liveOnly, countStray bool) (bool, error) {
+	matches, err := w.matchesIdentitySibling(id, suffix, countStray)
+	if err != nil || !matches {
+		return false, err
+	}
+	code, _, err := w.readWithheld(suffix)
+	if err != nil || code == identityRevelationRevoked {
+		return false, err
+	}
+	if liveOnly {
+		state, err := w.store.OutputState(topics.IdentityTopicName, op)
+		if errors.Is(err, storage.ErrUnreadableOutput) {
+			return false, nil
+		}
+		if err != nil || state != storage.OutputLive {
+			return false, err
+		}
+	}
+	if batch == nil {
+		return true, nil
+	}
+	return true, w.appendWithhold(batch, op, identityRevelationRevoked, false)
+}
+
+// matchesIdentitySibling enforces the paired evidence rule in design R6-4.
+// Counting is disabled for the final read-only check, which re-walks the id.
+func (w *identityWriter) matchesIdentitySibling(id, suffix string, countStray bool) (bool, error) {
+	paired, _, err := readPairedIdentityRID(suffix, w.get)
+	if err == nil && paired != id && countStray {
+		w.strayRVO.Add(1)
+	}
+	return paired == id, err
+}
+
+// clearDirtyIdentity checks from the first sibling to catch rows behind the
+// cursor. The commit fences storage changes since the capture before the walk.
+func (w *identityWriter) clearDirtyIdentity(ctx context.Context, id string, rev storage.TopicRevision) ([]byte, bool, error) {
+	if !isIdentityHex(id, 64) {
+		return nil, false, errIdentityWriterRecord
+	}
+	next, _, err := w.appendRevokedSiblings(ctx, nil, id, "", nil, true)
+	if err != nil {
+		return nil, false, err
+	}
+	if next != nil {
+		return next, false, errIdentityDirtySiblingsRemain
+	}
+
+	lookupIndexMu.Lock()
+	defer lookupIndexMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	key := identityDirtyPrefix + id
+	body, err := w.get(key)
+	if err != nil || body == nil {
+		return nil, false, err
+	}
+	if err := w.requireDirtyRevocation(id); err != nil {
+		return nil, false, err
+	}
+	batch := new(leveldb.Batch)
+	batch.Delete([]byte(key))
+	err = w.commit(rev, batch)
+	return nil, err == nil, err
 }

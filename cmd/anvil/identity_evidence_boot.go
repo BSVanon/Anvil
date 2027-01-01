@@ -21,6 +21,14 @@ func (rt *nodeRuntime) reconcileIdentityEvidence(store *storage.Storage, db *lev
 	}
 	if err := run(service); err != nil {
 		warnStartupError(rt.logger, "identity evidence pass failed", err)
+	} else if service.IdentityEvidenceReady() {
+		ctx, cancel := context.WithCancel(context.Background())
+		service.RunIdentitySweeps(ctx)
+		done := service.StartIdentityCleanup(ctx)
+		rt.addCleanup(func() {
+			cancel()
+			<-done
+		})
 	}
 	rt.identityLookup = service
 }

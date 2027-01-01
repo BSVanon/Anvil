@@ -58,6 +58,7 @@ type IdentityLookupService struct {
 	meta   *overlay.MetaData
 
 	evidencePass identityEvidenceLatch
+	cleanup      identityCleanup
 }
 
 // NewIdentityLookupService constructs an Identity lookup on the engine's database.

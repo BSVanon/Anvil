@@ -20,7 +20,9 @@ import (
 func TestAdminDoctorIdentityEvidenceOperatorOnly(t *testing.T) {
 	inputs := doctor.Inputs{Configured: true, IdentityEvidence: func() health.IdentityEvidenceStatus {
 		return health.IdentityEvidenceStatus{
-			State: health.IdentityEvidenceComplete, CountsReadable: true, RIDMismatch: 37, Pending: 12,
+			State: health.IdentityEvidenceComplete, CountsReadable: true, RIDMismatch: 37, Pending: 12, StrayRVO: 4,
+			IdentitySweepCounts: health.IdentitySweepCounts{Examined: 300, Removed: 11, Transient: 1},
+			CleanupIDsCleaned:   3, CleanupSiblingsWithheld: 135, CleanupTransient: 2, CleanupMissingRevocation: 1,
 		}
 	}}
 	srv := NewServer(ServerConfig{AuthToken: "token", Admin: AdminConfig{Doctor: inputs}})
@@ -41,6 +43,13 @@ func TestAdminDoctorIdentityEvidenceOperatorOnly(t *testing.T) {
 	operatorRow := row(operator.Body.String())
 	require.EqualValues(t, 37, operatorRow.Fields["identity_rid_mismatch"])
 	require.EqualValues(t, 12, operatorRow.Fields["pending"])
+	for key, count := range map[string]int{
+		"sweep_examined": 300, "sweep_removed": 11, "sweep_transient": 1,
+		"cleanup_ids_cleaned": 3, "cleanup_siblings_withheld": 135,
+		"cleanup_transient": 2, "cleanup_missing_revocation": 1, "stray_rvo": 4,
+	} {
+		require.EqualValues(t, count, operatorRow.Fields[key], key)
+	}
 
 	scoped := fixture.call(t, caller, http.MethodGet, "/admin/doctor", nil)
 	require.Equal(t, http.StatusOK, scoped.status)
