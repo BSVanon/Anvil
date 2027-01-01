@@ -224,6 +224,27 @@ When enforcing its content-scope limits, the gateway scans the origin and latest
 keeps its `content_scope` in every mode, `"off"` included. On a `"scoped"` gateway the API
 host serves the sites' scope as well. See [Which Content the API Serves](content-serving.md).
 
+### Watch a site version
+
+Configure an origin in [`ops.watch_sites`](settings.md#v3110-site-watch-settings)
+to watch for changes to a site's content. Run `anvil watch status` for one
+line per site or `anvil watch status --json` for the operator API response.
+After reviewing the latest version, run `anvil watch ack <name> <outpoint>`
+with the site's name and latest content outpoint.
+
+The status code matches the operator doctor's `watch.site_version` row.
+An empty code means there is no additional condition. `not_tracked` means
+the tracker has no observation for the origin, and `tracker_error` means
+the read failed. `alert_undelivered` means the warning remains active
+because the webhook has yet to deliver it. `state_unwritten` means the
+version change could not be saved. `delivery_unwritten` means the webhook
+received the alert but its receipt could not be saved. `state_unsure` means
+the state file was replaced and its directory sync did not confirm durability.
+
+If every write to the data directory fails and the node restarts after
+observing a new version but before delivering its warning, that one pending
+warning can be lost.
+
 ## Site maps (ORDFS-compatible)
 
 When a site's pin-aware latest inscription has content type `ord-fs/json`, the

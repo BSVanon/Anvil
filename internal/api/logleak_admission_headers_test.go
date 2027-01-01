@@ -64,7 +64,7 @@ func logLeakAdmissionHeaders(path, method string, legacy, inner bool) logLeakHea
 		"/admin/adverts/revoke", "/admin/alerts/test", "/admin/boxes/resume", "/admin/boxes/suspend",
 		"/admin/channels/{id}/close", "/admin/channels/{id}/return", "/admin/ohttp/rotate", "/admin/push/remove",
 		"/admin/restart", "/admin/storage/delete", "/admin/storage/pull", "/admin/storage/upload",
-		"/admin/wallet/deposit", "/admin/wallet/withdraw", "/feeds/create", "/feeds/delete", "/feeds/issue",
+		"/admin/wallet/deposit", "/admin/wallet/withdraw", "/admin/watch/ack", "/feeds/create", "/feeds/delete", "/feeds/issue",
 		"/feeds/list", "/feeds/members", "/feeds/post", "/feeds/posts", "/feeds/revoke", "/feeds/rotate",
 		"/feeds/unpost", "/listMessages", "/member/requestForeignGASPNode", "/member/requestSyncResponse",
 		"/messages/session", "/pools/create", "/pools/delete", "/pools/fallback", "/pools/list", "/pools/publish",
@@ -112,7 +112,7 @@ func logLeakAdmissionHeaders(path, method string, legacy, inner bool) logLeakHea
 	case "/.well-known/bsv-channel/v1/status/{channelId}", "/admin/adverts", "/admin/boxes",
 		"/admin/brc105/recovery", "/admin/channels", "/admin/channels/{id}", "/admin/doctor", "/admin/node",
 		"/admin/ohttp", "/admin/push", "/admin/sites/{entry}/dns", "/admin/sites/{entry}/scope", "/admin/storage",
-		"/admin/storage/files", "/admin/topics", "/devices", "/find", "/list", "/permissions/quote":
+		"/admin/storage/files", "/admin/topics", "/admin/watch", "/devices", "/find", "/list", "/permissions/quote":
 		return (logLeakMethodHeaders{get: brc31Headers, post: brc31NosniffHeaders}).forMethod(method)
 	case "/f/{id}":
 		return (logLeakMethodHeaders{get: feedHeaders, post: nosniffHeaders}).forMethod(method)

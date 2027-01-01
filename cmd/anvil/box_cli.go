@@ -95,15 +95,33 @@ func boxAdminCall(cfg *config.Config, method, path string, body []byte) (map[str
 // boxAdminCallTimeout is boxAdminCall with the client's overall timeout set by
 // the caller, for the one command whose route can run longer than 10 seconds.
 func boxAdminCallTimeout(cfg *config.Config, timeout time.Duration, method, path string, body []byte) (map[string]any, error) {
+	response, err := boxAdminResponse(cfg, timeout, method, path, body)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	return decodeOperatorCLIResponse(response, method, path, false)
+}
+
+func boxAdminResponse(cfg *config.Config, timeout time.Duration, method, path string, body []byte) (*http.Response, error) {
 	if cfg.API.AuthToken == "" {
 		return nil, errors.New("api.auth_token is not set; the box commands use the operator token")
 	}
 	origin := "http://127.0.0.1" + normalizePort(cfg.Node.APIListen)
 	rememberOperatorNode(cfg)
-	return operatorCLIRequest(operatorLoopbackHTTP(timeout), cfg.API.AuthToken, method, origin, path, body, false)
+	return operatorCLIResponse(operatorLoopbackHTTP(timeout), cfg.API.AuthToken, method, origin, path, body)
 }
 
 func operatorCLIRequest(client *http.Client, token, method, origin, path string, body []byte, acceptPending bool) (map[string]any, error) {
+	response, err := operatorCLIResponse(client, token, method, origin, path, body)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	return decodeOperatorCLIResponse(response, method, path, acceptPending)
+}
+
+func operatorCLIResponse(client *http.Client, token, method, origin, path string, body []byte) (*http.Response, error) {
 	request, err := http.NewRequest(method, origin+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -119,7 +137,10 @@ func operatorCLIRequest(client *http.Client, token, method, origin, path string,
 		}
 		return nil, errors.New("the node did not answer; is it running?")
 	}
-	defer response.Body.Close()
+	return response, nil
+}
+
+func decodeOperatorCLIResponse(response *http.Response, method, path string, acceptPending bool) (map[string]any, error) {
 	var value map[string]any
 	if err := json.NewDecoder(io.LimitReader(response.Body, 64<<20)).Decode(&value); err != nil {
 		return nil, fmt.Errorf("%s %s answered %d without JSON", method, path, response.StatusCode)

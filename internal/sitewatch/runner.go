@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,13 @@ type Runner struct {
 	deliveryMu   sync.Mutex
 	deliveries   map[string]context.Context
 	deliveryDone chan struct{}
+
+	lastPass atomic.Pointer[passStatus]
+}
+
+type passStatus struct {
+	at       time.Time
+	complete bool
 }
 
 func NewRunner(store *Store, cfg RunnerConfig) *Runner {
@@ -107,6 +115,8 @@ func (r *Runner) Pass(parent context.Context) {
 	defer r.passMu.Unlock()
 	ctx, cancel := context.WithTimeout(parent, r.cfg.Interval/2)
 	defer cancel()
+	pass := passStatus{at: r.now().UTC()}
+	defer func() { r.lastPass.Store(&pass) }()
 	if ctx.Err() != nil {
 		return
 	}
@@ -114,17 +124,20 @@ func (r *Runner) Pass(parent context.Context) {
 		r.cfg.Logger.Warn("sitewatch state_unwritten")
 	}
 	budget := &passBudget{}
-	r.readLatest(ctx, parent, budget, r.view.Load().versions)
+	pass.complete = r.readLatest(ctx, parent, budget, r.view.Load().versions)
 
 	// Latest observations are already visible. Spend the remaining budget
 	// on the advisory history in site order.
 	for _, site := range r.view.Load().versions {
 		if !budget.available(ctx) {
+			pass.complete = false
 			break
 		}
 		details := (*r.details.Load())[site.Name]
 		if site.read.available && !details.historyComplete() {
-			r.publishDetails(site.Name, r.readHistory(ctx, budget, site, details))
+			details = r.readHistory(ctx, budget, site, details)
+			r.publishDetails(site.Name, details)
+			pass.complete = pass.complete && details.historyComplete()
 		}
 	}
 }
@@ -146,6 +159,26 @@ func (r *Runner) DoctorResults() []doctor.Result {
 		rows = append(rows, versionRow(version))
 	}
 	return rows
+}
+
+// StatusSnapshot reads the operator's version rows and the last pass outcome
+// without waiting for network reads or a write to disk.
+func (r *Runner) StatusSnapshot() ([]Version, time.Time, bool) {
+	pass := r.lastPass.Load()
+	versions := slices.Clone(r.rowSnapshot())
+	for i := range versions {
+		version := &versions[i]
+		row := versionRow(*version)
+		if row.Status == doctor.StatusSkipped {
+			version.State = Unavailable
+		}
+		version.Code = row.Code
+		version.Unacked = slices.Clone(version.Unacked)
+	}
+	if pass == nil {
+		return versions, time.Time{}, false
+	}
+	return versions, pass.at, pass.complete
 }
 
 func versionRow(version Version) doctor.Result {

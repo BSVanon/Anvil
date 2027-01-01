@@ -58,6 +58,8 @@ operation; it is not a request syntax.
 | `PATCH /admin/upgrade` | `{"enabled"?:bool,"delay_seconds"?:int}`; at least one field, delay 0 through 2,592,000 | 200: the same document as GET | 400; 409 `{"error","message","reason"?}` with `unit_unrecognized`, `unit_changed` or `unit_unchecked`; 413; 503 | `anvil upgrade auto on|off` |
 | `POST /admin/alerts/test` | optional `{"targets":["webhook"\|"ping"\|"fail",...]}`; 1 MiB, no unknown fields; duplicates collapse; no body or empty `targets` means every set target except `fail` | 200: `{"results":[{"target","sent","error"?},...]}` in the order webhook, ping, fail; `error` is a fixed code, never raw text or a URL | 400 `ERR_ALERT_TEST_INVALID`; 409 `ERR_ALERT_TEST_NOT_CONFIGURED` or `ERR_ALERT_TEST_RESTART_PENDING`; 413; 429 `ERR_ALERT_TEST_RATE` with `Retry-After` | `anvil alerts test [-target webhook\|ping\|fail]` |
 | `GET /admin/doctor` | — | 200: `healthy`, `checks`, `config_warnings`, `runtime_warnings` | — | `anvil doctor --no-fix --json` |
+| `GET /admin/watch` | — | 200: `{"sites":[...]}` | — | `anvil watch status --json` |
+| `POST /admin/watch/ack` | `{"name":"site.example","outpoint":"<txid>_<vout>"}` | 200: `{"acked":true,"durable":true|false}`, with `"already":true` on a repeat | 400 `ERR_WATCH_ACK_INVALID`, 404 `ERR_WATCH_UNKNOWN`, 409 `ERR_WATCH_ACK_STALE`, 500 `ERR_WATCH_STATE` | `anvil watch ack <name> <outpoint>` |
 | `PUT /admin/tx/{txid}` | raw transaction bytes; `content.tx_folder_max_bytes` (100 MB by default), and 32 MiB over BRC-31 | 200: `txid`, `status` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE` |
 | `POST /admin/tx` | `{"txs":["hex",...]}`; 128 MiB + 64 KiB JSON body, 1,000 items and 64 MiB decoded total; 32 MiB over BRC-31 | 200: array of `txid`, `status`; 403 after revocation also includes processed `results` | 400, 409, 413, 429, 503 | `anvil txfolder add FILE...` |
 | `GET /admin/tx/{txid}` | — | 200: `exists`, `size`, `verified` | 400, 409, 503 | `anvil txfolder check TXID` |
@@ -360,6 +362,51 @@ because a restart already under way stops the scheduled one.
 The self-restart runs only on Linux, where the upgrade-lock check reads
 `/proc/locks`. On any other system the node never restarts itself, and waiting
 settings wait for a manual restart.
+
+## Watched site versions
+
+Both watch routes require operator authentication. `GET /admin/watch` returns
+a `sites` array of version rows.
+
+```json
+{
+  "sites": [
+    {
+      "name": "site.example",
+      "origin": "<origin outpoint>",
+      "latest": "<latest content outpoint>",
+      "seq": 1,
+      "acked": "<acknowledged content outpoint>",
+      "unacked": ["<latest content outpoint>"],
+      "epoch": 1,
+      "state": "new_version",
+      "code": "",
+      "last_pass": "2026-12-31T16:00:00Z",
+      "complete": true,
+      "gateways": []
+    }
+  ]
+}
+```
+
+`state` is one of `baseline`, `acked`, `new_version`, `expired`, `reset` or
+`unavailable`. `code` matches the doctor's `watch.site_version` row. See the
+[code meanings](settings.md#v3110-site-watch-settings). `last_pass` is the UTC
+start time of the last reported pass, or `null` before the first pass.
+`complete` is false before the first pass and after an incomplete one.
+`gateways` is an empty array. With no configured watches, the response is
+`{"sites":[]}`, and a valid acknowledgement request returns `ERR_WATCH_UNKNOWN`.
+
+| Ack response | Meaning |
+| --- | --- |
+| 400 `ERR_WATCH_ACK_INVALID` | Supply valid JSON with only nonempty `name` and `outpoint` strings. The route body limit is 4 KiB. Signed requests also have a transport limit before authentication. |
+| 404 `ERR_WATCH_UNKNOWN` | The site has no configured version watch. |
+| 409 `ERR_WATCH_ACK_STALE` | The outpoint differs from the latest observed one. Read status again before acknowledging. |
+| 500 `ERR_WATCH_STATE` | The acknowledgement could not be saved. A failed write leaves the previous acknowledgement in effect. |
+
+A repeat of the current acknowledgement includes `"already":true`. With
+`"durable":false`, the acknowledgement took effect and the directory sync
+could not confirm that it will survive a restart.
 
 ## Watching a peer that goes silent
 

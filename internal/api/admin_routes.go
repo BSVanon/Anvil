@@ -36,6 +36,8 @@ func (s *Server) registerAdminRoutes(register routeRegistrar) {
 	register("GET /admin/doctor/overlay-completion", http.HandlerFunc(s.handleAdminOverlayCompletion))
 	register("POST /admin/doctor/overlay-completion", http.HandlerFunc(s.handleAdminOverlayCompletion))
 	register("POST /admin/alerts/test", http.HandlerFunc(s.handleAdminAlertTest))
+	register("GET /admin/watch", http.HandlerFunc(s.handleAdminWatch))
+	register("POST /admin/watch/ack", http.HandlerFunc(s.handleAdminWatchAck))
 	register("GET /admin/topics", http.HandlerFunc(s.handleAdminTopics))
 	register("PUT /admin/topics/{manager}", http.HandlerFunc(s.handleAdminTopicsPut))
 	register("DELETE /admin/topics/{manager}", http.HandlerFunc(s.handleAdminTopicsDelete))

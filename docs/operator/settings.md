@@ -451,6 +451,24 @@ independently. If several versions arrive within the minimum webhook
 interval, one POST can cover them. The body retains the same fields for
 every webhook, and the watch status shows the affected site and its epoch.
 
+Use `anvil watch status` to list watched versions, `anvil watch status --json`
+for the [operator API response](admin-api.md#watched-site-versions), and
+`anvil watch ack <name> <outpoint>` to acknowledge the latest observed version.
+
+| Status `code` | Meaning |
+| --- | --- |
+| Empty | The version state has no additional condition. |
+| `not_tracked` | The tracker has no observation for the origin. |
+| `tracker_error` | The tracker read failed or did not complete. |
+| `alert_undelivered` | The webhook has yet to deliver the warning and it remains active beyond the hold. |
+| `state_unwritten` | The version change is visible in memory and its write will be retried. |
+| `delivery_unwritten` | The webhook received the warning and the receipt write will be retried. |
+| `state_unsure` | The state file was replaced and its directory sync did not confirm durability. |
+
+If every write to the data directory fails and the node restarts after
+observing a new version but before delivering its warning, that one pending
+warning can be lost.
+
 ## v3.10.2 root observation key
 
 | Key | Default | Applies | Notes |

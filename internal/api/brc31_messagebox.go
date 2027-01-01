@@ -248,6 +248,10 @@ func (r *brc31StatusBuffer) flush(request *http.Request) {
 // before the auth middleware, which does not handle preflight.
 func brc31CORS(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions && (r.URL.Path == "/admin/watch" || r.URL.Path == "/admin/watch/ack") {
+			http.NotFound(w, r)
+			return
+		}
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", "*")
 		h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")

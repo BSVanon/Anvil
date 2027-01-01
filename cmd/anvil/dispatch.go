@@ -68,6 +68,9 @@ func dispatch(args []string) bool {
 	case "alerts":
 		cmdAlerts(args[1:])
 		return true
+	case "watch":
+		cmdWatch(args[1:])
+		return true
 	case "storage":
 		cmdStorage(args[1:])
 		return true

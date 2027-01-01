@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"sync/atomic"
 
+	"github.com/BSVanon/Anvil/internal/api"
 	"github.com/BSVanon/Anvil/internal/config"
 	"github.com/BSVanon/Anvil/internal/doctor"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
@@ -76,6 +77,13 @@ func (rt *nodeRuntime) wireWatch(tracker *ordtrack.Tracker) {
 func (rt *nodeRuntime) watchDoctor() []doctor.Result {
 	if runner := rt.watch.runner.Load(); runner != nil {
 		return runner.DoctorResults()
+	}
+	return nil
+}
+
+func (rt *nodeRuntime) adminWatch() api.AdminWatch {
+	if runner := rt.watch.runner.Load(); runner != nil {
+		return runner
 	}
 	return nil
 }

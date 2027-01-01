@@ -40,15 +40,17 @@ type versionRead struct {
 	trackerCode doctor.Code
 }
 
-func (r *Runner) readLatest(ctx, parent context.Context, budget *passBudget, sites []Version) {
+func (r *Runner) readLatest(ctx, parent context.Context, budget *passBudget, sites []Version) bool {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	results := make(chan versionRead, len(sites))
 	pending := make(map[string]Version, len(sites))
+	complete := true
 	for _, site := range sites {
 		if budget.take(ctx) && r.startRead(ctx, r.latestInFlight[site.Name], site, -1, results) {
 			pending[site.Name] = site
 		} else {
+			complete = false
 			r.observeVersion(parent, versionRead{site: site})
 		}
 	}
@@ -71,6 +73,7 @@ func (r *Runner) readLatest(ctx, parent context.Context, budget *passBudget, sit
 	for _, site := range pending {
 		r.observeVersion(parent, versionRead{site: site})
 	}
+	return complete && len(pending) == 0
 }
 
 func (r *Runner) observeVersion(parent context.Context, read versionRead) {

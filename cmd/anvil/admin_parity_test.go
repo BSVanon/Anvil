@@ -205,6 +205,7 @@ func TestAdminRoutesMatchRealCLICommandPaths(t *testing.T) {
 			t.Fatalf("route settings != config show\nroute: %#v\nCLI: %#v", route, cli)
 		}
 	})
+	t.Run("watch status", checkWatchCLIParity)
 	t.Run("sites", func(t *testing.T) {
 		cli := cliJSONValue(t, func() { cmdGatewaySite([]string{"list", "-config", configPath, "-json"}) })
 		if route := adminRouteValue(t, srv, cfg.API.AuthToken, "/admin/sites"); !reflect.DeepEqual(route, cli) {

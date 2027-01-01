@@ -153,7 +153,11 @@ func (s *Server) handleAdminSettingsPatch(w http.ResponseWriter, r *http.Request
 }
 
 func decodeAdminJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxAdminJSONBody)
+	return decodeAdminJSONLimit(w, r, dst, maxAdminJSONBody)
+}
+
+func decodeAdminJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.UseNumber()
 	decoder.DisallowUnknownFields()
