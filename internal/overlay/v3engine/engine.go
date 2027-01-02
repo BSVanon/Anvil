@@ -142,9 +142,10 @@ func (c countingLookup) GetMetaData() *overlay.MetaData { return c.inner.GetMeta
 // unwired (Advertiser field nil) until it implements all four methods;
 // setting it before then would break advertisement sync.
 type Config struct {
-	Storage      *anvilstorage.Storage
-	HeadersStore *headers.Store
-	LookupDB     *leveldb.DB
+	Storage            *anvilstorage.Storage
+	HeadersStore       *headers.Store
+	LookupDB           *leveldb.DB
+	OnMessageBoxLookup func(*lookups.MessageBoxLookupService)
 	// LookupIndexMarkerDir is the fallback directory if the output database cannot write a marker.
 	LookupIndexMarkerDir string
 	HostingURL           string

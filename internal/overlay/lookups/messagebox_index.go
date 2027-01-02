@@ -252,27 +252,36 @@ func (s *MessageBoxLookupService) CurrentHosts(identityKeyHex string) ([]string,
 
 // removeOutpoint deletes the record + its identityKey index entry.
 func (s *MessageBoxLookupService) removeOutpoint(txid *chainhash.Hash, vout uint32) error {
+	legacyKey, err := s.removeLegacyOutpoint(txid, vout)
+	if idx := s.publicIndex.Load(); err == nil && idx != nil {
+		idx.maintain(func() error { return idx.remove(&transaction.Outpoint{Txid: *txid, Index: vout}, legacyKey) })
+	}
+	return err
+}
+
+func (s *MessageBoxLookupService) removeLegacyOutpoint(txid *chainhash.Hash, vout uint32) ([]byte, error) {
 	lookupIndexMu.Lock()
 	defer lookupIndexMu.Unlock()
 	primary := itemKey(mbItemPrefix, txid, vout)
 	body, err := storage.ReadResult(s.db.Get(primary, nil))
 	if err != nil {
 		if errors.Is(err, leveldb.ErrNotFound) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("messagebox lookup: read for remove: %w", err)
+		return nil, fmt.Errorf("messagebox lookup: read for remove: %w", err)
 	}
 	var rec messageboxRecord
 	if err := json.Unmarshal(body, &rec); err != nil {
-		return s.db.Delete(primary, nil)
+		return nil, s.db.Delete(primary, nil)
 	}
+	key := mbIndexKey(rec.IdentityKey, rec.AdmittedAt, txid, vout)
 	batch := new(leveldb.Batch)
 	batch.Delete(primary)
-	batch.Delete(mbIndexKey(rec.IdentityKey, rec.AdmittedAt, txid, vout))
+	batch.Delete(key)
 	if err := s.db.Write(batch, nil); err != nil {
-		return fmt.Errorf("messagebox lookup: delete batch: %w", err)
+		return nil, fmt.Errorf("messagebox lookup: delete batch: %w", err)
 	}
-	return nil
+	return key, nil
 }
 
 // mbIndexKey produces

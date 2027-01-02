@@ -114,6 +114,7 @@ type MessageBoxLookupService struct {
 	docs                string
 	meta                *overlay.MetaData
 	recipientIndexReady atomic.Bool
+	publicIndex         atomic.Pointer[mbPublicIndex]
 }
 
 // NewMessageBoxLookupService constructs a MessageBox lookup against the
@@ -156,8 +157,11 @@ func (s *MessageBoxLookupService) OutputAdmittedByTopic(ctx context.Context, pay
 	if int(payload.OutputIndex) >= len(tx.Outputs) {
 		return lookupguard.ErrAdmissionVout
 	}
-	if present, err := hasBootAdmission(ctx, s.db, itemKey(mbItemPrefix, focusTxid, payload.OutputIndex)); present || err != nil {
+	if present, err := hasBootAdmission(ctx, s.db, itemKey(mbItemPrefix, focusTxid, payload.OutputIndex)); err != nil {
 		return err
+	} else if present {
+		s.maintainPublicAdmission(focusTxid, payload.OutputIndex)
+		return nil
 	}
 	out := tx.Outputs[payload.OutputIndex]
 	if out.LockingScript == nil {
@@ -169,9 +173,17 @@ func (s *MessageBoxLookupService) OutputAdmittedByTopic(ctx context.Context, pay
 		// here is non-fatal.
 		return nil
 	}
+	err = s.admitLegacyOutpoint(focusTxid, payload.OutputIndex, entry.IdentityKey, entry.Host)
+	if err == nil {
+		s.maintainPublicAdmission(focusTxid, payload.OutputIndex)
+	}
+	return err
+}
+
+func (s *MessageBoxLookupService) admitLegacyOutpoint(txid *chainhash.Hash, vout uint32, identityKey, host string) error {
 	lookupIndexMu.Lock()
 	defer lookupIndexMu.Unlock()
-	primary := itemKey(mbItemPrefix, focusTxid, payload.OutputIndex)
+	primary := itemKey(mbItemPrefix, txid, vout)
 	exists, err := storage.ReadResult(s.db.Has(primary, nil))
 	if err != nil {
 		return fmt.Errorf("messagebox lookup: check primary: %w", err)
@@ -179,10 +191,10 @@ func (s *MessageBoxLookupService) OutputAdmittedByTopic(ctx context.Context, pay
 	if exists {
 		return nil
 	}
-	beefBytes, _ := s.recordBEEFBytes(focusTxid)
+	beefBytes, _ := s.recordBEEFBytes(txid)
 	rec := messageboxRecord{
-		IdentityKey: strings.ToLower(entry.IdentityKey),
-		Host:        entry.Host,
+		IdentityKey: strings.ToLower(identityKey),
+		Host:        host,
 		AdmittedAt:  nowUnixNano(),
 		BEEFBytes:   beefBytes,
 	}
@@ -192,7 +204,7 @@ func (s *MessageBoxLookupService) OutputAdmittedByTopic(ctx context.Context, pay
 	}
 	batch := new(leveldb.Batch)
 	batch.Put(primary, body)
-	batch.Put(mbIndexKey(rec.IdentityKey, rec.AdmittedAt, focusTxid, payload.OutputIndex), nil)
+	batch.Put(mbIndexKey(rec.IdentityKey, rec.AdmittedAt, txid, vout), nil)
 	if err := s.db.Write(batch, nil); err != nil {
 		return fmt.Errorf("messagebox lookup: write index: %w", err)
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/overlay/gaspstatus"
 	"github.com/BSVanon/Anvil/internal/overlay/health"
 	"github.com/BSVanon/Anvil/internal/overlay/legacyshim"
+	"github.com/BSVanon/Anvil/internal/overlay/lookups"
 	anvilstorage "github.com/BSVanon/Anvil/internal/overlay/storage"
 	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/BSVanon/Anvil/internal/overlay/v3engine"
@@ -138,9 +139,12 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 		shipStore = federation.NewSHIPStorage(overlayDir.DB())
 		slapStore = federation.NewSLAPStorage(overlayDir.DB())
 		overlayConfig := &v3engine.Config{
-			Storage:              anvilStore,
-			HeadersStore:         headerStore,
-			LookupDB:             overlayDir.DB(),
+			Storage:      anvilStore,
+			HeadersStore: headerStore,
+			LookupDB:     overlayDir.DB(),
+			OnMessageBoxLookup: func(service *lookups.MessageBoxLookupService) {
+				rt.messageBoxLookup = service
+			},
 			IdentityLookup:       rt.identityLookup,
 			LookupIndexMarkerDir: ovDir,
 			HostingURL:           cfg.Node.PublicURL,
@@ -301,6 +305,12 @@ func (rt *nodeRuntime) wireOverlay(open ...anviloverlay.DirectoryOpener) {
 	rt.shipStore = shipStore
 	rt.slapStore = slapStore
 	rt.anvilStore = anvilStore
+}
+
+func (rt *nodeRuntime) startMessageBoxIndex() {
+	if rt.messageBoxLookup != nil {
+		rt.addCleanup(rt.messageBoxLookup.StartPublicAdvertIndex(rt.anvilStore))
+	}
 }
 
 func (rt *nodeRuntime) newOverlayBroadcaster(broadcaster *txrelay.Broadcaster) *txrelay.SDKBroadcaster {

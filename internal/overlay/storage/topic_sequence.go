@@ -162,8 +162,9 @@ func (s *Storage) CommitIfRevision(topic string, rev TopicRevision, batch *level
 	defer s.insertMu.Unlock()
 
 	keys := annotationBatchKeys{
-		batchPrefix: batchAnnotators.lookup(topic).prefix,
-		spendPrefix: spendAnnotators.lookup(topic).prefix,
+		batchPrefix:   batchAnnotators.lookup(topic).prefix,
+		spendPrefix:   spendAnnotators.lookup(topic).prefix,
+		derivedPrefix: derivedPrefixes.lookup(topic).prefix,
 	}
 	if err := batch.Replay(&keys); err != nil {
 		return false, err
@@ -191,13 +192,40 @@ func (s *Storage) CommitIfRevision(topic string, rev TopicRevision, batch *level
 }
 
 type annotationBatchKeys struct {
-	batchPrefix, spendPrefix string
-	invalid                  bool
+	batchPrefix, spendPrefix, derivedPrefix string
+	invalid                                 bool
 }
 
 func (k *annotationBatchKeys) Put(key, _ []byte) { k.Delete(key) }
 func (k *annotationBatchKeys) Delete(key []byte) {
 	allowed := (k.batchPrefix != "" && strings.HasPrefix(string(key), k.batchPrefix)) ||
-		(k.spendPrefix != "" && strings.HasPrefix(string(key), k.spendPrefix))
+		(k.spendPrefix != "" && strings.HasPrefix(string(key), k.spendPrefix)) ||
+		(k.derivedPrefix != "" && strings.HasPrefix(string(key), k.derivedPrefix))
 	k.invalid = k.invalid || !allowed
+}
+
+// CommitDerivedPage prepares and commits one bounded derived page with engine
+// mutations excluded. Use after optimistic revision retries are exhausted.
+// prepare must open a fresh view and must not call back into Storage.
+func (s *Storage) CommitDerivedPage(topic string, prepare func() (*leveldb.Batch, error)) error {
+	s.insertMu.Lock()
+	defer s.insertMu.Unlock()
+	if _, err := s.TopicSequence(topic); err != nil {
+		return err
+	}
+	batch, err := prepare()
+	if err != nil {
+		return err
+	}
+	keys := annotationBatchKeys{derivedPrefix: derivedPrefixes.lookup(topic).prefix}
+	if err := batch.Replay(&keys); err != nil {
+		return err
+	}
+	if keys.invalid {
+		return errAnnotationKey
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	return s.db.Write(batch, nil)
 }

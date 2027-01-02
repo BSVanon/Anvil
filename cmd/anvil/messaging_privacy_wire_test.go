@@ -17,7 +17,20 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/template/pushdrop"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/stretchr/testify/require"
+	"github.com/syndtr/goleveldb/leveldb"
 )
+
+func TestMessageBoxPublicIndexBootWiring(t *testing.T) {
+	n := newFaultNode(t, t.TempDir(), nil, true)
+	svc := n.rt.messageBoxLookup
+	require.NotNil(t, svc)
+	_, err := n.rt.overlayDir.DB().Get([]byte("lk_messagebox:public-index"), nil)
+	require.ErrorIs(t, err, leveldb.ErrNotFound)
+	n.rt.startMessageBoxIndex()
+	require.NoError(t, svc.OutputEvicted(t.Context(), &transaction.Outpoint{}))
+	require.Zero(t, svc.PublicAdvertIndexFailures())
+}
 
 // These exercise wireMessagingPrivacy (messaging_privacy.go): does it find
 // the real registered ls_messagebox service on a real engine, adapt it

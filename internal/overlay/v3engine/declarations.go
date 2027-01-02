@@ -61,7 +61,11 @@ var canonicalBuiltins = map[string]builtinSpec{
 	topics.MessageBoxTopicName: {topics.MessageBoxLookupServiceName, func(_ *Config, logger *slog.Logger) engine.TopicManager {
 		return topics.MessageBoxCanonical(logger)
 	}, func(cfg *Config) (engine.LookupService, error) {
-		return lookups.NewMessageBoxLookupService(cfg.LookupDB), nil
+		service := lookups.NewMessageBoxLookupService(cfg.LookupDB)
+		if cfg.OnMessageBoxLookup != nil {
+			cfg.OnMessageBoxLookup(service)
+		}
+		return service, nil
 	}},
 }
 

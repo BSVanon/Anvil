@@ -66,6 +66,12 @@ func (r *annotatorRegistry[F]) lookup(topic string) annotator[F] {
 
 var batchAnnotators annotatorRegistry[BatchAnnotator]
 var spendAnnotators annotatorRegistry[SpendAnnotator]
+var derivedPrefixes annotatorRegistry[struct{}]
+
+// RegisterDerivedPrefix authorizes revision-fenced writes without an engine hook.
+func RegisterDerivedPrefix(topic, keyPrefix string) {
+	derivedPrefixes.register(topic, keyPrefix, struct{}{})
+}
 
 // RegisterBatchAnnotator associates an admission hook with a topic and its row prefix.
 func RegisterBatchAnnotator(topic, keyPrefix string, fn BatchAnnotator) {

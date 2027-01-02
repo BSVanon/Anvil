@@ -22,6 +22,8 @@ func runNode() int {
 	rt.wireHeader()
 	rt.wireStores()
 	rt.wireServices()
+	// The public index rebuild runs after synchronous overlay boot repair.
+	rt.startMessageBoxIndex()
 	rt.wireHeartbeat()
 	rt.wireOps()
 	if rt.waitForShutdown() {
