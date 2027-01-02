@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/flightgroup"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,11 +32,11 @@ func TestResolveFlightCapacity(t *testing.T) {
 		synctest.Wait()
 		require.Nil(t, f)
 		require.Equal(t, ReasonBusy, reason)
-		require.Len(t, work.decisions.entries, 64)
+		require.Equal(t, 64, work.decisions.Len())
 		require.Empty(t, unexpected)
 		release()
 		synctest.Wait()
-		require.Empty(t, work.decisions.entries)
+		require.Zero(t, work.decisions.Len())
 	})
 }
 
@@ -57,7 +58,7 @@ func TestResolveFlightJoinLimit(t *testing.T) {
 			f, reason := work.joinDecision(Request{MaxRevocationAge: time.Second}, time.Second, run)
 			require.Empty(t, reason)
 			require.Same(t, first, f)
-			_, ok := f.wait(ctx)
+			_, ok := f.Wait(ctx)
 			require.False(t, ok)
 		}
 		f, reason := work.joinDecision(Request{}, time.Second, run)
@@ -86,7 +87,7 @@ func TestResolveWaiterPermits(t *testing.T) {
 			}
 			release()
 			synctest.Wait()
-			require.Empty(t, work.decisions.entries)
+			require.Zero(t, work.decisions.Len())
 		}
 		permit, reason := work.acquireWaiter()
 		require.Nil(t, permit)
@@ -95,7 +96,7 @@ func TestResolveWaiterPermits(t *testing.T) {
 		// A caller already holding a permit can rerun while the pool is full.
 		f, reason := work.joinDecision(Request{}, time.Second, run)
 		require.Empty(t, reason)
-		result, ok := f.wait(t.Context())
+		result, ok := f.Wait(t.Context())
 		require.True(t, ok)
 		require.Equal(t, OutcomeFound, result.Outcome)
 		require.Len(t, work.waiters, 1024)
@@ -182,17 +183,17 @@ func TestResolveOutpointFlights(t *testing.T) {
 		require.Same(t, fresh, flights.start(outpoint, true, run))
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, ok := regular.wait(ctx)
+		_, ok := regular.Wait(ctx)
 		require.False(t, ok)
 		require.Same(t, regular, flights.start(outpoint, false, run))
 		release()
-		for i, f := range []*flight[int]{regular, fresh, other} {
-			value, ok := f.wait(t.Context())
+		for i, f := range []*flightgroup.Flight[int]{regular, fresh, other} {
+			value, ok := f.Wait(t.Context())
 			require.True(t, ok)
 			require.Equal(t, i+1, value)
 		}
 		require.Empty(t, unexpected)
-		value, ok := flights.start(outpoint, false, func() int { return 4 }).wait(t.Context())
+		value, ok := flights.start(outpoint, false, func() int { return 4 }).Wait(t.Context())
 		require.True(t, ok)
 		require.Equal(t, 4, value)
 	})
@@ -239,7 +240,7 @@ func testResolveExits(t *testing.T, check func(*testing.T, func())) {
 func TestResolveDecisionFlightExit(t *testing.T) {
 	testResolveExits(t, func(t *testing.T, exit func()) {
 		work := newResolveWork()
-		checkResolveFlightExit(t, exit, Result{Outcome: OutcomeFound}, func(run func() Result) *flight[Result] {
+		checkResolveFlightExit(t, exit, Result{Outcome: OutcomeFound}, func(run func() Result) *flightgroup.Flight[Result] {
 			f, reason := work.joinDecision(Request{}, time.Second, run)
 			require.Empty(t, reason)
 			return f
@@ -254,17 +255,17 @@ func TestResolveDecisionFlightExit(t *testing.T) {
 			require.Empty(t, reason)
 			require.NotNil(t, f)
 		}
-		require.Len(t, work.decisions.entries, 64)
+		require.Equal(t, 64, work.decisions.Len())
 	})
 }
 
 func TestResolveOutpointFlightExit(t *testing.T) {
 	testResolveExits(t, func(t *testing.T, exit func()) {
 		var flights outpointFlights[int]
-		checkResolveFlightExit(t, exit, 42, func(run func() int) *flight[int] {
+		checkResolveFlightExit(t, exit, 42, func(run func() int) *flightgroup.Flight[int] {
 			return flights.start("output.0", false, run)
 		})
-		require.Empty(t, flights.calls.entries)
+		require.Zero(t, flights.calls.Len())
 	})
 }
 
@@ -303,7 +304,7 @@ func TestResolveChildCallExit(t *testing.T) {
 	})
 }
 
-func checkResolveFlightExit[T any](t *testing.T, exit func(), value T, start func(func() T) *flight[T]) {
+func checkResolveFlightExit[T any](t *testing.T, exit func(), value T, start func(func() T) *flightgroup.Flight[T]) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -313,10 +314,10 @@ func checkResolveFlightExit[T any](t *testing.T, exit func(), value T, start fun
 	first := start(func() T { <-stop; exit(); return value })
 	require.NotNil(t, first)
 	finished := make(chan resolveWaitResult[T], 3)
-	for _, f := range []*flight[T]{first, start(func() T { return value }), start(func() T { return value })} {
+	for _, f := range []*flightgroup.Flight[T]{first, start(func() T { return value }), start(func() T { return value })} {
 		require.Same(t, first, f)
 		go func() {
-			value, ok := f.wait(ctx)
+			value, ok := f.Wait(ctx)
 			finished <- resolveWaitResult[T]{value, ok}
 		}()
 	}
@@ -330,7 +331,7 @@ func checkResolveFlightExit[T any](t *testing.T, exit func(), value T, start fun
 	}
 	retry := start(func() T { return value })
 	require.NotSame(t, first, retry)
-	got, ok := retry.wait(ctx)
+	got, ok := retry.Wait(ctx)
 	require.True(t, ok)
 	require.Equal(t, value, got)
 }

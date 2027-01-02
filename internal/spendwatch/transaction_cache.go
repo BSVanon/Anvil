@@ -32,6 +32,8 @@ type TransactionHeightSource interface {
 // TransactionWithHeightSource fetches a parsed transaction and establishes
 // its script height in the same source walk. The node wiring uses it so height
 // verification never adds another provider call.
+// Success requires a node-proven mined height or UnminedTransactionHeight
+// from a known-unmined status.
 type TransactionWithHeightSource interface {
 	TransactionWithHeight(context.Context, string) (*transaction.Transaction, uint32, error)
 }
@@ -108,6 +110,7 @@ func (c *CachedTransactionSource) Tx(ctx context.Context, txid string) (*transac
 	})
 	select {
 	case <-ctx.Done():
+		trackDetachedCacheFlight(ctx, result)
 		return nil, ctx.Err()
 	case got := <-result:
 		if got.Err != nil {
@@ -146,6 +149,7 @@ func (c *CachedTransactionSource) TransactionHeight(ctx context.Context, txid st
 	})
 	select {
 	case <-ctx.Done():
+		trackDetachedCacheFlight(ctx, result)
 		return 0, ctx.Err()
 	case got := <-result:
 		if got.Err != nil {

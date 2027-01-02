@@ -39,6 +39,7 @@ type answer struct {
 	agreeing  int
 	source    SourceStatus
 	checkedAt time.Time
+	chain     *ChainObservation
 }
 
 // limiter spaces every lookup a Watcher starts, polls and one-shot checks

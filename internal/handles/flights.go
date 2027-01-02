@@ -2,8 +2,9 @@ package handles
 
 import (
 	"context"
-	"sync"
 	"time"
+
+	"github.com/BSVanon/Anvil/internal/flightgroup"
 )
 
 const (
@@ -20,7 +21,7 @@ const (
 // resolveWork is shared by the node's resolver calls.
 type resolveWork struct {
 	waiters   chan struct{}
-	decisions flightGroup[Request, Result]
+	decisions flightgroup.Group[Request, Result]
 	children  childSlots
 	focus     chan struct{}
 }
@@ -44,9 +45,9 @@ func (w *resolveWork) acquireWaiter() (release func(), reason Reason) {
 
 // joinDecision uses the validated, effective age as part of the key. The
 // callback owns the decision's deadline and runs only for a newly created flight.
-func (w *resolveWork) joinDecision(req Request, age time.Duration, decide func() Result) (*flight[Result], Reason) {
+func (w *resolveWork) joinDecision(req Request, age time.Duration, decide func() Result) (*flightgroup.Flight[Result], Reason) {
 	req.MaxRevocationAge = age
-	f := w.decisions.start(req, maxResolveFlights, maxFlightJoins, decide)
+	f := w.decisions.Start(req, maxResolveFlights, maxFlightJoins, decide)
 	if f == nil {
 		return nil, ReasonBusy
 	}
@@ -89,76 +90,11 @@ func runChild[T any](ctx context.Context, slots childSlots, call func(context.Co
 		return zero, false
 	}
 	childCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), childCallTimeout)
-	f := &flight[T]{done: make(chan struct{})}
-	go func() {
-		defer func() {
-			_ = recover()
-			cancel()
-			<-slots
-			close(f.done)
-		}()
-		f.value = call(childCtx)
-		f.returned = true
-	}()
-	return f.wait(ctx)
-}
-
-type flight[T any] struct {
-	done     chan struct{}
-	value    T
-	returned bool
-	joins    int // cumulative admissions, including the first, under the group lock
-}
-
-func (f *flight[T]) wait(ctx context.Context) (T, bool) {
-	select {
-	case <-f.done:
-		if f.returned && ctx.Err() == nil {
-			return f.value, true
-		}
-	case <-ctx.Done():
-	}
-	var zero T
-	return zero, false
-}
-
-type flightGroup[K comparable, T any] struct {
-	mu      sync.Mutex
-	entries map[K]*flight[T]
-}
-
-// start joins an existing flight or starts the callback for a new one. Zero
-// disables a limit. A refused admission leaves the table untouched.
-func (g *flightGroup[K, T]) start(key K, maxFlights, maxJoins int, run func() T) *flight[T] {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if f := g.entries[key]; f != nil {
-		if maxJoins > 0 && f.joins >= maxJoins {
-			return nil
-		}
-		f.joins++
-		return f
-	}
-	if maxFlights > 0 && len(g.entries) >= maxFlights {
-		return nil
-	}
-	if g.entries == nil {
-		g.entries = make(map[K]*flight[T])
-	}
-	f := &flight[T]{done: make(chan struct{}), joins: 1}
-	g.entries[key] = f
-	go func() {
-		defer func() {
-			_ = recover()
-			g.mu.Lock()
-			delete(g.entries, key)
-			close(f.done)
-			g.mu.Unlock()
-		}()
-		f.value = run()
-		f.returned = true
-	}()
-	return f
+	f := flightgroup.Launch(func() T { return call(childCtx) }, func() {
+		cancel()
+		<-slots
+	})
+	return f.Wait(ctx)
 }
 
 type outpointKey struct {
@@ -169,9 +105,9 @@ type outpointKey struct {
 // outpointFlights shares a watcher call until it returns. Each resolver uses
 // one group, keyed by canonical outpoint and the regular or fresh check mode.
 type outpointFlights[T any] struct {
-	calls flightGroup[outpointKey, T]
+	calls flightgroup.Group[outpointKey, T]
 }
 
-func (g *outpointFlights[T]) start(outpoint string, fresh bool, call func() T) *flight[T] {
-	return g.calls.start(outpointKey{outpoint: outpoint, fresh: fresh}, 0, 0, call)
+func (g *outpointFlights[T]) start(outpoint string, fresh bool, call func() T) *flightgroup.Flight[T] {
+	return g.calls.Start(outpointKey{outpoint: outpoint, fresh: fresh}, 0, 0, call)
 }

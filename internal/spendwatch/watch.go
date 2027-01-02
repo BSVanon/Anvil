@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/BSVanon/Anvil/internal/chainnet"
+	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/netguard"
 	"github.com/BSVanon/Anvil/internal/txsource"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"golang.org/x/sync/singleflight"
 )
 
 // Defaults and fixed bounds.
@@ -62,6 +62,13 @@ type Config struct {
 	// Source verifies the named source transaction and reports the accepted
 	// network state used by CheckDetailed. Poll-only watchers may leave it nil.
 	Source SourceChecker
+	// Chain enables chain observations for detailed checks.
+	Chain func() (headers.TipRef, error)
+	// WalkSlots optionally limits running detailed walks. Pass an open buffered
+	// channel whose capacity is the limit, or nil for no limit. Only a flight
+	// leader takes a slot, and it holds it until its dependencies return. A
+	// stuck dependency keeps its slot, so distinct walks answer busy at capacity.
+	WalkSlots chan struct{}
 	// UnspentTTL controls how long a verified unspent answer is cached.
 	UnspentTTL time.Duration
 	// UnconfirmedTTL controls how long an unconfirmed spent answer is cached.
@@ -91,9 +98,11 @@ type Watcher struct {
 	providers      *txsource.Providers // nil: the built-in client alone
 	names          []string
 	source         SourceChecker
+	chain          func() (headers.TipRef, error)
+	walkSlots      chan struct{}
 	unspentTTL     time.Duration
 	unconfirmedTTL time.Duration
-	flight         singleflight.Group
+	detailedFlights
 
 	mu        sync.Mutex
 	watched   map[string]*watch
@@ -167,6 +176,8 @@ func New(cfg Config) *Watcher {
 		providers:      cfg.Providers,
 		names:          names,
 		source:         cfg.Source,
+		chain:          cfg.Chain,
+		walkSlots:      cfg.WalkSlots,
 		unspentTTL:     cfg.UnspentTTL,
 		unconfirmedTTL: cfg.UnconfirmedTTL,
 		watched:        make(map[string]*watch),
@@ -353,26 +364,6 @@ func (w *Watcher) dispatch(key, spendingTxid string) {
 	for _, fn := range fns {
 		fn(key, spendingTxid)
 	}
-}
-
-// remember caches a lookup's answer within the cache's bound.
-func (w *Watcher) remember(key string, ans answer) {
-	c := cached{ans: ans}
-	if !ans.spent {
-		c.expires = time.Now().Add(w.unspentTTL)
-	} else if !ans.confirmed || ans.provider != txsource.WhatsOnChain {
-		c.expires = time.Now().Add(w.unconfirmedTTL)
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if _, ok := w.cache[key]; !ok {
-		w.cacheKeys = append(w.cacheKeys, key)
-		for len(w.cacheKeys) > maxCached {
-			delete(w.cache, w.cacheKeys[0])
-			w.cacheKeys = w.cacheKeys[1:]
-		}
-	}
-	w.cache[key] = c
 }
 
 // NormalizeOutpoint is the watcher's own outpoint key for "txid_vout" or

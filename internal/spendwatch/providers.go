@@ -263,9 +263,9 @@ func (w *Watcher) spentStatus(ctx context.Context, name, txid string, vout uint3
 }
 
 // verify checks a claimed spend with the Verifier, failing closed without
-// one. It returns as soon as ctx ends, with ctx's error, even when the
-// Verifier's transaction source does not itself honour ctx; the Verifier
-// then finishes in the background. A Verifier that panics fails the check.
+// one. A chain-bound walk waits for the Verifier to return. Other walks may
+// return on cancellation while the Verifier finishes in the background.
+// A Verifier that panics fails the check.
 func (w *Watcher) verify(ctx context.Context, outpoint, spender string) (int, error) {
 	if w.verifier == nil {
 		return -1, errNoVerifier
@@ -287,7 +287,7 @@ func (w *Watcher) verify(ctx context.Context, outpoint, spender string) (int, er
 	select {
 	case got := <-done:
 		return got.vin, got.err
-	case <-ctx.Done():
+	case <-verificationWaitCancellation(ctx):
 		return -1, ctx.Err()
 	}
 }

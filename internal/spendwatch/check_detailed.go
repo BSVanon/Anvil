@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/flightgroup"
+	"github.com/BSVanon/Anvil/internal/headers"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"golang.org/x/sync/singleflight"
@@ -17,6 +19,7 @@ const (
 
 	ReasonRateLimited        = "rate_limited"
 	ReasonTimeout            = "timeout"
+	ReasonBusy               = "busy"
 	ReasonSourceNotFound     = "source_not_found"
 	ReasonNotEnoughProviders = "not_enough_providers"
 	ReasonProvidersDisagree  = "providers_disagree"
@@ -26,6 +29,7 @@ var ErrNoSuchOutput = errors.New("no such output")
 
 const (
 	sharedDetailedCheckTimeout  = 8 * time.Second
+	chainBoundCheckTimeout      = 9 * time.Second
 	checkWithoutDeadlineTimeout = 30 * time.Second
 )
 
@@ -64,6 +68,14 @@ type DetailedResult struct {
 	Reason            string
 	CheckedAt         time.Time
 	Cached            bool
+	Chain             *ChainObservation
+}
+
+// ChainObservation brackets one detailed provider walk. At retains its
+// monotonic clock reading and precedes the End read.
+type ChainObservation struct {
+	Start, End headers.TipRef
+	At         time.Time
 }
 
 // Check retains the watcher contract used by certificate and version tracking.
@@ -95,6 +107,10 @@ func (w *Watcher) Check(ctx context.Context, outpoint string) (spent bool, spend
 
 // CheckDetailed resolves the public spent-status contract. Concurrent checks
 // for one outpoint share the same source verification and provider walk.
+// Each caller can leave when its context ends. An optional WalkSlots permit
+// belongs to the shared walk until its dependencies have returned.
+// With Chain or WalkSlots set, callers without a deadline get the walk's
+// timeout duration as their wait limit.
 func (w *Watcher) CheckDetailed(ctx context.Context, outpoint string) (DetailedResult, error) {
 	key, txid, vout, ok := normalize(outpoint)
 	if !ok {
@@ -106,21 +122,14 @@ func (w *Watcher) CheckDetailed(ctx context.Context, outpoint string) (DetailedR
 		return detailedAnswer(c.ans, true), nil
 	}
 
-	// The shared walk outlives any one caller, so it runs detached, with the
-	// callers' log-quiet mark (internal/logquiet): quiet callers and others
-	// never share a walk, so neither's lines take the other's level.
-	sharedBase := logquiet.Detached(ctx)
-	result := w.flight.DoChan(flightKey(ctx, key), func() (interface{}, error) {
-		sharedCtx, cancel := context.WithTimeout(sharedBase, sharedDetailedCheckTimeout)
-		defer cancel()
+	return w.detailedWalk(ctx, flightKey(ctx, key), func(sharedCtx context.Context) (DetailedResult, error) {
 		if c, hit, err := w.cached(sharedCtx, key); err != nil {
-			return nil, err
+			return DetailedResult{}, err
 		} else if hit && detailedCacheHit(c) {
 			return detailedAnswer(c.ans, true), nil
 		}
 		return w.checkDetailed(sharedCtx, key, txid, vout)
 	})
-	return awaitDetailed(ctx, result)
 }
 
 // CheckDetailedFresh is CheckDetailed without the answer cache: it always
@@ -136,13 +145,74 @@ func (w *Watcher) CheckDetailedFresh(ctx context.Context, outpoint string) (Deta
 	if err := ctx.Err(); err != nil {
 		return unknownResult(ReasonTimeout), nil
 	}
-	sharedBase := logquiet.Detached(ctx)
-	result := w.flight.DoChan("fresh:"+flightKey(ctx, key), func() (interface{}, error) {
-		sharedCtx, cancel := context.WithTimeout(sharedBase, sharedDetailedCheckTimeout)
-		defer cancel()
+	return w.detailedWalk(ctx, "fresh:"+flightKey(ctx, key), func(sharedCtx context.Context) (DetailedResult, error) {
 		return w.checkDetailed(sharedCtx, key, txid, vout)
 	})
-	return awaitDetailed(ctx, result)
+}
+
+type detailedFlights struct {
+	flight  singleflight.Group
+	slotted flightgroup.Group[string, singleflight.Result]
+}
+
+func (w *Watcher) detailedWalk(ctx context.Context, key string, walk func(context.Context) (DetailedResult, error)) (DetailedResult, error) {
+	if w.walkSlots == nil {
+		result := w.startDetailedWalk(ctx, key, walk)
+		return w.awaitDetailed(ctx, result)
+	}
+
+	base := logquiet.Detached(ctx)
+	f := w.slotted.Start(key, 0, 0, func() singleflight.Result {
+		select {
+		case w.walkSlots <- struct{}{}:
+		default:
+			return singleflight.Result{Val: unknownResult(ReasonBusy)}
+		}
+		defer func() { <-w.walkSlots }()
+		var pending walkCacheWork
+		defer pending.Wait()
+		sharedCtx, cancel := w.detailedWalkContext(context.WithValue(base, walkCacheWorkKey{}, &pending))
+		defer cancel()
+		var result singleflight.Result
+		result.Val, result.Err = walk(sharedCtx)
+		return result
+	})
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, w.detailedTimeout())
+		defer cancel()
+	}
+	r, ok := f.Wait(ctx)
+	if !ok {
+		return unknownResult(ReasonTimeout), nil
+	}
+	got, err := detailedFlightResult(r)
+	got.Chain = copyObservation(got.Chain)
+	return got, err
+}
+
+func (w *Watcher) startDetailedWalk(ctx context.Context, key string, walk func(context.Context) (DetailedResult, error)) <-chan singleflight.Result {
+	return w.flight.DoChan(key, func() (interface{}, error) {
+		// The walk outlives individual callers and keeps their log-quiet mark.
+		base := logquiet.Detached(ctx)
+		sharedCtx, cancel := w.detailedWalkContext(base)
+		defer cancel()
+		return walk(sharedCtx)
+	})
+}
+
+func (w *Watcher) detailedWalkContext(base context.Context) (context.Context, context.CancelFunc) {
+	if w.chain != nil || w.walkSlots != nil {
+		base = context.WithValue(base, walkCompletionKey{}, true)
+	}
+	return context.WithTimeout(base, w.detailedTimeout())
+}
+
+func (w *Watcher) detailedTimeout() time.Duration {
+	if w.chain != nil {
+		return chainBoundCheckTimeout
+	}
+	return sharedDetailedCheckTimeout
 }
 
 // flightKey is the singleflight key for outpoint key: log-quiet callers
@@ -154,26 +224,56 @@ func flightKey(ctx context.Context, key string) string {
 	return key
 }
 
-func awaitDetailed(ctx context.Context, result <-chan singleflight.Result) (DetailedResult, error) {
+func (w *Watcher) awaitDetailed(ctx context.Context, result <-chan singleflight.Result) (DetailedResult, error) {
+	bounded := w.chain != nil || w.walkSlots != nil
+	if bounded {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, w.detailedTimeout())
+			defer cancel()
+		}
+	}
 	select {
 	case <-ctx.Done():
 		return unknownResult(ReasonTimeout), nil
 	case r := <-result:
-		if r.Err != nil {
-			if errors.Is(r.Err, ErrNoSuchOutput) {
-				return DetailedResult{}, ErrNoSuchOutput
+		got, err := detailedFlightResult(r)
+		if bounded {
+			if ctx.Err() != nil {
+				return unknownResult(ReasonTimeout), nil
 			}
-			return unknownFromError(r.Err), nil
+			got.Chain = copyObservation(got.Chain)
 		}
-		return r.Val.(DetailedResult), nil
+		return got, err
 	}
+}
+
+func detailedFlightResult(r singleflight.Result) (DetailedResult, error) {
+	if r.Err != nil {
+		if errors.Is(r.Err, ErrNoSuchOutput) {
+			return DetailedResult{}, ErrNoSuchOutput
+		}
+		return unknownFromError(r.Err), nil
+	}
+	return r.Val.(DetailedResult), nil
 }
 
 func (w *Watcher) checkDetailed(ctx context.Context, key, txid string, vout uint32) (DetailedResult, error) {
 	if w.source == nil {
 		return unknownResult(ReasonSourceNotFound), nil
 	}
+	var start headers.TipRef
+	var startErr error
+	if w.chain != nil {
+		start, startErr = w.chain()
+		if err := ctx.Err(); err != nil {
+			return DetailedResult{}, err
+		}
+	}
 	sourceTx, sourceStatus, err := w.source(ctx, txid)
+	if w.chain != nil && ctx.Err() != nil {
+		return DetailedResult{}, ctx.Err()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return DetailedResult{}, ctx.Err()
@@ -188,15 +288,25 @@ func (w *Watcher) checkDetailed(ctx context.Context, key, txid string, vout uint
 	}
 
 	ans, err := w.resolve(ctx, key, txid, vout, 2)
+	if w.chain != nil {
+		at := time.Now()
+		end, endErr := w.chain()
+		if startErr == nil && endErr == nil {
+			ans.chain = &ChainObservation{Start: start, End: end, At: at}
+		}
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+	}
 	if err != nil {
-		return unknownFromError(err), nil
+		return observedUnknown(unknownFromError(err), ans.chain), nil
 	}
 	if !ans.spent {
 		if ans.agreeing < 2 {
-			return unknownResult(ReasonNotEnoughProviders), nil
+			return observedUnknown(unknownResult(ReasonNotEnoughProviders), ans.chain), nil
 		}
 		if sourceStatus != SourceMempool && sourceStatus != SourceMined {
-			return unknownResult(ReasonSourceNotFound), nil
+			return observedUnknown(unknownResult(ReasonSourceNotFound), ans.chain), nil
 		}
 		ans.source = sourceStatus
 	}
@@ -223,7 +333,7 @@ func detailedCacheHit(c cached) bool {
 }
 
 func detailedAnswer(ans answer, cached bool) DetailedResult {
-	result := DetailedResult{CheckedAt: ans.checkedAt, Cached: cached}
+	result := DetailedResult{CheckedAt: ans.checkedAt, Cached: cached, Chain: copyObservation(ans.chain)}
 	if ans.spent {
 		result.Status = StatusSpent
 		result.SpentBy = &SpentBy{TxID: ans.txid, Vin: ans.vin, Confirmed: ans.confirmed}
@@ -232,6 +342,19 @@ func detailedAnswer(ans answer, cached bool) DetailedResult {
 	result.Status = StatusUnspent
 	result.Source = ans.source
 	result.ProvidersAgreeing = ans.agreeing
+	return result
+}
+
+func copyObservation(observation *ChainObservation) *ChainObservation {
+	if observation == nil {
+		return nil
+	}
+	copy := *observation
+	return &copy
+}
+
+func observedUnknown(result DetailedResult, observation *ChainObservation) DetailedResult {
+	result.Chain = observation
 	return result
 }
 

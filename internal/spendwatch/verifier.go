@@ -75,6 +75,11 @@ func ScriptVerifier(source TransactionSource, chains ...chaintracker.ChainTracke
 		if source == nil {
 			return -1, fmt.Errorf("transaction source is unavailable")
 		}
+		source := source
+		if bound, ok := source.(*chainBoundSource); ok {
+			source = bound.forVerification()
+			ctx = context.WithValue(ctx, walkCompletionKey{}, true)
+		}
 		op, err := transaction.OutpointFromString(outpoint)
 		if err != nil {
 			return -1, fmt.Errorf("invalid revocation outpoint")
@@ -166,7 +171,7 @@ func fetchVerificationTransaction(ctx context.Context, source TransactionSource,
 	select {
 	case result := <-done:
 		return result.tx, result.err
-	case <-ctx.Done():
+	case <-verificationWaitCancellation(ctx):
 		if work.abandon() {
 			return nil, ctx.Err()
 		}
@@ -206,7 +211,7 @@ func fetchVerificationTransactionWithHeight(ctx context.Context, source Transact
 	select {
 	case result := <-done:
 		return result.tx, result.height, result.err
-	case <-ctx.Done():
+	case <-verificationWaitCancellation(ctx):
 		if work.abandon() {
 			return nil, 0, ctx.Err()
 		}
@@ -235,7 +240,7 @@ func fetchVerificationHeight(ctx context.Context, source TransactionHeightSource
 	select {
 	case result := <-done:
 		return result.height, result.err
-	case <-ctx.Done():
+	case <-verificationWaitCancellation(ctx):
 		if work.abandon() {
 			return 0, ctx.Err()
 		}
