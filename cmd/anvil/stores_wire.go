@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"log/slog"
 	"path/filepath"
@@ -65,10 +66,18 @@ func (rt *nodeRuntime) wireStores() {
 		log.Printf("topic rule signers applied: %d", n)
 	}
 
+	sweepCtx, stopSweep := context.WithCancel(context.Background())
+	sweepDone := make(chan struct{})
 	go func() { // ephemeral envelope sweeper + durable capacity check
+		defer close(sweepDone)
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
+		for {
+			select {
+			case <-sweepCtx.Done():
+				return
+			case <-ticker.C:
+			}
 			if n := envStore.ExpireEphemeral(); n > 0 {
 				logger.Info("expired ephemeral envelopes", "count", n)
 			}
@@ -79,6 +88,8 @@ func (rt *nodeRuntime) wireStores() {
 			}
 		}
 	}()
+	// Cleanups run in reverse order, so the sweeper exits before the store closes.
+	rt.addCleanup(func() { stopSweep(); <-sweepDone })
 
 	// Point-to-point messaging (BRC-33)
 	msgDir := filepath.Join(cfg.Node.DataDir, "messages")
