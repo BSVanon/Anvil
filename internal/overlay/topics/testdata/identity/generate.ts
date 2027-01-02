@@ -22,7 +22,7 @@ if (values.locale !== undefined && locale !== values.locale) {
   throw new Error(`expected locale ${values.locale}, got ${locale}; set LC_ALL before starting Node`)
 }
 const profileVariants = [
-  'unicode-en-us', 'danish-aa', 'handle', 'lowercase',
+  'unicode-en-us', 'danish-aa', 'handle', 'handle-username', 'lowercase',
   'short-type', 'repeated-fields', 'repeated-keyring'
 ]
 const variants = ['published', 'label', 'zero-type', 'mixed-order', 'neither-order',
@@ -31,6 +31,7 @@ if (hexPath === undefined || revealedPath === undefined || !variants.includes(va
   throw new Error('expected two output paths and an optional fixture variant')
 }
 const mixedOrder = ['mixed-order', 'neither-order', 'duplicate-field'].includes(variant)
+const isHandle = variant === 'handle' || variant === 'handle-username'
 const label = variant === 'label' ? 'Label' : mixedOrder ? 'a-field' : 'label'
 let revealed: Record<string, string> = { display: 'Sample café', [label]: '✓ example' }
 let hidden = variant === 'truncated-utf8' ? '�' : 'hidden'
@@ -42,11 +43,12 @@ if (variant === 'unicode-en-us') {
 } else if (variant === 'lowercase') {
   revealed = { zeta: 'Sample café', alpha: '✓ example' }
   hidden = 'beta'
-} else if (variant === 'handle') {
+} else if (isHandle) {
   // BRC-169 §4.1 defines the two handle-certificate fields.
   revealed = { handle: 'example', domain: 'example.test' }
+  if (variant === 'handle-username') revealed.userName = 'Sample café'
 }
-const fields = variant === 'handle' ? revealed : { ...revealed, [hidden]: 'Unrevealed test field' }
+const fields = isHandle ? revealed : { ...revealed, [hidden]: 'Unrevealed test field' }
 if (mixedOrder) {
   // The equivalent spellings compare equal but must stay distinct and in this order.
   Object.assign(fields, { 'é': 'Composed field', 'e\u0301': 'Decomposed field', 'A_field': 'Punctuation' })
@@ -54,12 +56,12 @@ if (mixedOrder) {
 let type = Utils.toBase64(Array(32).fill(variant === 'zero-type' ? 0 : 1))
 if (variant === 'short-type') {
   type = 'AQ==' // Deliberately outside the BRC-52 §Primitive Types 32-byte width.
-} else if (variant === 'handle') {
+} else if (isHandle) {
   type = 'XgCFdUfxEcI+3xtDjsIuSAjMl5EwzCUjsQc45ds1lC8=' // BRC-169 §4.5
 }
 const master = await MasterCertificate.issueCertificateForSubject(
   certifier, publicKey, fields, type,
-  async () => variant === 'mixed-order' || variant === 'handle'
+  async () => variant === 'mixed-order' || isHandle
     ? '01' + '23'.repeat(31) + '.253'
     : '0'.repeat(64) + '.0'
 )

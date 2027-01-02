@@ -33,7 +33,8 @@ The field-order vectors include two certificates that verify in the SDK and
 fall outside Anvil's supported order. Node with ICU 78.3 in `en-US` signs
 `display, ℏ, ḥ` (U+210F, then U+1E25). In `da-DK` it signs
 `display, hidden, aa`. The BRC-169 §4.1 handle certificates admit with
-`domain, handle` in either locale. The `lowercase` vector admits with
+`domain, handle` in either locale. The `handle-username` vector adds the
+revealed `userName` field from Anvil's launch profile. The `lowercase` vector admits with
 `alpha, beta, zeta` in both UTF-8 byte and CLDR root order.
 
 The SDK verifies the `AQ==` short-type vector. Anvil refuses that signature.
@@ -77,6 +78,7 @@ commands in the same built SDK directory before removing it.
   LC_ALL=da_DK.UTF-8 node --disable-warning=ExperimentalWarning generate.ts "$fixture_dir/d-3.0-4-profile-boundary-danish-aa.hex" "$fixture_dir/d-3.0-4-profile-boundary-danish-aa.json" danish-aa --locale da-DK
   LC_ALL=en_US.UTF-8 node --disable-warning=ExperimentalWarning generate.ts "$fixture_dir/handle-en-us.hex" "$fixture_dir/handle-en-us.json" handle --locale en-US
   LC_ALL=da_DK.UTF-8 node --disable-warning=ExperimentalWarning generate.ts "$fixture_dir/handle-da-dk.hex" "$fixture_dir/handle-da-dk.json" handle --locale da-DK
+  LC_ALL=en_US.UTF-8 node --disable-warning=ExperimentalWarning generate.ts "$fixture_dir/handle-username.hex" "$fixture_dir/handle-username.json" handle-username --locale en-US
   for variant in lowercase short-type repeated-fields repeated-keyring; do
     LC_ALL=en_US.UTF-8 node --disable-warning=ExperimentalWarning generate.ts "$fixture_dir/$variant.hex" "$fixture_dir/$variant.json" "$variant" --locale en-US
   done

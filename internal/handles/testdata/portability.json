@@ -1,0 +1,38 @@
+{
+  "en_US.UTF-8": {
+    "locale": "en-US",
+    "fieldOrders": [["domain", "handle"], ["domain", "handle", "userName"]],
+    "certificates": {
+      "handle-en-us": {"sha256": "de622bf69158c2a3d74f7db65c514cadd251edcfbcb4906d9b8e886064c5556b", "verified": true},
+      "handle-da-dk": {"sha256": "747877c7abf47158bc3950f9c51b7340b73b74c95b0d87f2d73d304dd73cf553", "verified": true},
+      "handle-username": {"sha256": "1caa7968b8b7ed98f1fae8aa7fd0092cd4f0abf2981a102b40b46f967270a851", "verified": true}
+    }
+  },
+  "da_DK.UTF-8": {
+    "locale": "da-DK",
+    "fieldOrders": [["domain", "handle"], ["domain", "handle", "userName"]],
+    "certificates": {
+      "handle-en-us": {"sha256": "de622bf69158c2a3d74f7db65c514cadd251edcfbcb4906d9b8e886064c5556b", "verified": true},
+      "handle-da-dk": {"sha256": "747877c7abf47158bc3950f9c51b7340b73b74c95b0d87f2d73d304dd73cf553", "verified": true},
+      "handle-username": {"sha256": "1caa7968b8b7ed98f1fae8aa7fd0092cd4f0abf2981a102b40b46f967270a851", "verified": true}
+    }
+  },
+  "sv_SE.UTF-8": {
+    "locale": "sv-SE",
+    "fieldOrders": [["domain", "handle"], ["domain", "handle", "userName"]],
+    "certificates": {
+      "handle-en-us": {"sha256": "de622bf69158c2a3d74f7db65c514cadd251edcfbcb4906d9b8e886064c5556b", "verified": true},
+      "handle-da-dk": {"sha256": "747877c7abf47158bc3950f9c51b7340b73b74c95b0d87f2d73d304dd73cf553", "verified": true},
+      "handle-username": {"sha256": "1caa7968b8b7ed98f1fae8aa7fd0092cd4f0abf2981a102b40b46f967270a851", "verified": true}
+    }
+  },
+  "tr_TR.UTF-8": {
+    "locale": "tr-TR",
+    "fieldOrders": [["domain", "handle"], ["domain", "handle", "userName"]],
+    "certificates": {
+      "handle-en-us": {"sha256": "de622bf69158c2a3d74f7db65c514cadd251edcfbcb4906d9b8e886064c5556b", "verified": true},
+      "handle-da-dk": {"sha256": "747877c7abf47158bc3950f9c51b7340b73b74c95b0d87f2d73d304dd73cf553", "verified": true},
+      "handle-username": {"sha256": "1caa7968b8b7ed98f1fae8aa7fd0092cd4f0abf2981a102b40b46f967270a851", "verified": true}
+    }
+  }
+}

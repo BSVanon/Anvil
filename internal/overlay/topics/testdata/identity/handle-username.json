@@ -1,0 +1,16 @@
+{
+  "txid": "a6ea897de09d9c6291a7a709b676b1bde8dcd97e489c4f4bd25ca6a24baf2b1e",
+  "locale": "en-US",
+  "type": "XgCFdUfxEcI+3xtDjsIuSAjMl5EwzCUjsQc45ds1lC8=",
+  "fieldOrder": [
+    "domain",
+    "handle",
+    "userName"
+  ],
+  "certificateVerified": true,
+  "revealed": {
+    "handle": "example",
+    "domain": "example.test",
+    "userName": "Sample café"
+  }
+}
