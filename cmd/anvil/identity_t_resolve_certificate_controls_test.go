@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"sync/atomic"
 	"testing"
 
@@ -33,38 +34,41 @@ func TestIdentityTAdmittedCertificateControls(t *testing.T) {
 		{"RT-25", identityTLaunchProcess, identityTTarget, "candidate before read faults", false, []string{"RR6"}},
 		{"RT-25", identityTLaunchHTTP, identityTTarget, "candidate before read faults", false, []string{"RR6"}},
 	} {
-		for _, mutation := range []string{"resigned fields", "signature byte"} {
+		production := control.id == "RT-17" || control.id == "RT-22" || control.id == "RT-24" ||
+			control.id == "RT-25" && control.subject == identityTLaunchProcess
+		fieldMutation := "resigned fields"
+		if production {
+			fieldMutation = "missing userName"
+		}
+		for _, mutation := range []string{fieldMutation, "signature byte"} {
 			t.Run(control.id+"/"+control.subject+"/"+control.label+"/"+mutation, func(t *testing.T) {
 				tc, ok := cases[control.id]
 				require.True(t, ok)
 				var firstCall, injected atomic.Bool
 				registration := identityTRegistrationFactory()
 				factory := func(f *identityTResolveFixture) identityTResolveSubject {
-					resolver := registration(f)
-					var freshReplacement *certificates.VerifiableCertificate
-					if control.id == "RT-17" {
-						q := f.query(control.handle)
-						good := resolver.resolve(t.Context(), q)
-						require.Equal(t, identityTFound, good.outcome)
-						freshReplacement = identityTMutateControlCertificate(t, f, q, good.certificate, mutation)
+					matches := func(q identityTResolveRequest) bool {
+						return q.handle == control.handle && q.value == control.value && firstCall.CompareAndSwap(false, true)
 					}
+					if production {
+						node := identityTNodeResolver(f).(identityTNodeSubject)
+						return identityTHoldTestAdapter(func(ctx context.Context, q identityTResolveRequest) identityTResolveResult {
+							call := node
+							if matches(q) {
+								call.mutate = func(body []byte) []byte {
+									injected.Store(true)
+									return identityTMutateResolveBytes(t, body, mutation)
+								}
+							}
+							return call.resolve(ctx, q)
+						})
+					}
+					resolver := registration(f)
 					return identityTHoldTestAdapter(func(ctx context.Context, q identityTResolveRequest) identityTResolveResult {
-						mutate := q.handle == control.handle && q.value == control.value && firstCall.CompareAndSwap(false, true)
+						mutate := matches(q)
 						got := resolver.resolve(ctx, q)
-						if f.freshEvidence != nil {
-							f.freshEvidence.valueSelected(q)
-							at, err := f.freshEvidence.check(ctx, q.value)
-							if err != nil {
-								return identityTResolveResult{outcome: identityTUnavailable}
-							}
-							got.checkedAt = at
-						}
 						if mutate && got.outcome == identityTFound {
-							replacement := freshReplacement
-							if replacement == nil {
-								replacement = identityTMutateControlCertificate(t, f, q, got.certificate, mutation)
-							}
-							got.certificate = replacement
+							got.certificate = identityTMutateControlCertificate(t, f, q, got.certificate, mutation)
 							injected.Store(true)
 						}
 						return got
@@ -82,6 +86,15 @@ func TestIdentityTAdmittedCertificateControls(t *testing.T) {
 					result = identityTRunLaunchCase(t, tc, control.subject, identityTLaunchSlots[tc.id])
 				}
 				require.True(t, injected.Load(), "the first matching response must be Found and carry the mutation")
+				if production {
+					require.ErrorContains(t, result, control.label+" returned a certificate different from admitted output 0")
+					invalid := control.label + " returned a certificate with an invalid signature"
+					if mutation == "signature byte" {
+						require.ErrorContains(t, result, invalid)
+					} else {
+						require.NotContains(t, result.Error(), invalid)
+					}
+				}
 				observed, err := faultClassify(result, tc.rules)
 				require.NoError(t, err)
 				require.Len(t, observed, len(control.rules), "the first-call mutation was accepted or hit an unexpected control: %v", result)
@@ -113,4 +126,25 @@ func identityTMutateControlCertificate(t *testing.T, f *identityTResolveFixture,
 	require.NotEqual(t, admitted.Fields, resigned.Fields)
 	require.NotEqual(t, admitted.Signature, resigned.Signature)
 	return resigned
+}
+
+func identityTMutateResolveBytes(t *testing.T, body []byte, mutation string) []byte {
+	t.Helper()
+	var cert certificates.VerifiableCertificate
+	require.NoError(t, json.Unmarshal(body, &cert))
+	require.NoError(t, cert.Verify(t.Context()))
+	if mutation == "missing userName" {
+		signature := bytes.Clone(cert.Signature)
+		_, present := cert.Keyring["userName"]
+		require.True(t, present)
+		delete(cert.Keyring, "userName")
+		require.NoError(t, cert.Verify(t.Context()))
+		require.Equal(t, signature, []byte(cert.Signature))
+	} else {
+		cert.Signature[len(cert.Signature)-1] ^= 1
+		require.Error(t, cert.Verify(t.Context()))
+	}
+	damaged, err := json.Marshal(&cert)
+	require.NoError(t, err)
+	return damaged
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/BSVanon/Anvil/internal/logaddr"
 	"github.com/BSVanon/Anvil/internal/logquiet"
 	"github.com/BSVanon/Anvil/internal/ordtrack"
+	"github.com/BSVanon/Anvil/internal/overlay/provenance"
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/BSVanon/Anvil/internal/spv"
 	"github.com/bsv-blockchain/go-sdk/transaction"
@@ -210,7 +211,14 @@ func (s *trackSource) fetchBEEF(ctx context.Context, txid string) (beef []byte, 
 		if f, ok := s.fetcher.(interface {
 			FetchBEEFQuiet(context.Context, string) ([]byte, string, error)
 		}); ok {
-			beef, _, err = f.FetchBEEFQuiet(logquiet.Detached(ctx), txid)
+			// Detached keeps only the quiet mark. Preserve the caller's
+			// requester, if any, without inheriting its deadline.
+			requester, marked := provenance.RequesterFrom(ctx)
+			proofCtx := logquiet.Detached(ctx)
+			if marked {
+				proofCtx = provenance.WithRequester(proofCtx, requester)
+			}
+			beef, _, err = f.FetchBEEFQuiet(proofCtx, txid)
 			return beef, err
 		}
 	}

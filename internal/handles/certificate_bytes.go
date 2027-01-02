@@ -7,7 +7,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/auth/certificates"
 )
 
-// IsLaunchHandleSchema reports whether the revealed field names are servable.
+// IsLaunchHandleSchema reports whether the signed field names are servable.
 func IsLaunchHandleSchema(revealed map[string]string) bool {
 	_, domain := revealed["domain"]
 	_, handle := revealed["handle"]

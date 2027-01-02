@@ -1,14 +1,21 @@
 package handles
 
 import (
+	"context"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/BSVanon/Anvil/internal/overlay/overlaytest"
+	"github.com/BSVanon/Anvil/internal/overlay/storage"
+	"github.com/BSVanon/Anvil/internal/overlay/topics"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 	"github.com/stretchr/testify/require"
+	"github.com/syndtr/goleveldb/leveldb"
 )
 
 func TestResolvePartialKeyring(t *testing.T) {
@@ -104,4 +111,47 @@ func repeatLastCertificate(f *resolveFixture, copies int) {
 		f.txs[row.Outpoint] = tx
 		f.view.Rows = append(f.view.Rows, row)
 	}
+}
+
+func TestResolveSharedRevocationAcrossSubjects(t *testing.T) {
+	f := newResolveFixture(t)
+	rev := point(1)
+	key := f.row(2, 1, false, rev)
+	f.rowWithField(3, 2, rev, "profile", false)
+
+	f.resolve(ReasonAmbiguousBinding)
+	require.Equal(t, []bool{false}, f.calls[key])
+}
+
+func TestResolveC8RefusedRow(t *testing.T) {
+	f := newResolveFixture(t)
+	raw, err := os.ReadFile("../overlay/topics/testdata/identity/neither-order.hex")
+	require.NoError(t, err)
+	vector, err := transaction.NewTransactionFromHex(strings.TrimSpace(string(raw)))
+	require.NoError(t, err)
+	tx := overlaytest.SpendingTx(t, vector.Outputs[0])
+	_, verdict := topics.CheckIdentityOutput(t.Context(), tx, 0)
+	require.Equal(t, topics.Refused, verdict.Kind)
+
+	// A stale candidate points at a real stored output that fails revalidation.
+	db, err := leveldb.OpenFile(t.TempDir(), nil)
+	require.NoError(t, err)
+	defer db.Close()
+	beef, err := transaction.NewBeefFromTransaction(tx)
+	require.NoError(t, err)
+	store := storage.New(db)
+	require.NoError(t, store.InsertOutputs(t.Context(), topics.IdentityTopicName, tx.TxID(), []uint32{0}, nil, beef, nil))
+	snap, err := db.GetSnapshot()
+	require.NoError(t, err)
+	defer snap.Release()
+	f.view.Rows = []CandidateRow{{Outpoint: transaction.Outpoint{Txid: *tx.TxID()}}}
+	cfg := f.config()
+	cfg.ReadFocus = func(_ context.Context, _ DecisionSnapshot, topic string, op *transaction.Outpoint, opts storage.FocusOptions) (storage.Focus, error) {
+		return storage.ReadFocusView(snap, topic, op, opts)
+	}
+	f.r, err = New(cfg)
+	require.NoError(t, err)
+	f.resolve(ReasonPeersUnconfirmed)
+	require.EqualValues(t, 1, f.r.nonconforming.Load())
+	require.Empty(t, f.calls)
 }
