@@ -19,7 +19,7 @@ const (
 	identityWithheldPrefix   = identityV2Prefix + "wth:"
 	identityNotCurrentPrefix = identityV2Prefix + "nc:"
 	identityTombstonePrefix  = identityPrefix + "gone:"
-	identityHandleType       = "XgCFdUfxEcI+3xtDjsIuSAjMl5EwzCUjsQc45ds1lC8=" // BRC-169 §4.5
+	identityHandleType       = handles.CertificateType
 )
 
 type identityKeySet map[string][]byte

@@ -15,7 +15,7 @@ import (
 	"github.com/libsv/go-p2p/wire"
 )
 
-type revocationWatcher interface {
+type RevocationWatcher interface {
 	CheckDetailed(context.Context, string) (spendwatch.DetailedResult, error)
 	CheckDetailedFresh(context.Context, string) (spendwatch.DetailedResult, error)
 }
@@ -52,7 +52,7 @@ type revocationFact struct {
 }
 
 type revocationReader struct {
-	watcher revocationWatcher
+	watcher RevocationWatcher
 	spender spendwatch.TransactionWithHeightSource
 	headers revocationHeaders
 	now     func() time.Time

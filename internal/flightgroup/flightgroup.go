@@ -55,17 +55,28 @@ type Group[K comparable, T any] struct {
 // Start joins an existing flight or starts the callback for a new one. Zero
 // disables a limit. A refused admission leaves the table untouched.
 func (g *Group[K, T]) Start(key K, maxFlights, maxJoins int, run func() T) *Flight[T] {
+	f, _, _ := g.StartContext(context.Background(), key, maxFlights, maxJoins, run)
+	return f
+}
+
+// StartContext checks the waiter's context under the admission lock. It returns
+// the context error for cancellation and a nil flight for a capacity refusal.
+// The bool reports a join, and the context does not control the callback.
+func (g *Group[K, T]) StartContext(ctx context.Context, key K, maxFlights, maxJoins int, run func() T) (*Flight[T], bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
 	if f := g.entries[key]; f != nil {
 		if maxJoins > 0 && f.joins >= maxJoins {
-			return nil
+			return nil, false, nil
 		}
 		f.joins++
-		return f
+		return f, true, nil
 	}
 	if maxFlights > 0 && len(g.entries) >= maxFlights {
-		return nil
+		return nil, false, nil
 	}
 	if g.entries == nil {
 		g.entries = make(map[K]*Flight[T])
@@ -78,7 +89,7 @@ func (g *Group[K, T]) Start(key K, maxFlights, maxJoins int, run func() T) *Flig
 		close(f.done)
 		g.mu.Unlock()
 	})
-	return f
+	return f, false, nil
 }
 
 // Len reports the number of in-flight keys.

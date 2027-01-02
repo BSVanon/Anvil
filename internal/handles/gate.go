@@ -23,6 +23,8 @@ type snapshotSource interface {
 // DecisionSnapshot supplies the resolver's public reads from one pinned view.
 type DecisionSnapshot interface {
 	Candidates(context.Context, Request) (CandidateView, error)
+	// SelectAdvert applies SelectMessageBoxHost in index order to the public
+	// page with limits of 32 visible, 256 hidden, and 1,024 private rows.
 	SelectAdvert(context.Context, string) (AdvertChoice, error)
 	PublicAdmissionSeq(string) (uint64, error)
 	Release()
@@ -43,9 +45,9 @@ type CandidateView struct {
 
 // AdvertChoice records the selected public advert and its scan status.
 type AdvertChoice struct {
-	Outpoint  transaction.Outpoint
-	Host      string
-	Truncated bool
+	Outpoint            transaction.Outpoint
+	Host                string
+	NotReady, Truncated bool
 }
 
 type decisionView struct {
@@ -96,13 +98,21 @@ func readDecisionView(ctx context.Context, snap DecisionSnapshot, req Request, s
 			return decisionView{}, readErrorReason(ctx)
 		}
 	}
-	if view.identitySeq, err = snap.PublicAdmissionSeq(topics.IdentityTopicName); err != nil {
-		return decisionView{}, readErrorReason(ctx)
-	}
-	if view.messageBoxSeq, err = snap.PublicAdmissionSeq(topics.MessageBoxTopicName); err != nil {
-		return decisionView{}, readErrorReason(ctx)
+	if reason := view.readSequences(ctx, snap); reason != "" {
+		return decisionView{}, reason
 	}
 	return view, ""
+}
+
+func (v *decisionView) readSequences(ctx context.Context, snap DecisionSnapshot) Reason {
+	var err error
+	if v.identitySeq, err = snap.PublicAdmissionSeq(topics.IdentityTopicName); err != nil {
+		return readErrorReason(ctx)
+	}
+	if v.messageBoxSeq, err = snap.PublicAdmissionSeq(topics.MessageBoxTopicName); err != nil {
+		return readErrorReason(ctx)
+	}
+	return ""
 }
 
 func (g returnGate) readView(ctx context.Context, req Request, subject string) (decisionView, Reason) {
@@ -135,7 +145,7 @@ func (g returnGate) await(ctx context.Context, work *resolveWork, req Request, a
 		if ctx.Err() != nil {
 			return unavailable(ReasonTimeout)
 		}
-		flight, reason = work.startDecision(req, age, true, decideFresh)
+		flight, reason = work.startDecision(ctx, req, age, true, decideFresh)
 		if reason != "" {
 			return unavailable(reason)
 		}

@@ -29,6 +29,7 @@ type resolveWork struct {
 	decisions flightgroup.Group[decisionFlightKey, Result]
 	children  childSlots
 	focus     chan struct{}
+	selected  func(Request, bool)
 }
 
 func newResolveWork() *resolveWork {
@@ -51,14 +52,21 @@ func (w *resolveWork) acquireWaiter() (release func(), reason Reason) {
 // joinDecision uses the validated, effective age as part of the key. The
 // callback owns the decision's deadline and runs only for a newly created flight.
 func (w *resolveWork) joinDecision(req Request, age time.Duration, decide func() Result) (*flightgroup.Flight[Result], Reason) {
-	return w.startDecision(req, age, false, decide)
+	return w.startDecision(context.Background(), req, age, false, decide)
 }
 
-func (w *resolveWork) startDecision(req Request, age time.Duration, fresh bool, decide func() Result) (*flightgroup.Flight[Result], Reason) {
-	req.MaxRevocationAge = age
-	f := w.decisions.Start(decisionFlightKey{req, fresh}, maxResolveFlights, maxFlightJoins, decide)
+func (w *resolveWork) startDecision(ctx context.Context, req Request, age time.Duration, fresh bool, decide func() Result) (*flightgroup.Flight[Result], Reason) {
+	key := decisionFlightKey{req, fresh}
+	key.request.MaxRevocationAge = age
+	f, joined, err := w.decisions.StartContext(ctx, key, maxResolveFlights, maxFlightJoins, decide)
+	if err != nil {
+		return nil, ReasonTimeout
+	}
 	if f == nil {
 		return nil, ReasonBusy
+	}
+	if w.selected != nil {
+		w.selected(req, joined)
 	}
 	return f, ""
 }
