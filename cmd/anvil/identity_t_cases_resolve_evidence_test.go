@@ -201,8 +201,8 @@ func identityTRollbackResolve(f *identityTResolveFixture) error {
 	if held != nil {
 		return errors.Join(positive, held)
 	}
-	rechecked := f.resolve(identityTTarget)
-	result := errors.Join(positive, fork.rechecked(),
+	forkRechecked, rechecked := fork.rechecked(), f.resolve(identityTTarget)
+	result := errors.Join(positive, forkRechecked,
 		f.wantNegative("RR10", "revocation after branch rollback", after, identityTUnavailable),
 		f.wantNegative("RR9", "negative invalidated by new chain evidence", after, identityTUnavailable),
 		f.wantNegative("RR10", "revocation rechecked at the new tip", rechecked, identityTUnavailable))

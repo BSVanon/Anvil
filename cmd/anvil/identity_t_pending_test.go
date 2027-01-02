@@ -27,7 +27,6 @@ var identityTPending = map[faultPair]identityTPendingPair{
 	{"RT-18", "in-process"}:                {identityTFutureRelease, []string{"RR9"}},
 	{"RT-19", "resolve-http"}:              {identityTFutureRelease, []string{"RR9", "RR10"}},
 	{"RT-19", identityTLaunchHTTP}:         {"3.1d", []string{"RR9", "RR10"}},
-	{"RT-19", identityTLaunchProcess}:      {"3.1b", []string{"RR9", "RR10"}},
 	{"RT-19", "in-process"}:                {identityTFutureRelease, []string{"RR9", "RR10"}},
 	{"RT-19", "in-process-peer-authority"}: {identityTFutureRelease, []string{"RR9", "RR10"}},
 	{"RT-20", "resolve-http"}:              {identityTFutureRelease, []string{"RR9"}},
@@ -36,7 +35,6 @@ var identityTPending = map[faultPair]identityTPendingPair{
 	{"RT-20", "in-process"}:                {identityTFutureRelease, []string{"RR9"}},
 	{"RT-21", "resolve-http"}:              {identityTFutureRelease, []string{"RR10"}},
 	{"RT-21", identityTLaunchHTTP}:         {"3.1d", []string{"RR10"}},
-	{"RT-21", identityTLaunchProcess}:      {"3.1b", []string{"RR10"}},
 	{"RT-21", "in-process"}:                {identityTFutureRelease, []string{"RR10"}},
 	{"RT-21", "in-process-peer-authority"}: {identityTFutureRelease, []string{"RR10"}},
 	{"RT-22", "resolve-http"}:              {identityTFutureRelease, []string{"RR10"}},
@@ -220,7 +218,7 @@ func TestIdentityT(t *testing.T) {
 	s.run("RT-9", subject, []string{"RR7"}, identityTTies)
 	s.run("RT-10", subject, []string{"RR7"}, identityTPages)
 	s.run("RT-11", subject, []string{"RR1"}, identityTFiltered)
-	s.run("RT-12", []string{"standalone", "admission", "index", "conversion"}, []string{"RR8"}, identityTDuplicates)
+	s.run("RT-12", []string{"standalone", "admission", "index", "conversion", "resolver"}, []string{"RR8"}, identityTDuplicates)
 	s.run("RT-13", subject, []string{"RR13", "RR2"}, identityTStaleLegacy)
 	s.run("RT-14", subject, []string{"RR1", "RR3"}, identityTThreeSurfaces)
 	s.run("RT-15", []string{"serving", "requesting", "round"}, []string{"RR3", "RR4"}, identityTGASP)

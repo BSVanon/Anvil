@@ -34,7 +34,7 @@ func TestIdentityTAdmittedCertificateControls(t *testing.T) {
 		{"RT-25", identityTLaunchProcess, identityTTarget, "candidate before read faults", false, []string{"RR6"}},
 		{"RT-25", identityTLaunchHTTP, identityTTarget, "candidate before read faults", false, []string{"RR6"}},
 	} {
-		production := control.id == "RT-17" || control.id == "RT-22" || control.id == "RT-24" ||
+		production := control.id == "RT-17" || control.id == "RT-19" || control.id == "RT-22" || control.id == "RT-24" ||
 			control.id == "RT-25" && control.subject == identityTLaunchProcess
 		fieldMutation := "resigned fields"
 		if production {
@@ -51,7 +51,11 @@ func TestIdentityTAdmittedCertificateControls(t *testing.T) {
 						return q.handle == control.handle && q.value == control.value && firstCall.CompareAndSwap(false, true)
 					}
 					if production {
-						node := identityTNodeResolver(f).(identityTNodeSubject)
+						build := identityTNodeResolver
+						if control.id == "RT-19" {
+							build = identityTDurableLaunchResolver
+						}
+						node := build(f).(identityTNodeSubject)
 						return identityTHoldTestAdapter(func(ctx context.Context, q identityTResolveRequest) identityTResolveResult {
 							call := node
 							if matches(q) {

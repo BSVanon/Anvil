@@ -51,6 +51,11 @@ type Resolver struct {
 	nonconforming atomic.Uint64
 }
 
+// DropCounts returns the cumulative counts of dropped private and nonconforming rows.
+func (r *Resolver) DropCounts() (privateRows, nonconforming uint64) {
+	return r.privateRows.Load(), r.nonconforming.Load()
+}
+
 func New(cfg Config) (*Resolver, error) {
 	if err := cfg.Settings.Validate(); err != nil {
 		return nil, err

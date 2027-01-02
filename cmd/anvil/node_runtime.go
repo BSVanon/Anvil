@@ -64,6 +64,7 @@ type nodeRuntime struct {
 	advertRetentionBoot error
 	identityLookup      *lookups.IdentityLookupService
 	messageBoxLookup    *lookups.MessageBoxLookupService
+	handleStore         handleStoreOwner
 
 	// Tests can hold or observe the synchronous boot pass.
 	runIdentityEvidencePass func(*lookups.IdentityLookupService) error

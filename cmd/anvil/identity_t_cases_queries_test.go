@@ -218,6 +218,9 @@ func (identityTEventManager) IdentifyAdmissibleOutputs(context.Context, *transac
 }
 
 func identityTDuplicates(t *testing.T, subject string) error {
+	if subject == "resolver" {
+		return identityTDuplicatesResolver(t)
+	}
 	f := newIdentityTFixture(t)
 	cert := f.certificate(t, 22, true)
 	body, err := json.Marshal(cert)

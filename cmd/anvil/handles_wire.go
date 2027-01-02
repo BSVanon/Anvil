@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 
 	"github.com/BSVanon/Anvil/internal/handles"
 	"github.com/BSVanon/Anvil/internal/overlay/lookups"
@@ -12,6 +13,9 @@ import (
 	"github.com/BSVanon/Anvil/internal/spendwatch"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/iterator"
+	"github.com/syndtr/goleveldb/leveldb/opt"
+	"github.com/syndtr/goleveldb/leveldb/util"
 )
 
 type handleCandidatesReader func(context.Context, handles.Request) (handles.CandidateView, error)
@@ -24,6 +28,7 @@ type handleResolverDeps struct {
 	WrapSpends       func(handles.RevocationWatcher) handles.RevocationWatcher
 	WrapCandidates   func(handleCandidatesReader) handleCandidatesReader
 	ReadFocus        handleFocusReader
+	WrapRevocationDB func(handles.RevocationDB) handles.RevocationDB
 	Hooks            handles.Hooks
 }
 
@@ -65,6 +70,23 @@ func newHandleResolver(rt *nodeRuntime, deps handleResolverDeps) (*handles.Resol
 	watchCfg.Chain = rt.headerStore.TipRef
 	watchCfg.Logger = logger
 
+	rt.handleStore.once.Do(func() {
+		var db handles.RevocationDB = rt.overlayDir.DB()
+		if deps.WrapRevocationDB != nil {
+			db = deps.WrapRevocationDB(db)
+		}
+		guard := &handleStoreDB{db: db}
+		ctx, cancel := context.WithCancel(context.Background())
+		rt.handleStore.store = handles.OpenRevocationStore(ctx, guard)
+		rt.addCleanup(func() {
+			cancel()
+			guard.mu.Lock()
+			guard.db = nil
+			guard.mu.Unlock()
+			guard.pending.Wait()
+		})
+	})
+
 	readFocus := deps.ReadFocus
 	if readFocus == nil {
 		readFocus = func(_ context.Context, snap storage.FocusView, topic string, op *transaction.Outpoint, opts storage.FocusOptions) (storage.Focus, error) {
@@ -82,9 +104,10 @@ func newHandleResolver(rt *nodeRuntime, deps handleResolverDeps) (*handles.Resol
 			opts.Public = true
 			return readFocus(provenance.WithRequester(ctx, provenance.RequesterPublic), snap.(*handleSnapshot).view, topic, op, opts)
 		},
-		Headers: rt.headerStore,
-		Spender: bound,
-		Hooks:   deps.Hooks,
+		Headers:         rt.headerStore,
+		RevocationStore: rt.handleStore.store,
+		Spender:         bound,
+		Hooks:           deps.Hooks,
 		NewWatcher: func(slots chan struct{}) (handles.RevocationWatcher, error) {
 			watchCfg.WalkSlots = slots
 			var watcher handles.RevocationWatcher = spendwatch.New(watchCfg)
@@ -95,6 +118,65 @@ func newHandleResolver(rt *nodeRuntime, deps handleResolverDeps) (*handles.Resol
 		},
 	})
 }
+
+type handleStoreOwner struct {
+	once  sync.Once
+	store *handles.RevocationStore
+}
+
+// Hold each operation through completion, including the lifetime of iterators.
+// Shutdown cancels cleanup and drains access before the overlay DB closes.
+type handleStoreDB struct {
+	mu      sync.Mutex
+	pending sync.WaitGroup
+	db      handles.RevocationDB
+}
+
+func (d *handleStoreDB) begin() handles.RevocationDB {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.db != nil {
+		d.pending.Add(1)
+	}
+	return d.db
+}
+
+func (d *handleStoreDB) Get(key []byte, opts *opt.ReadOptions) ([]byte, error) {
+	db := d.begin()
+	if db == nil {
+		return nil, leveldb.ErrClosed
+	}
+	defer d.pending.Done()
+	return db.Get(key, opts)
+}
+
+func (d *handleStoreDB) Write(batch *leveldb.Batch, opts *opt.WriteOptions) error {
+	db := d.begin()
+	if db == nil {
+		return leveldb.ErrClosed
+	}
+	defer d.pending.Done()
+	return db.Write(batch, opts)
+}
+
+func (d *handleStoreDB) NewIterator(r *util.Range, opts *opt.ReadOptions) iterator.Iterator {
+	db := d.begin()
+	if db == nil {
+		return iterator.NewEmptyIterator(leveldb.ErrClosed)
+	}
+	iter := db.NewIterator(r, opts)
+	return handleStoreIterator{Iterator: iter, release: sync.OnceFunc(func() {
+		iter.Release()
+		d.pending.Done()
+	})}
+}
+
+type handleStoreIterator struct {
+	iterator.Iterator
+	release func()
+}
+
+func (i handleStoreIterator) Release() { i.release() }
 
 type handleSnapshotSource struct {
 	db             *leveldb.DB
@@ -130,6 +212,10 @@ type handleSnapshot struct {
 	view       *leveldb.Snapshot
 	adverts    *lookups.MessageBoxLookupService
 	candidates handleCandidatesReader
+}
+
+func (s *handleSnapshot) Get(key []byte, opts *opt.ReadOptions) ([]byte, error) {
+	return s.view.Get(key, opts)
 }
 
 func (s *handleSnapshot) Candidates(ctx context.Context, req handles.Request) (handles.CandidateView, error) {
