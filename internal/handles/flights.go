@@ -18,10 +18,15 @@ const (
 	childCallTimeout = 8*time.Second + time.Second
 )
 
+type decisionFlightKey struct {
+	request Request
+	fresh   bool
+}
+
 // resolveWork is shared by the node's resolver calls.
 type resolveWork struct {
 	waiters   chan struct{}
-	decisions flightgroup.Group[Request, Result]
+	decisions flightgroup.Group[decisionFlightKey, Result]
 	children  childSlots
 	focus     chan struct{}
 }
@@ -46,8 +51,12 @@ func (w *resolveWork) acquireWaiter() (release func(), reason Reason) {
 // joinDecision uses the validated, effective age as part of the key. The
 // callback owns the decision's deadline and runs only for a newly created flight.
 func (w *resolveWork) joinDecision(req Request, age time.Duration, decide func() Result) (*flightgroup.Flight[Result], Reason) {
+	return w.startDecision(req, age, false, decide)
+}
+
+func (w *resolveWork) startDecision(req Request, age time.Duration, fresh bool, decide func() Result) (*flightgroup.Flight[Result], Reason) {
 	req.MaxRevocationAge = age
-	f := w.decisions.Start(req, maxResolveFlights, maxFlightJoins, decide)
+	f := w.decisions.Start(decisionFlightKey{req, fresh}, maxResolveFlights, maxFlightJoins, decide)
 	if f == nil {
 		return nil, ReasonBusy
 	}

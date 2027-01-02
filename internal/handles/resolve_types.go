@@ -70,6 +70,7 @@ type Result struct {
 	Reason   Reason // Empty only with OutcomeFound.
 	Binding  *Binding
 	Evidence Evidence
+	stamp    *decisionStamp
 }
 
 var ErrInvalidRequest = errors.New("handles: invalid resolve request")
