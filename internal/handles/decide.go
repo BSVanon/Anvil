@@ -50,21 +50,44 @@ func (r *Resolver) decide(ctx context.Context, req Request, age time.Duration, f
 			rows = append(rows, c)
 		}
 	}
-	r.checkRevocations(ctx, rows, tip, age, fresh)
+	distinct := r.checkRevocations(ctx, snap, rows, tip, age, fresh)
 	if ctx.Err() != nil {
 		return unavailable(ReasonTimeout)
 	}
 	stamp := &decisionStamp{claim: claim, tip: tip}
+	noStore := false
 	for _, row := range rows {
 		if row.reason != "" {
 			return unavailable(row.reason)
 		}
+		if row.fact.entryRead {
+			if stamp.entrySeqs == nil {
+				stamp.entrySeqs = make(map[string]entryStamp)
+			}
+			// A committed insert or move already passed CAS against snap1.
+			stamp.entrySeqs[row.revoke.String()] = entryStamp{seq: row.fact.entrySeq}
+		}
+		noStore = noStore || row.fact.noStore
 		if row.fact.kind != revocationDrop {
 			stamp.facts = append(stamp.facts, row.fact)
 		}
 	}
+	// Apply each eviction once, even when several rows share the same write.
+	// A conflicting victim must force a retry even if both snapshots miss it.
+	for _, row := range distinct {
+		if key := row.fact.evictedKey; key != "" {
+			expected, read := stamp.entrySeqs[key]
+			if read && expected.seq != row.fact.evictedSeq {
+				expected.changed = true
+			} else {
+				expected.seq = 0
+			}
+			stamp.entrySeqs[key] = expected
+		}
+	}
 	winner, reason := selectBinding(rows)
 	result := unavailable(reason)
+	result.Evidence.NoStore = noStore
 	if len(stamp.facts) != 0 {
 		result.stamp = stamp
 	}
@@ -94,7 +117,7 @@ func (r *Resolver) decide(ctx context.Context, req Request, age time.Duration, f
 		stamp.view, stamp.advertSubject, stamp.winner = view, subject, winner.fact
 		return Result{
 			Outcome: OutcomeFound, Binding: &winner.binding, stamp: stamp,
-			Evidence: Evidence{DecidedAt: r.gate.now(), Revocation: &RevocationEvidence{
+			Evidence: Evidence{DecidedAt: r.gate.now(), NoStore: noStore, Revocation: &RevocationEvidence{
 				CheckedAt: winner.fact.checkedAt, Agreeing: winner.fact.agreeing, Fresh: winner.fact.fresh,
 			}},
 		}
@@ -102,7 +125,7 @@ func (r *Resolver) decide(ctx context.Context, req Request, age time.Duration, f
 	return result
 }
 
-func (r *Resolver) checkRevocations(ctx context.Context, rows []*candidate, tip headers.TipRef, age time.Duration, fresh bool) {
+func (r *Resolver) checkRevocations(ctx context.Context, snap DecisionSnapshot, rows []*candidate, tip headers.TipRef, age time.Duration, fresh bool) []*candidate {
 	byOutpoint := make(map[transaction.Outpoint]*candidate, len(rows))
 	distinct := make([]*candidate, 0, len(rows))
 	for _, row := range rows {
@@ -117,7 +140,7 @@ func (r *Resolver) checkRevocations(ctx context.Context, rows []*candidate, tip 
 		checks.Go(func() {
 			for i := worker; i < len(distinct) && ctx.Err() == nil; i += workers {
 				c := distinct[i]
-				c.fact, c.reason = r.revocations.acquire(ctx, c.revoke, tip, age, fresh)
+				c.fact, c.reason = r.revocations.evidence(ctx, snap, c.revoke, tip, age, fresh)
 			}
 		})
 	}
@@ -126,6 +149,7 @@ func (r *Resolver) checkRevocations(ctx context.Context, rows []*candidate, tip 
 		shared := byOutpoint[row.revoke]
 		row.fact, row.reason = shared.fact, shared.reason
 	}
+	return distinct
 }
 
 func selectBinding(rows []*candidate) (*candidate, Reason) {

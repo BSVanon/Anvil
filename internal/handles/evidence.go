@@ -36,10 +36,16 @@ const (
 )
 
 type spendBinding struct {
-	height  uint32
-	hash    chainhash.Hash
-	spender string
-	vin     int
+	Height  uint32         `json:"h"`
+	Hash    chainhash.Hash `json:"hash"`
+	Spender string         `json:"spender"`
+	Vin     int            `json:"vin"`
+}
+
+type revChange struct {
+	entrySeq   uint64
+	evictedKey string
+	evictedSeq uint64
 }
 
 type revocationFact struct {
@@ -49,6 +55,9 @@ type revocationFact struct {
 	block     spendBinding
 	agreeing  int
 	fresh     bool
+	noStore   bool
+	entryRead bool
+	revChange
 }
 
 type revocationReader struct {
@@ -58,6 +67,7 @@ type revocationReader struct {
 	now     func() time.Time
 	work    *resolveWork
 	calls   outpointFlights[watchAnswer]
+	store   *RevocationStore
 }
 
 type watchAnswer struct {
@@ -69,6 +79,103 @@ type revocationAttempt struct {
 	fact     revocationFact // zero means the answer was unusable
 	reason   Reason
 	orphaned bool
+}
+
+func (r *revocationReader) evidence(ctx context.Context, snap DecisionSnapshot, op transaction.Outpoint, tip headers.TipRef, age time.Duration, fresh bool) (revocationFact, Reason) {
+	s := r.store
+	if s == nil {
+		return r.acquire(ctx, op, tip, age, fresh)
+	}
+	if s.cold.Load() {
+		fact, reason := r.acquire(ctx, op, tip, age, fresh)
+		fact.noStore = true
+		return fact, reason
+	}
+	reader, ok := snap.(RevocationSnapshot)
+	if !ok {
+		return revocationFact{}, readErrorReason(ctx)
+	}
+	key := op.String()
+	entry, err := readRevEntry(reader, s.prefix, key)
+	if err != nil {
+		return revocationFact{}, readErrorReason(ctx)
+	}
+	fact, reason := r.useEntry(ctx, op, entry, tip, age, fresh)
+	fact.entryRead = true
+	if fact.entrySeq == 0 { // No committed write, including a lost CAS. Keep the snapshot version.
+		fact.entrySeq = entry.Seq
+	}
+	fact.noStore = fact.noStore || s.suspect.Load()
+	return fact, reason
+}
+
+func (r *revocationReader) useEntry(ctx context.Context, op transaction.Outpoint, entry revEntry, tip headers.TipRef, age time.Duration, fresh bool) (revocationFact, Reason) {
+	var active *spendBinding
+	sameChain := true
+	for _, binding := range entry.Bindings {
+		header, err := readRevocationHeader(r.headers, binding.Height, tip)
+		if err != nil {
+			return revocationFact{}, readErrorReason(ctx)
+		}
+		if header == nil {
+			sameChain = false
+		} else if active == nil && header.BlockHash() == binding.Hash {
+			active = &binding
+		}
+	}
+	if active != nil {
+		return revocationFact{kind: revocationBlockSpend, block: *active, checkedAt: r.now()}, ""
+	}
+	if !sameChain {
+		// A header read straddled a chain change. The gate fences S0.
+		return r.acquire(ctx, op, tip, age, fresh)
+	}
+	if entry.Dispute != nil && entry.Dispute.Hash == tip.Hash {
+		return revocationFact{kind: revocationDisputed, tip: tip, checkedAt: r.now()}, ""
+	}
+	if entry.Overflow {
+		return r.unknown(tip).fact, ""
+	}
+
+	var fact revocationFact
+	var reason Reason
+	transition := entry.Seq != 0 && entry.Clear == nil
+	if transition {
+		attempt := r.check(ctx, op.String(), tip, age, true)
+		fact, reason = attempt.fact, attempt.reason
+		if fact.kind == 0 {
+			fact = r.unknown(tip).fact
+		}
+	} else {
+		fact, reason = r.acquire(ctx, op, tip, age, fresh)
+	}
+	if reason != "" {
+		return fact, reason
+	}
+	next := entry
+	switch {
+	case fact.kind == revocationBlockSpend:
+		next.Bindings = append([]spendBinding{fact.block}, entry.Bindings...)
+		if len(next.Bindings) > 4 {
+			next.Bindings, next.Overflow = next.Bindings[:4], true
+		}
+		next.Dispute, next.Clear = nil, nil
+	case transition && fact.kind == revocationUnspent:
+		mark := &revMark{Height: tip.Height, Hash: tip.Hash}
+		if entry.Dispute == nil {
+			next.Dispute = mark
+			fact.kind = revocationDisputed
+		} else {
+			next.Dispute, next.Clear = nil, mark
+		}
+	case transition && fact.kind == revocationUnknown && entry.Dispute != nil:
+		fact.kind = revocationDisputed
+		return fact, ""
+	default:
+		return fact, ""
+	}
+	fact.noStore = r.store.updateStamped(op.String(), next, fact.kind == revocationBlockSpend, tip, r.headers, &fact.revChange) == revNotStored
+	return fact, ""
 }
 
 // acquire runs inside a decision. Its timeout is owned by the decision, even
@@ -196,16 +303,12 @@ func (r *revocationReader) blockSpend(ctx context.Context, tx *transaction.Trans
 	if err != nil {
 		return revocationAttempt{}
 	}
-	raw, ref, err := r.headers.HeaderAtHeightRef(height)
+	header, err := readRevocationHeader(r.headers, height, tip)
 	if err != nil {
 		return revocationAttempt{reason: readErrorReason(ctx)}
 	}
-	if ref != tip {
+	if header == nil {
 		return revocationAttempt{}
-	}
-	var header wire.BlockHeader
-	if err := header.Deserialize(bytes.NewReader(raw)); err != nil {
-		return revocationAttempt{reason: readErrorReason(ctx)}
 	}
 	if chainhash.Hash(*root) != header.MerkleRoot {
 		// The fresh source supplied a proven path, but that path is not on S0.
@@ -215,4 +318,16 @@ func (r *revocationReader) blockSpend(ctx context.Context, tx *transaction.Trans
 		kind: revocationBlockSpend, checkedAt: r.now(), fresh: !cached,
 		block: spendBinding{height, header.BlockHash(), spent.TxID, spent.Vin},
 	}}
+}
+
+func readRevocationHeader(chain revocationHeaders, height uint32, tip headers.TipRef) (*wire.BlockHeader, error) {
+	raw, ref, err := chain.HeaderAtHeightRef(height)
+	if err != nil || ref != tip {
+		return nil, err
+	}
+	var header wire.BlockHeader
+	if err := header.Deserialize(bytes.NewReader(raw)); err != nil {
+		return nil, err
+	}
+	return &header, nil
 }

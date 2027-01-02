@@ -64,6 +64,11 @@ func (v decisionView) equal(other decisionView) bool {
 		v.identitySeq == other.identitySeq && v.messageBoxSeq == other.messageBoxSeq
 }
 
+type entryStamp struct {
+	seq     uint64
+	changed bool // An own eviction observed a different live version.
+}
+
 // A decision publishes its stamp immutably to the flight. Only decisions with
 // revocation evidence have a stamp. The winning unspent fact is kept separate
 // from the other facts so only its age and the age of tip spends can expire Found.
@@ -72,7 +77,7 @@ type decisionStamp struct {
 	tip           headers.TipRef
 	view          decisionView
 	advertSubject string
-	entrySeqs     map[transaction.Outpoint]uint64 // durable entry versions used on snap1
+	entrySeqs     map[string]entryStamp // expected versions after this decision's writes
 	winner        revocationFact
 	facts         []revocationFact
 }
@@ -82,6 +87,7 @@ type returnGate struct {
 	snapshots    snapshotSource
 	beforeReturn func(context.Context) error
 	now          func() time.Time
+	store        *RevocationStore
 }
 
 // readDecisionView can also read the inputs to the stamp on snap1. An empty
@@ -115,14 +121,31 @@ func (v *decisionView) readSequences(ctx context.Context, snap DecisionSnapshot)
 	return ""
 }
 
-func (g returnGate) readView(ctx context.Context, req Request, subject string) (decisionView, Reason) {
+func (g returnGate) readView(ctx context.Context, req Request, stamp *decisionStamp, found bool) (decisionView, bool, Reason) {
 	snap, err := g.snapshots.GetSnapshot()
 	if err != nil {
-		return decisionView{}, readErrorReason(ctx)
+		return decisionView{}, false, readErrorReason(ctx)
 	}
 	// readDecisionView classifies failed reads before the deferred release.
 	defer snap.Release()
-	return readDecisionView(ctx, snap, req, subject)
+	view, reason := readDecisionView(ctx, snap, req, stamp.advertSubject)
+	if reason != "" || !found || len(stamp.entrySeqs) == 0 {
+		return view, true, reason
+	}
+	reader, ok := snap.(RevocationSnapshot)
+	if !ok {
+		return view, false, readErrorReason(ctx)
+	}
+	for key, expected := range stamp.entrySeqs {
+		entry, err := readRevEntry(reader, g.store.prefix, key)
+		if err != nil {
+			return view, false, readErrorReason(ctx)
+		}
+		if expected.changed || entry.Seq != expected.seq {
+			return view, false, ""
+		}
+	}
+	return view, true, ""
 }
 
 // await is called by every waiter, including the one that created the flight.
@@ -172,7 +195,7 @@ func (g returnGate) check(ctx context.Context, req Request, age time.Duration, r
 		return readErrorReason(ctx), false
 	}
 	ok1 := stamp.claim()
-	view, reason := g.readView(ctx, req, stamp.advertSubject)
+	view, entriesMatch, reason := g.readView(ctx, req, stamp, found)
 	if reason != "" {
 		return reason, false
 	}
@@ -185,7 +208,7 @@ func (g returnGate) check(ctx context.Context, req Request, age time.Duration, r
 	// Equal TipRefs fence both claims around snap2, the linearization point.
 	// Only the local context and clock are consulted after this comparison.
 	ready := ok1 && ok2
-	matches := t1 == stamp.tip && t2 == stamp.tip && (!found || ready && view.equal(stamp.view))
+	matches := t1 == stamp.tip && t2 == stamp.tip && (!found || ready && entriesMatch && view.equal(stamp.view))
 	if ctx.Err() != nil {
 		return ReasonTimeout, false
 	}

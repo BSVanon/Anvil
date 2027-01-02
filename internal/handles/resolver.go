@@ -34,6 +34,7 @@ type Config struct {
 	Snapshots                   snapshotSource
 	ReadFocus                   func(context.Context, DecisionSnapshot, string, *transaction.Outpoint, storage.FocusOptions) (storage.Focus, error)
 	Headers                     resolverHeaders
+	RevocationStore             *RevocationStore
 	// NewWatcher shares the resolver's child budget with the watcher's walk permits.
 	NewWatcher func(walkSlots chan struct{}) (RevocationWatcher, error)
 	Spender    spendwatch.TransactionWithHeightSource
@@ -73,8 +74,8 @@ func New(cfg Config) (*Resolver, error) {
 	work.selected = cfg.Hooks.WorkSelected
 	return &Resolver{
 		cfg: cfg, work: work, encode: CertificateBytes,
-		revocations: revocationReader{watcher: watcher, spender: cfg.Spender, headers: cfg.Headers, now: now, work: work},
-		gate:        returnGate{headers: cfg.Headers, snapshots: cfg.Snapshots, beforeReturn: cfg.Hooks.BeforeReturn, now: now},
+		revocations: revocationReader{watcher: watcher, spender: cfg.Spender, headers: cfg.Headers, now: now, work: work, store: cfg.RevocationStore},
+		gate:        returnGate{headers: cfg.Headers, snapshots: cfg.Snapshots, beforeReturn: cfg.Hooks.BeforeReturn, now: now, store: cfg.RevocationStore},
 	}, nil
 }
 
